@@ -103,10 +103,16 @@ export default {
       const denied = protectPreview(request, env);
       if (denied) return denied;
     }
+    if (url.pathname === '/api/qa-version') {
+      if (!/^verify-urenavi-free-qa-191\.[a-z0-9-]+\.workers\.dev$/.test(url.hostname)) return new Response(null, { status: 404, headers: jsonHeaders });
+      if (request.method !== 'GET') return new Response(null, { status: 405, headers: jsonHeaders });
+      return Response.json({ sha: preview.sha ?? null, versionId: env.WORKER_VERSION?.id ?? null, yahooConfigured: Boolean(env.URENAVI_FREE_YAHOO_APP_ID), ready: preview.isIsolatedPreview }, { headers: jsonHeaders });
+    }
     if (url.pathname === '/api/qa-redis') {
       if (!/^verify-urenavi-free-qa-191\.[a-z0-9-]+\.workers\.dev$/.test(url.hostname))
         return new Response(null, { status: 404, headers: jsonHeaders });
       if (request.method !== 'POST') return new Response(null, { status: 405, headers: jsonHeaders });
+      if (!preview.isIsolatedPreview || request.headers.get('X-QA-Expected-Version') !== env.WORKER_VERSION?.id || request.headers.get('X-QA-Expected-Sha') !== preview.sha) return Response.json({ stage: 'VERSION_MISMATCH' }, { status: 409, headers: jsonHeaders });
       return redisDiagnostic(env);
     }
     if (url.pathname === '/api/yahoo') {
