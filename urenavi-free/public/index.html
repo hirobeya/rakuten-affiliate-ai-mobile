@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="description" content="楽天市場の商品検索・比較と、他の通販サイトの公式ランキングへの商品発見導線。">
-  <title>無料ウレナビ | 商品検索・比較</title>
+  <title>無料ウレナビ | 商品発掘ランキング</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
@@ -15,8 +15,24 @@
     <section class="hero" aria-labelledby="heading">
       <p class="source">商品発見・ランキング・比較</p>
       <p class="notice">広告・PRを含みます。購入リンク経由で運営者が報酬を受け取る場合があります。</p>
-      <h1 id="heading">探して、比べて、<br>選べる。</h1>
-      <p>価格やレビューを見比べて、気になった商品はお気に入りに。</p>
+      <h1 id="heading">今日の売れそうな商品を、<br>見つけよう。</h1>
+      <p>売れ筋・人気・報酬・季節の候補をランキングでチェック。</p>
+    </section>
+    <section class="themes" aria-label="ランキングから商品を発掘">
+      <h2>商品発掘ランキング</h2>
+    <nav aria-label="商品を探す">
+      <button type="button" data-mode="ranking">売れ筋ランキング</button>
+      <button type="button" data-mode="realtime">リアルタイムランキング</button>
+      <button type="button" data-mode="rising" hidden>急上昇商品</button>
+      <button type="button" id="favorites">お気に入り</button>
+    </nav>
+      <div class="actions"><button type="button" id="popular-ranking">人気候補（レビュー数順）</button><button type="button" id="commission-ranking">高報酬候補（楽天）</button></div>
+    </section>
+    <section class="themes" aria-labelledby="theme-title">
+      <h2 id="theme-title">季節のキーワード</h2>
+      <div id="themes"></div>
+    </section>
+    <section class="hero" aria-label="商品検索"><h2>条件を指定して探す</h2>
       <form id="search">
         <label for="keyword">商品名・キーワード</label>
         <div class="search-row">
@@ -34,38 +50,12 @@
         </div>
       </form>
     </section>
-    <nav aria-label="商品を探す">
-      <button type="button" data-mode="ranking">売れ筋ランキング</button>
-      <button type="button" data-mode="realtime">リアルタイムランキング</button>
-      <button type="button" data-mode="rising" hidden>急上昇商品</button>
-      <button type="button" id="favorites">お気に入り</button>
-    </nav>
-    <section class="themes" aria-labelledby="external-title">
-      <h2 id="external-title">他の通販サイトで商品を探す</h2>
-      <p class="meta">楽天APIの接続状況に関係なく利用できます。外部サイトの公式情報を表示します。公式サイトで直接検索・ランキングを確認するためのリンクです。</p>
-      <div class="actions">
-        <a class="buy" href="https://shopping.yahoo.co.jp/categoryranking/" target="_blank" rel="noopener noreferrer">Yahoo! 人気ランキング</a>
-        <a class="buy" href="https://shopping.yahoo.co.jp/categoryranking/?rterm=realtime" target="_blank" rel="noopener noreferrer">Yahoo! リアルタイム</a>
-        <a class="buy" href="https://www.amazon.co.jp/gp/bestsellers" target="_blank" rel="noopener noreferrer">Amazon 売れ筋ランキング</a>
-      </div>
-      <form action="https://shopping.yahoo.co.jp/search" method="get" target="_blank" rel="noopener" class="search-row">
-        <input type="search" name="p" aria-label="Yahoo!ショッピングの商品検索" placeholder="Yahoo!で商品を探す" maxlength="128" required>
-        <button type="submit">Yahoo!検索</button>
-      </form>
-      <form action="https://www.amazon.co.jp/s" method="get" target="_blank" rel="noopener" class="search-row">
-        <input type="search" name="k" aria-label="Amazonの商品検索" placeholder="Amazonで商品を探す" maxlength="128" required>
-        <button type="submit">Amazon検索</button>
-      </form>
-    </section>
-    <section class="themes" aria-labelledby="theme-title">
-      <h2 id="theme-title">季節のキーワード</h2>
-      <div id="themes"></div>
-    </section>
     <section aria-labelledby="results-title">
       <h2 id="results-title">検索結果</h2>
       <p id="status" role="status">キーワードを入力するか、ランキングを選んでください。</p>
       <div id="results"></div>
     </section>
+    <section class="themes"><h2>公式ランキング（外部サイト）</h2><div class="actions"><a class="buy" href="https://shopping.yahoo.co.jp/categoryranking/" target="_blank" rel="noopener noreferrer">Yahoo! 人気ランキング</a><a class="buy" href="https://www.amazon.co.jp/gp/bestsellers" target="_blank" rel="noopener noreferrer">Amazon 売れ筋ランキング</a></div></section>
   </main>
   <footer class="wrap">
     <p>
