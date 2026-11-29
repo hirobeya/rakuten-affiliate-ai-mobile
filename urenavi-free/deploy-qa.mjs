@@ -53,11 +53,32 @@ async function main() {
     console.log('QA_UPLOADED_VERSION_ID ' + uploadedVersionId);
   } finally { rmSync(dir, { recursive: true, force: true }); }
   console.log('QA_UPLOAD_OK ' + sha);
-  // Check the actual deployed alias exactly once, without any Rakuten request.
+  // Alias propagation is asynchronous. Poll authenticated metadata only; never retry a Redis or provider operation.
+  const authorization = 'Basic ' + Buffer.from('urenavi:' + password).toString('base64');
+  const deadline = Date.now() + 120000;
+  let ready = false;
+  for (let attempt = 0; attempt < 24 && Date.now() < deadline; attempt++) {
+    try {
+      const status = await fetch(origin + '/api/qa-version', {
+        headers: { Authorization: authorization, 'Cache-Control': 'no-cache' },
+        redirect: 'error', signal: AbortSignal.timeout(4000)
+      });
+      if (status.ok) {
+        const info = await status.json();
+        if (info.ready === true && info.sha === sha && info.versionId === uploadedVersionId && info.yahooConfigured === Boolean(env.URENAVI_FREE_YAHOO_APP_ID)) { ready = true; break; }
+      } else if (![404, 502, 503, 504].includes(status.status)) { throw new Error('QA_ALIAS_AUTH_OR_HTTP_FAILURE'); }
+    } catch (error) {
+      if (error?.message === 'QA_ALIAS_AUTH_OR_HTTP_FAILURE') throw error;
+    }
+    if (Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5000));
+  }
+  requireCondition(ready, 'QA_ALIAS_PROPAGATION_TIMEOUT');
+  console.log('QA_ALIAS_VERSION_OK ' + uploadedVersionId);
+  // Exactly one Redis write/read/delete probe, after identity is confirmed.
   let probe;
   try {
     probe = await fetch(origin + '/api/qa-redis', {
-      method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from('urenavi:' + password).toString('base64') },
+      method: 'POST', headers: { Authorization: authorization, 'X-QA-Expected-Version': uploadedVersionId, 'X-QA-Expected-Sha': sha },
       redirect: 'error', signal: AbortSignal.timeout(8000)
     });
   } catch { throw new Error('QA_RUNTIME_NETWORK_FAILED'); }
@@ -77,7 +98,7 @@ async function main() {
 }
 main().catch(error => {
   const code = error instanceof Error ? error.message : '';
-  const allowed = /^(QA_PASSWORD_MISSING|REDIS_TOKEN_MISSING|REDIS_ENDPOINT_INVALID|REDIS_ENDPOINT_MISMATCH|GIT_SHA_INVALID|REDIS_NETWORK_FAILED|REDIS_HTTP_[1-5][0-9]{2}|REDIS_RESPONSE_INVALID|REDIS_PING_FAILED|QA_UPLOAD_FAILED|QA_UPLOAD_VERSION_ID_MISSING|QA_RUNTIME_NETWORK_FAILED|QA_RUNTIME_HTTP_[1-5][0-9]{2}|QA_RUNTIME_RESPONSE_INVALID|QA_RUNTIME_PROOF_MISMATCH)$/;
+  const allowed = /^(QA_PASSWORD_MISSING|REDIS_TOKEN_MISSING|REDIS_ENDPOINT_INVALID|REDIS_ENDPOINT_MISMATCH|GIT_SHA_INVALID|REDIS_NETWORK_FAILED|REDIS_HTTP_[1-5][0-9]{2}|REDIS_RESPONSE_INVALID|REDIS_PING_FAILED|QA_UPLOAD_FAILED|QA_UPLOAD_VERSION_ID_MISSING|QA_ALIAS_PROPAGATION_TIMEOUT|QA_ALIAS_AUTH_OR_HTTP_FAILURE|QA_RUNTIME_NETWORK_FAILED|QA_RUNTIME_HTTP_[1-5][0-9]{2}|QA_RUNTIME_RESPONSE_INVALID|QA_RUNTIME_PROOF_MISMATCH)$/;
   console.error('QA_DEPLOY_STOPPED: ' + (allowed.test(code) ? code : 'UNEXPECTED_FAILURE'));
   process.exitCode = 1;
 });
