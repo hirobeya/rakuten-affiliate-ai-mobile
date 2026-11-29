@@ -93,6 +93,7 @@ function renderProduct(product, mode) {
   const card = element('article');
   const source = product.source === 'yahoo' ? 'Yahoo!ショッピング' : '楽天市場';
   const info = element('p', product.rank ? product.rank + '位' + (product.rankGain ? '（' + product.rankGain + '位上昇）' : '') + ' ｜ ' + source : source, 'meta');
+  if (product.displayRank) card.append(element('p', '候補内 '+product.displayRank+'位（レビュー数順）','meta'));
   card.append(info, element('h3', product.title), element('p', yen(product.price), 'money'),
     element('p', product.shop + ' ｜ ' + review(product), 'meta'));
   if (product.estimatedCommission !== null && mode === 'commission') {
@@ -176,17 +177,19 @@ async function load(query, title, provider = 'rakuten') {
   results.replaceChildren();
   status.textContent = '商品情報を取得中です。';
   try {
-    const response = await fetch((provider === 'yahoo' ? '/api/yahoo?' : '/api/catalog?') + new URLSearchParams(query), { signal: request.signal });
+    const upstreamQuery = provider === 'rakuten' && query.mode === 'popular' ? {...query,mode:'search'} : query;
+    const response = await fetch((provider === 'yahoo' ? '/api/yahoo?' : '/api/catalog?') + new URLSearchParams(upstreamQuery), { signal: request.signal });
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || '商品情報を読み込めませんでした。');
     if (request.signal.aborted) return;
-    const items = data.products;
+    const items = query.mode === 'popular' ? data.products.filter(item => Number.isFinite(item.reviews)).sort((a,b) => b.reviews-a.reviews).map((item,i)=>({...item,displayRank:i+1})) : data.products;
     if (!items.length) {
       status.textContent = query.mode === 'rising' ? '比較できる過去の順位がまだないか、順位が上がった商品がありません。' : '条件に合う商品が見つかりませんでした。';
       return;
     }
     const time = formatter.format(new Date(data.updatedAt || data.fetchedAt));
     const notes = [items.length + '件', (data.updatedAt ? '提供元更新 ' : '取得 ') + time + '（日本時間）'];
+    if (query.mode === 'popular') notes.push('取得候補内のレビュー数順・実売上順位ではありません');
     if (query.mode === 'commission') notes.push('検索で取得した候補内の推定額順');
     if (query.mode === 'budget') notes.push('送料・割引は購入先で確認');
     status.textContent = notes.join(' ｜ ');
