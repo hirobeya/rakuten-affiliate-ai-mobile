@@ -13,7 +13,7 @@
   <header><div class="wrap"><a href="/">ウレナビ</a><span>無料・ログイン不要</span></div></header>
   <main class="wrap">
     <section class="hero" aria-labelledby="heading">
-      <p class="source">商品発見・比較</p>
+      <p class="source">商品発見・ランキング・比較</p>
       <p class="notice">広告・PRを含みます。購入リンク経由で運営者が報酬を受け取る場合があります。</p>
       <h1 id="heading">探して、比べて、<br>選べる。</h1>
       <p>価格やレビューを見比べて、気になった商品はお気に入りに。</p>
@@ -26,7 +26,7 @@
         <label for="provider">検索先<select id="provider"><option value="rakuten">楽天市場</option><option value="yahoo">Yahoo!ショッピング</option></select></label>
         <div class="options">
           <label for="mode">探し方
-            <select id="mode"><option value="search">標準</option><option value="budget">お買い得候補（価格の安い順）</option><option value="commission">高報酬候補（推定額順）</option></select>
+            <select id="mode"><option value="search">標準</option><option value="popular">人気候補ランキング（レビュー数順）</option><option value="budget">お買い得候補（価格の安い順）</option><option value="commission">高報酬候補（推定額順）</option></select>
           </label>
           <label for="price">予算上限（円）
             <input type="number" id="price" min="1" max="999999999" inputmode="numeric" placeholder="指定なし">
@@ -73,6 +73,7 @@
       <a href="https://developers.rakuten.com/" target="_blank">Supported by Rakuten Developers</a>
       <!-- Rakuten Web Services Attribution Snippet TO HERE -->
     </p>
+    <p><a href="https://developer.yahoo.co.jp/" target="_blank" rel="noopener noreferrer">Webサービス by Yahoo! JAPAN</a></p>
     <p>検索と購入導線の改善のため、表示した商品詳細と購入リンクのクリックを集計します。集計ではIPアドレスから生成した識別子を一時的に使用します。お気に入りはこの端末に保存されます。</p>
   </footer>
   <aside id="compare-bar" hidden><button type="button" id="compare">選んだ商品を比較</button></aside>
