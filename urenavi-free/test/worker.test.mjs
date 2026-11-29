@@ -31,7 +31,7 @@ test('Cloudflare rejects oversized analytics bodies and an unapproved live hostn
     URENAVI_FREE_APPROVED_UNTIL: new Date(Date.now() + 60000).toISOString(),
     URENAVI_FREE_RAKUTEN_ORIGIN: 'https://verify-urenavi-free-qa-191.fixture.workers.dev'
   };
-  const wrongOrigin = 'https://wrong-urenavi-free-qa-191.fixture.workers.dev/api/catalog';
+  const wrongOrigin = 'https://wrong-host.fixture.workers.dev/api/catalog';
   assert.equal((await worker.fetch(new Request(wrongOrigin + '?keyword=傘'), env)).status, 503);
   const oversized = new Request(wrongOrigin, {
     method: 'POST',
@@ -49,15 +49,18 @@ test('Cloudflare verification URL requires authentication before static files or
     URENAVI_FREE_RAKUTEN_ORIGIN: origin,
     URENAVI_FREE_PREVIEW_PASSWORD: 'test-fixture-password'.repeat(2)
   };
-  assert.equal((await worker.fetch(new Request(origin), env)).status, 401);
-  assert.equal((await worker.fetch(new Request(origin + '/api/catalog?mode=ranking'), env)).status, 401);
+  for (const qaUrl of [origin, 'https://59df6bbb-urenavi-free-qa-191.fixture.workers.dev',
+    'https://urenavi-free-qa-191.fixture.workers.dev']) {
+    assert.equal((await worker.fetch(new Request(qaUrl), env)).status, 401);
+    assert.equal((await worker.fetch(new Request(qaUrl + '/api/catalog?mode=ranking'), env)).status, 401);
+  }
   const authorized = { headers: { Authorization: 'Basic ' +
     Buffer.from('urenavi:' + env.URENAVI_FREE_PREVIEW_PASSWORD).toString('base64') } };
   assert.equal((await worker.fetch(new Request(origin, authorized), env)).status, 200);
   assert.equal((await worker.fetch(new Request(origin + '/api/catalog?mode=ranking', authorized), env)).status, 503);
 });
 
- test('QA alias is protected even without origin or version bindings', async () => {
+test('QA alias is protected even without origin or version bindings', async () => {
   const origin = 'https://verify-urenavi-free-qa-191.fixture.workers.dev';
   const env = { ASSETS: { fetch: () => { throw new Error('must not serve assets'); } } };
   assert.equal((await worker.fetch(new Request(origin), env)).status, 503);

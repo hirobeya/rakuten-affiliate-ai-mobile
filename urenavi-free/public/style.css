@@ -39,9 +39,13 @@ h3 { font-size: 1.05rem; margin: .2rem 0; }
 dialog { color: inherit; border: 1px solid #98b8aa; border-radius: .9rem; width: min(100% - 1.5rem, 46rem); max-height: 88dvh; padding: 1rem; }
 dialog::backdrop { background: #0b2927aa; }
 .dialog-head { position: sticky; top: -.25rem; background: #fff; padding-bottom: .35rem; }
-.comparison { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; background: #fff; }
-th, td { min-width: 6rem; padding: .5rem; border: 1px solid #b9cbc3; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+table { border-collapse: collapse; table-layout: fixed; width: 100%; background: #fff; }
+th, td { padding: .5rem; border: 1px solid #b9cbc3; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+@media (max-width: 38rem) {
+  .comparison th, .comparison td { padding: .3rem; font-size: .85rem; }
+  .comparison th { width: 18%; }
+  .comparison .buy { padding-inline: .25rem; font-size: inherit; }
+}
 footer { margin-top: 2rem !important; }
 :focus-visible { outline: 3px solid #a65609; outline-offset: 3px; }
 

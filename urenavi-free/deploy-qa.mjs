@@ -89,8 +89,10 @@ async function main() {
   requireCondition(ready, 'QA_ALIAS_PROPAGATION_TIMEOUT');
   console.log('QA_ALIAS_VERSION_OK ' + uploadedVersionId);
   // Verify exposed features on the exact uploaded alias, using the ordinary provider/Redis paths.
-  await verifyLive('/api/catalog', 'rakuten', ['ranking', 'realtime'], authorization);
-  await verifyLive('/api/yahoo', 'yahoo', ['trend', 'search'], authorization);
+  const rakutenPassed = await verifyLive('/api/catalog', 'rakuten', ['ranking', 'realtime', 'search', 'detail'], authorization);
+  const yahooPassed = await verifyLive('/api/yahoo', 'yahoo', ['trend', 'search', 'detail'], authorization);
+  // The GitHub build check should certify both sources even when the Cloudflare log is private.
+  requireCondition(rakutenPassed && yahooPassed, 'QA_LIVE_INCOMPLETE');
 
 }
 async function verifyLive(path, source, modes, authorization) {
@@ -99,39 +101,58 @@ async function verifyLive(path, source, modes, authorization) {
   requireCondition(capability.ok, 'QA_CAPABILITY_HTTP_FAILED');
   if ((await capability.json())[source] !== true) {
     console.log('QA_LIVE_SKIPPED ' + source + ' configuration disabled');
-    return;
+    return false;
   }
+  let code;
   for (const mode of modes) {
     const query = new URLSearchParams({ mode });
     if (mode === 'search') query.set('keyword', '折りたたみ傘');
+    if (mode === 'detail') query.set('code', code);
     let response;
     try { response = await fetch(origin + path + '?' + query, { ...options, signal: AbortSignal.timeout(12000) }); }
-    catch { console.log('QA_LIVE_FAILED ' + source + ' ' + mode + ' transport'); return; }
+    catch { console.log('QA_LIVE_FAILED ' + source + ' ' + mode + ' transport'); return false; }
     if (!response.ok) {
       console.log('QA_LIVE_FAILED ' + source + ' ' + mode + ' HTTP_' + response.status);
-      return;
+      return false;
     }
     const data = await response.json();
     const products = data.products;
-    const ranked = mode !== 'search';
-    const valid = Number.isFinite(Date.parse(data.fetchedAt)) && Array.isArray(products) && products.length >= 2 &&
+    const ranked = mode === 'ranking' || mode === 'realtime' || mode === 'trend';
+    const key = product => source === 'yahoo' ? product.sourceCode : product.code;
+    const valid = Number.isFinite(Date.parse(data.fetchedAt)) && Array.isArray(products) && products.length >= (mode === 'detail' ? 1 : 2) &&
       products.every(product => product.source === source && typeof product.title === 'string' &&
         Number.isFinite(product.price) && typeof product.productUrl === 'string' &&
         (!ranked || Number.isInteger(product.rank))) &&
-      (!ranked || products.every((product, index) => index === 0 || products[index - 1].rank <= product.rank));
+      (!ranked || products.every((product, index) => index === 0 || products[index - 1].rank <= product.rank)) &&
+      (mode !== 'detail' || (products.length === 1 && key(products[0]) === code));
     if (!valid) {
       console.log('QA_LIVE_FAILED ' + source + ' ' + mode + ' invalid products');
-      return;
+      return false;
+    }
+    if (mode === 'search') {
+      code = key(products[0]);
+      const hasReviews = products.some(product => product.reviews > 0 && Number.isFinite(product.rating));
+      const hasRates = products.some(product => product.rate > 0);
+      const hasEstimates = source === 'yahoo' || products.some(product =>
+        product.estimatedCommission > 0 && product.affiliateUrl);
+      if (!hasReviews || !hasRates || !hasEstimates) {
+        console.log('QA_LIVE_FAILED ' + source + ' ' + mode + ' missing review, rate or link evidence');
+        return false;
+      }
     }
     console.log('QA_LIVE_OK ' + source + ' ' + mode + ' count=' + products.length +
-      ' fetchedAt=' + data.fetchedAt + ' links=' + products.filter(product => product.affiliateUrl).length);
+      ' fetchedAt=' + data.fetchedAt + ' reviews=' + products.filter(product => Number.isFinite(product.reviews)).length +
+      ' rates=' + products.filter(product => Number.isFinite(product.rate)).length +
+      ' estimates=' + products.filter(product => Number.isFinite(product.estimatedCommission)).length +
+      ' affiliateLinks=' + products.filter(product => product.affiliateUrl).length);
     if (mode !== modes.at(-1)) await new Promise(resolve => setTimeout(resolve, 2200));
   }
+  return true;
 }
 
 main().catch(error => {
   const code = error instanceof Error ? error.message : '';
-  const allowed = /^(QA_CAPABILITY_HTTP_FAILED|QA_CAPACITY_CONFIG_INVALID|QA_PASSWORD_MISSING|REDIS_TOKEN_MISSING|REDIS_ENDPOINT_INVALID|REDIS_ENDPOINT_MISMATCH|GIT_SHA_INVALID|REDIS_NETWORK_FAILED|REDIS_HTTP_[1-5][0-9]{2}|REDIS_RESPONSE_INVALID|REDIS_PING_FAILED|QA_UPLOAD_FAILED|QA_UPLOAD_VERSION_ID_MISSING|QA_ALIAS_PROPAGATION_TIMEOUT|QA_ALIAS_AUTH_OR_HTTP_FAILURE|QA_RUNTIME_NETWORK_FAILED|QA_RUNTIME_HTTP_[1-5][0-9]{2}|QA_RUNTIME_RESPONSE_INVALID|QA_RUNTIME_PROOF_MISMATCH)$/;
+  const allowed = /^(QA_LIVE_INCOMPLETE|QA_CAPABILITY_HTTP_FAILED|QA_CAPACITY_CONFIG_INVALID|QA_PASSWORD_MISSING|REDIS_TOKEN_MISSING|REDIS_ENDPOINT_INVALID|REDIS_ENDPOINT_MISMATCH|GIT_SHA_INVALID|REDIS_NETWORK_FAILED|REDIS_HTTP_[1-5][0-9]{2}|REDIS_RESPONSE_INVALID|REDIS_PING_FAILED|QA_UPLOAD_FAILED|QA_UPLOAD_VERSION_ID_MISSING|QA_ALIAS_PROPAGATION_TIMEOUT|QA_ALIAS_AUTH_OR_HTTP_FAILURE|QA_RUNTIME_NETWORK_FAILED|QA_RUNTIME_HTTP_[1-5][0-9]{2}|QA_RUNTIME_RESPONSE_INVALID|QA_RUNTIME_PROOF_MISMATCH)$/;
   console.error('QA_DEPLOY_STOPPED: ' + (allowed.test(code) ? code : 'UNEXPECTED_FAILURE'));
   process.exitCode = 1;
 });

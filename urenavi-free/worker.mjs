@@ -5,7 +5,8 @@ import catalog from './api/catalog.js';
 import yahoo from './api/yahoo.js';
 
 const branch = 'feature/urenavi-free-20261127';
-const workerName = 'urenavi-free-qa-191';
+const qaAliasPattern = /^verify-urenavi-free-qa-191\.[a-z0-9-]+\.workers\.dev$/;
+const qaHostPattern = /^(?:[a-z0-9-]+-)?urenavi-free-qa-191\.[a-z0-9-]+\.workers\.dev$/;
 const jsonHeaders = {
   'Cache-Control': 'no-store',
   'X-Robots-Tag': 'noindex, nofollow',
@@ -48,8 +49,7 @@ async function parseBody(request) {
 
 function deployment(url, env) {
   const version = env.WORKER_VERSION;
-  const host = new RegExp('^verify-' + workerName + '\\.[a-z0-9-]+\\.workers\\.dev$');
-  const qaHost = host.test(url.hostname);
+  const qaHost = qaAliasPattern.test(url.hostname);
   const [ref, sha] = (qaHost ? (env.URENAVI_FREE_BUILD_REF ?? '') : (version?.tag ?? '')).split(':');
   const matches = ref === branch && /^[a-f0-9]{40}$/.test(sha || '') && Boolean(version?.id) && url.origin === env.URENAVI_FREE_RAKUTEN_ORIGIN;
   return {
@@ -100,18 +100,18 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const preview = deployment(url, env);
-    // Protect the QA alias independently of deployment metadata and origin configuration.
-    if (/^verify-urenavi-free-qa-191\.[a-z0-9-]+\.workers\.dev$/.test(url.hostname)) {
+    // Per-version URLs share the same authentication as the fixed QA alias.
+    if (qaHostPattern.test(url.hostname)) {
       const denied = protectPreview(request, env);
       if (denied) return denied;
     }
     if (url.pathname === '/api/qa-version') {
-      if (!/^verify-urenavi-free-qa-191\.[a-z0-9-]+\.workers\.dev$/.test(url.hostname)) return new Response(null, { status: 404, headers: jsonHeaders });
+      if (!qaAliasPattern.test(url.hostname)) return new Response(null, { status: 404, headers: jsonHeaders });
       if (request.method !== 'GET') return new Response(null, { status: 405, headers: jsonHeaders });
       return Response.json({ sha: preview.sha ?? null, versionId: env.WORKER_VERSION?.id ?? null, yahooConfigured: Boolean(env.URENAVI_FREE_YAHOO_APP_ID), ready: preview.isIsolatedPreview }, { headers: jsonHeaders });
     }
     if (url.pathname === '/api/qa-redis') {
-      if (!/^verify-urenavi-free-qa-191\.[a-z0-9-]+\.workers\.dev$/.test(url.hostname))
+      if (!qaAliasPattern.test(url.hostname))
         return new Response(null, { status: 404, headers: jsonHeaders });
       if (request.method !== 'POST') return new Response(null, { status: 405, headers: jsonHeaders });
       if (!preview.isIsolatedPreview || request.headers.get('X-QA-Expected-Version') !== env.WORKER_VERSION?.id || request.headers.get('X-QA-Expected-Sha') !== preview.sha) return Response.json({ stage: 'VERSION_MISMATCH' }, { status: 409, headers: jsonHeaders });
