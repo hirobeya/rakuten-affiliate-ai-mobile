@@ -1,7 +1,7 @@
 'use strict';
 const { randomUUID } = require('node:crypto');
 const { createYahoo } = require('../lib/yahoo');
-const reserve = "if redis.call('EXISTS',KEYS[1])==1 then return 0 end; if redis.call('EXISTS',KEYS[2])==1 then return 0 end; if tonumber(redis.call('GET',KEYS[3]) or '0')>=tonumber(ARGV[2]) then return 0 end; redis.call('SET',KEYS[1],ARGV[1]); redis.call('SET',KEYS[2],'1','EX',2); redis.call('INCR',KEYS[3]); redis.call('EXPIRE',KEYS[3],172800); return 1";
+const reserve = "if redis.call('EXISTS',KEYS[1])==1 then return 0 end; if redis.call('EXISTS',KEYS[2])==1 then return 0 end; redis.call('SET',KEYS[1],ARGV[1]); redis.call('SET',KEYS[2],'1','PX',1000); redis.call('INCR',KEYS[3]); redis.call('EXPIRE',KEYS[3],172800); return 1";
 const finish = "if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end; redis.call('DEL',KEYS[1]); return 1";
 function allowed(env, preview, now) {
   const start = Date.parse(env.URENAVI_FREE_YAHOO_FROM), end = Date.parse(env.URENAVI_FREE_YAHOO_UNTIL);
@@ -23,7 +23,7 @@ async function handleYahoo(env, preview, query, deps = {}) {
   const nonce = randomUUID();
   const prefix = 'urenavi:free:yahoo:v1:';
   const pending = prefix + 'pending';
-  const day = Math.floor(now()/86400000);
+  const day = new Date(now()+9*3600000).toISOString().slice(0,10);
   const keys = [pending,prefix+'spacing',prefix+'used:'+day];
   async function evalCommand(script, keys, args) {
     const response = await send(env.URENAVI_FREE_REDIS_URL, {method:'POST', headers:{Authorization:'Bearer '+env.URENAVI_FREE_REDIS_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(['EVAL',script,keys.length,...keys,...args]),redirect:'manual',signal:AbortSignal.timeout(2500)});
@@ -33,7 +33,7 @@ async function handleYahoo(env, preview, query, deps = {}) {
     return body.result;
   }
   try {
-    if (await evalCommand(reserve,keys,[nonce,3]) !== 1) return {status:429,data:{message:'Yahoo!の検証枠は停止中または上限に達しました。'}};
+    if (await evalCommand(reserve,keys,[nonce]) !== 1) return {status:429,data:{message:'Yahoo!は通信中または一時停止中です。'}};
     if (!allowed(env,preview,now())) return closed;
     const data = await provider.search(query);
     if (await evalCommand(finish,[pending],[nonce]) !== 1) return closed;
