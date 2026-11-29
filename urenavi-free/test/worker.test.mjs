@@ -72,6 +72,13 @@ test('QA Redis probe is POST-only, requires authorization, and is not a public r
   const headers = { Authorization: 'Basic ' + Buffer.from('urenavi:' + env.URENAVI_FREE_PREVIEW_PASSWORD).toString('base64') };
   assert.equal((await worker.fetch(new Request(origin + '/api/qa-redis', { method: 'POST' }), env)).status, 401);
   assert.equal((await worker.fetch(new Request(origin + '/api/qa-redis', { headers }), env)).status, 405);
-  assert.equal((await worker.fetch(new Request(origin + '/api/qa-redis', { method: 'POST', headers }), env)).status, 503);
+  assert.equal((await worker.fetch(new Request(origin + '/api/qa-redis', { method: 'POST', headers }), env)).status, 409);
+  const sha = 'a'.repeat(40);
+  const versionId = 'abcdef12-3456-7890-1234-567890123456';
+  Object.assign(env, { WORKER_VERSION: { id: versionId }, URENAVI_FREE_BUILD_REF: 'feature/urenavi-free-20261127:' + sha, URENAVI_FREE_RAKUTEN_ORIGIN: origin });
+  assert.equal((await worker.fetch(new Request(origin + '/api/qa-version'), env)).status, 401);
+  assert.deepEqual(await (await worker.fetch(new Request(origin + '/api/qa-version', { headers }), env)).json(), { sha, versionId, yahooConfigured: false, ready: true });
+  assert.equal((await worker.fetch(new Request(origin + '/api/qa-redis', { method: 'POST', headers: { ...headers, 'X-QA-Expected-Version': 'old-version', 'X-QA-Expected-Sha': sha } }), env)).status, 409);
+  assert.equal((await worker.fetch(new Request(origin + '/api/qa-redis', { method: 'POST', headers: { ...headers, 'X-QA-Expected-Version': versionId, 'X-QA-Expected-Sha': sha } }), env)).status, 503);
   assert.equal((await worker.fetch(new Request('https://urenavi-free-public.fixture.workers.dev/api/qa-redis', { method: 'POST', headers }), env)).status, 404);
 });
