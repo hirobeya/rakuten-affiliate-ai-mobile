@@ -14,8 +14,7 @@ const env = {
   VERCEL_ENV: 'preview',
   VERCEL_GIT_COMMIT_REF: 'feature/urenavi-free-20261127',
   VERCEL_GIT_COMMIT_SHA: sha,
-  URENAVI_FREE_APPROVED_SHA: sha,
-  URENAVI_FREE_APPROVED_UNTIL: new Date(Date.now() + 3600000).toISOString(),
+  URENAVI_FREE_RAKUTEN_ENABLED: 'true',
   URENAVI_FREE_EVENT_SECRET: 'fixture-secret'.repeat(3),
   URENAVI_FREE_RAKUTEN_AFFILIATE_ID: id,
   URENAVI_FREE_APPROVED_AFFILIATE_HASH: createHash('sha256').update(id).digest('hex'),
@@ -24,13 +23,13 @@ const env = {
   URENAVI_FREE_RAKUTEN_ACCESS_KEY: 'test-access',
   URENAVI_FREE_REDIS_URL: 'https://fixture.upstash.io',
   URENAVI_FREE_REDIS_TOKEN: 'fixture',
-  URENAVI_FREE_DAILY_LIMIT: '4',
-  URENAVI_FREE_APPROVAL_LIMIT: '4'
+  URENAVI_FREE_DAILY_LIMIT: '8'
 };
 const headers = { 'x-vercel-forwarded-for': '192.0.2.1' };
 const itemUrl = 'https://item.rakuten.co.jp/fixture/123/';
 const affiliateUrl = 'https://hb.afl.rakuten.co.jp/hgc/provider-reported-id/?pc=' + encodeURIComponent(itemUrl);
 const sample = { itemCode: 'fixture:123', itemName: 'テスト商品', itemPrice: 3000, itemUrl, affiliateUrl, affiliateRate: 8 };
+const preview = { isIsolatedPreview: true, sha };
 const query = { keyword: '砂糖' };
 
 async function request(handler, options = {}) {
@@ -39,7 +38,7 @@ async function request(handler, options = {}) {
     status(code) { this.code = code; return this; },
     json(data) { return { code: this.code, data }; }
   };
-  return handler({ method: 'GET', headers, query, ...options }, res);
+  return handler({ method: 'GET', headers, query, clientIp: '192.0.2.1', ...options }, res);
 }
 
 test('normalizes input and rejects repeated parameters and invalid prices', () => {
@@ -85,19 +84,25 @@ test('budget and commission use actual values from the returned candidates', () 
   assert.deepEqual(orderProducts(products, 'commission'), [products[1]]);
 });
 
-test('approval is bound to the exact Preview commit and expiry', async () => {
-  for (const override of [
-    { VERCEL_ENV: 'production' },
-    { VERCEL_GIT_COMMIT_REF: 'main' },
-    { URENAVI_FREE_APPROVED_SHA: 'b'.repeat(40) },
-    { URENAVI_FREE_APPROVED_UNTIL: new Date(0).toISOString() }
-  ]) {
-    const handler = makeHandler({ ...env, ...override }, {
-      createState: () => assert.fail('no state access'),
-      createRakuten: () => assert.fail('no provider access')
-    });
-    assert.equal((await request(handler)).code, 503);
+test('Rakuten retains the deployment gate and does not consult timed grants', async () => {
+  const blocked = { createState: () => assert.fail('no state access'),
+    createRakuten: () => assert.fail('no provider access') };
+  for (const invalid of [undefined, {}, { ...preview, sha: 'bad' }, { isPublic: true, sha }]) {
+    assert.equal((await request(makeHandler(env, { ...blocked, preview: invalid }))).code, 503);
   }
+
+  const modes = [
+    { mode: 'search', keyword: '砂糖' }, { mode: 'search', keyword: 'ランタン' }, { mode: 'realtime' },
+    { mode: 'ranking', genre: '100227' }, { mode: 'detail', code: 'fixture:123' }
+  ];
+  let sends = 0;
+  const handler = makeHandler(env, {
+    preview,
+    createState: () => ({ claim: () => ['send'], finish: () => 1 }),
+    createRakuten: () => ({ get: () => { sends++; return { products: [] }; } })
+  });
+  for (const input of modes) assert.equal((await request(handler, { query: input })).code, 200);
+  assert.equal(sends, 5);
 });
 
 test('429 and uncertain responses leave the reservation untouched and never retry', async () => {
@@ -105,6 +110,7 @@ test('429 and uncertain responses leave the reservation untouched and never retr
     let sent = 0;
     let pending = false;
     const handler = makeHandler(env, {
+      preview,
       createRakuten: () => createRakuten(env, async () => {
         sent++;
         if (status === null) throw new Error('timeout');
@@ -128,6 +134,7 @@ test('429 and uncertain responses leave the reservation untouched and never retr
 test('cached reads skip the provider and analytics require the matching event proof', async () => {
   const calls = [];
   const handler = makeHandler(env, {
+    preview,
     createRakuten: () => ({ get: () => assert.fail('cache hit must not send') }),
     createState: () => ({
       claim: () => ['cached', JSON.stringify({ products: [{ code: sample.itemCode, affiliateUrl }] })],
@@ -167,7 +174,7 @@ test('Cloudflare public gate is separate from the trial grant and requires match
     preview: { isPublic: true, sha },
     createRakuten: () => ({}),
     createState: (_env, _send, options) => {
-      assert.deepEqual(options, { publicMode: true, trial: false });
+      assert.deepEqual(options, { scope: 'public' });
       return { claim: () => ['limited'] };
     }
   };

@@ -1,6 +1,6 @@
 'use strict';
 
-const modes = new Set(['search', 'ranking', 'realtime', 'rising', 'commission', 'budget', 'detail']);
+const modes = new Set(['search', 'ranking', 'realtime', 'rising', 'commission', 'budget', 'detail', 'popular', 'rate']);
 
 function parseQuery(input) {
   const { mode = 'search', keyword = '', genre = '', code = '', maxPrice = '' } = input;
@@ -24,6 +24,10 @@ function orderProducts(products, mode) {
     return products.filter(product => product.estimatedCommission > 0)
       .sort((a, b) => b.estimatedCommission - a.estimatedCommission);
   }
+  if (mode === 'popular') return products.filter(product => Number.isFinite(product.reviews))
+    .sort((a, b) => b.reviews - a.reviews);
+  if (mode === 'rate') return products.filter(product => product.rate > 0).sort((a, b) => b.rate - a.rate);
+  if (mode === 'trend' || mode === 'ranking' || mode === 'realtime') return [...products].sort((a, b) => a.rank - b.rank);
   if (mode === 'budget') return [...products].sort((a, b) => a.price - b.price);
   return products;
 }

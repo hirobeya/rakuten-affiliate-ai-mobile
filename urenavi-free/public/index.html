@@ -21,12 +21,13 @@
     <section class="themes" aria-label="ランキングから商品を発掘">
       <h2>商品発掘ランキング</h2>
     <nav aria-label="商品を探す">
-      <button type="button" data-mode="ranking">売れ筋ランキング</button>
-      <button type="button" data-mode="realtime">リアルタイムランキング</button>
-      <button type="button" data-mode="rising" hidden>急上昇商品</button>
+      <button type="button" data-mode="ranking" data-provider="rakuten">売れ筋ランキング</button>
+      <button type="button" data-mode="realtime" data-provider="rakuten">リアルタイムランキング</button>
+      <button type="button" data-mode="rising" data-provider="rakuten" hidden>急上昇ランキング</button>
+      <button type="button" data-mode="trend" data-provider="yahoo">Yahoo! 高評価トレンド</button>
       <button type="button" id="favorites">お気に入り</button>
     </nav>
-      <div class="actions"><button type="button" id="popular-ranking">人気候補（レビュー数順）</button><button type="button" id="commission-ranking">高報酬候補（楽天）</button></div>
+      <div class="actions"><button type="button" id="popular-ranking">人気候補（レビュー数順）</button><button type="button" id="commission-ranking">高報酬候補</button></div>
     </section>
     <section class="themes" aria-labelledby="theme-title">
       <h2 id="theme-title">季節のキーワード</h2>
@@ -34,6 +35,7 @@
     </section>
     <section class="hero" aria-label="商品検索"><h2>条件を指定して探す</h2>
       <form id="search">
+        <fieldset id="search-fields">
         <label for="keyword">商品名・キーワード</label>
         <div class="search-row">
           <input type="search" id="keyword" placeholder="例：折りたたみ傘" required maxlength="128" enterkeyhint="search">
@@ -42,12 +44,13 @@
         <label for="provider">検索先<select id="provider"><option value="rakuten">楽天市場</option><option value="yahoo">Yahoo!ショッピング</option></select></label>
         <div class="options">
           <label for="mode">探し方
-            <select id="mode"><option value="search">標準</option><option value="popular">人気候補ランキング（レビュー数順）</option><option value="budget">お買い得候補（価格の安い順）</option><option value="commission">高報酬候補（推定額順）</option></select>
+            <select id="mode"><option value="search">標準</option><option value="popular">人気候補ランキング（レビュー数順）</option><option value="budget">お買い得候補（価格の安い順）</option><option value="commission">高報酬候補（推定額順）</option><option value="rate" hidden>高料率候補（掲載料率順）</option></select>
           </label>
           <label for="price">予算上限（円）
             <input type="number" id="price" min="1" max="999999999" inputmode="numeric" placeholder="指定なし">
           </label>
         </div>
+        </fieldset>
       </form>
     </section>
     <section aria-labelledby="results-title">

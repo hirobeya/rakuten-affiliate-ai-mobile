@@ -6,10 +6,12 @@ const status = find('status');
 const panel = find('panel');
 const selected = new Map();
 const favoriteKey = 'urenavi-free-favorites-v1';
-const codePattern = /^[\w-]{1,64}:[\w-]{1,80}$/;
+const codePattern = /^(?:[\w-]{1,64}:[\w-]{1,80}|yahoo\/[\w-]{1,160})$/;
 const formatter = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', timeZone: 'Asia/Tokyo' });
 const yen = value => value.toLocaleString('ja-JP') + '円';
 let currentRequest;
+let activeProvider;
+const available = {};
 
 function element(tag, content, className) {
   const node = document.createElement(tag);
@@ -53,11 +55,11 @@ function buyLink(product) {
     link.rel = 'noopener noreferrer';
     return link;
   }
-  if (!product.affiliateUrl || product.expires <= Date.now()) return element('span', '購入リンクを表示できません。', 'meta');
+  if ((!product.affiliateUrl && !product.productUrl) || product.expires <= Date.now()) return element('span', '購入リンクを表示できません。', 'meta');
   const link = element('a', '楽天市場で見る', 'buy');
-  link.href = product.affiliateUrl;
+  link.href = product.affiliateUrl || product.productUrl;
   link.target = '_blank';
-  link.rel = 'sponsored noopener';
+  link.rel = product.affiliateUrl ? 'sponsored noopener' : 'noopener noreferrer';
   link.addEventListener('click', event => {
     if (product.expires <= Date.now()) {
       event.preventDefault();
@@ -76,7 +78,10 @@ function showPanel(title, body) {
 }
 
 function review(product) {
-  return product.reviews ? product.rating + ' / 5（' + product.reviews.toLocaleString('ja-JP') + '件）' : 'レビュー情報なし';
+  const parts = [];
+  if (product.reviews > 0 && Number.isFinite(product.rating)) parts.push(product.rating + ' / 5');
+  if (Number.isFinite(product.reviews)) parts.push(product.reviews.toLocaleString('ja-JP') + '件');
+  return parts.join(' ｜ ') || 'レビュー情報なし';
 }
 
 function detail(product) {
@@ -84,40 +89,49 @@ function detail(product) {
   body.append(element('h3', product.title), element('p', yen(product.price), 'money'),
     element('p', product.shop + ' ｜ ' + review(product), 'meta'));
   if (product.description) body.append(element('p', product.description));
-  body.append(buyLink(product));
+  body.append(element('p', sourceName(product.source) + ' ｜ ' + dateLabel(product.fetchedAt), 'meta'), buyLink(product));
   showPanel('商品情報', body);
   track(product, 'view');
 }
 
+const sourceName = source => source === 'yahoo' ? 'Yahoo!ショッピング' : '楽天市場';
+
+function dateLabel(value) {
+  return Number.isFinite(Date.parse(value)) ? formatter.format(new Date(value)) + '（日本時間）' : '取得日時不明';
+}
+
 function renderProduct(product, mode) {
   const card = element('article');
-  const source = product.source === 'yahoo' ? 'Yahoo!ショッピング' : '楽天市場';
+  const source = sourceName(product.source);
   const info = element('p', product.rank ? product.rank + '位' + (product.rankGain ? '（' + product.rankGain + '位上昇）' : '') + ' ｜ ' + source : source, 'meta');
-  if (product.displayRank) card.append(element('p', '候補内 '+product.displayRank+'位（レビュー数順）','meta'));
+  if (product.displayRank) card.append(element('p', '取得候補内 ' + product.displayRank + '位', 'meta'));
   card.append(info, element('h3', product.title), element('p', yen(product.price), 'money'),
     element('p', product.shop + ' ｜ ' + review(product), 'meta'));
   if (product.estimatedCommission !== null && mode === 'commission') {
     card.append(element('p', '推定報酬 ' + yen(product.estimatedCommission) + '・確定報酬は楽天のレポートで確認', 'meta'));
   }
 
+  if (mode === 'rate' && Number.isFinite(product.rate)) card.append(element('p', 'API掲載料率 ' + product.rate + '%', 'meta'));
+
   const actions = element('div', undefined, 'actions');
+  const favoriteCode = product.source === 'yahoo' ? 'yahoo/' + product.sourceCode : product.code;
   const favorite = button('お気に入り', () => {
     const codes = new Set(savedCodes());
-    if (codes.has(product.code)) codes.delete(product.code);
-    else if (codes.size < 30) codes.add(product.code);
+    if (codes.has(favoriteCode)) codes.delete(favoriteCode);
+    else if (codes.size < 30) codes.add(favoriteCode);
     else {
       status.textContent = 'お気に入りは30件まで保存できます。';
       return;
     }
     try {
       localStorage.setItem(favoriteKey, JSON.stringify([...codes]));
-      favorite.setAttribute('aria-pressed', String(codes.has(product.code)));
+      favorite.setAttribute('aria-pressed', String(codes.has(favoriteCode)));
     } catch {
       status.textContent = 'このブラウザにお気に入りを保存できませんでした。';
     }
   });
-  favorite.setAttribute('aria-pressed', String(savedCodes().includes(product.code)));
-  if (product.source === 'yahoo') { favorite.disabled = true; favorite.title = 'Yahoo!のお気に入り再取得は未対応です'; }
+  favorite.setAttribute('aria-pressed', String(savedCodes().includes(favoriteCode)));
+  favorite.disabled = !codePattern.test(favoriteCode);
 
   const compare = button('比較に追加', () => {
     if (selected.has(product.code)) selected.delete(product.code);
@@ -146,7 +160,7 @@ find('compare').addEventListener('click', () => {
   const table = element('table');
   const products = [...selected.values()];
   for (const [label, getter] of [
-    ['商品', item => item.title], ['取得元', item => item.source === 'yahoo' ? 'Yahoo!ショッピング' : '楽天市場'], ['価格', item => yen(item.price)],
+    ['商品', item => item.title], ['取得元', item => sourceName(item.source)], ['取得日時', item => dateLabel(item.fetchedAt)], ['価格', item => yen(item.price)],
     ['販売ショップ', item => item.shop], ['レビュー', review]
   ]) {
     const row = element('tr');
@@ -176,22 +190,34 @@ async function load(query, title, provider = 'rakuten') {
   find('results-title').textContent = title;
   results.replaceChildren();
   status.textContent = '商品情報を取得中です。';
+  find('results-title').scrollIntoView({ block: 'start' });
   try {
-    const upstreamQuery = provider === 'rakuten' && query.mode === 'popular' ? {...query,mode:'search'} : query;
-    const response = await fetch((provider === 'yahoo' ? '/api/yahoo?' : '/api/catalog?') + new URLSearchParams(upstreamQuery), { signal: request.signal });
+    const response = await fetch((provider === 'yahoo' ? '/api/yahoo?' : '/api/catalog?') + new URLSearchParams(query), { signal: request.signal });
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || '商品情報を読み込めませんでした。');
     if (request.signal.aborted) return;
-    const items = query.mode === 'popular' ? data.products.filter(item => Number.isFinite(item.reviews)).sort((a,b) => b.reviews-a.reviews).map((item,i)=>({...item,displayRank:i+1})) : data.products;
-    if (!items.length) {
-      status.textContent = query.mode === 'rising' ? '比較できる過去の順位がまだないか、順位が上がった商品がありません。' : '条件に合う商品が見つかりませんでした。';
-      return;
-    }
-    const time = formatter.format(new Date(data.updatedAt || data.fetchedAt));
-    const notes = [items.length + '件', (data.updatedAt ? '提供元更新 ' : '取得 ') + time + '（日本時間）'];
-    if (query.mode === 'popular') notes.push('取得候補内のレビュー数順・実売上順位ではありません');
-    if (query.mode === 'commission') notes.push('検索で取得した候補内の推定額順');
-    if (query.mode === 'budget') notes.push('送料・割引は購入先で確認');
+    const orderedCandidates = ['popular', 'commission', 'rate'].includes(query.mode);
+    const items = data.products.map((item, index) => ({
+      ...item, fetchedAt: data.fetchedAt, displayRank: orderedCandidates ? index + 1 : null
+    }));
+    const notes = [sourceName(provider), items.length + '件', '取得 ' + dateLabel(data.fetchedAt)];
+    if (data.updatedAt) notes.push('提供元更新 ' + dateLabel(data.updatedAt));
+    if (data.updatedOn) notes.push('提供元更新日 ' + data.updatedOn);
+    if (data.comparedAt) notes.push('比較対象 ' + dateLabel(data.comparedAt));
+    const basis = {
+      ranking: '楽天市場の日次ランキングの公式順位',
+      realtime: '楽天市場のリアルタイムランキングの公式順位',
+      rising: '同じ楽天ランキングの2時点に共通する商品の順位差順',
+      trend: 'Yahoo!公式順位（注文人数・レビュー評価などを組み合わせた指標）',
+      popular: '取得候補内のレビュー件数順',
+      commission: '取得候補内で商品価格×掲載料率（1商品1,000円上限）の概算順',
+      rate: '取得候補内のAPI掲載料率順',
+      budget: '商品価格順。送料・割引は購入先で確認',
+      search: '提供元の商品検索結果'
+    }[query.mode];
+    if (basis) notes.push(basis);
+    if (!items.length) notes.push(query.mode === 'rising' ?
+      '比較できる履歴がないか、順位が上がった商品がありません。' : '条件に合う商品が見つかりませんでした。');
     status.textContent = notes.join(' ｜ ');
     results.append(...items.map(item => renderProduct(item, query.mode)));
   } catch (error) {
@@ -200,18 +226,42 @@ async function load(query, title, provider = 'rakuten') {
   }
 }
 
-find('provider').addEventListener('change', () => {
-  const commission = find('mode').querySelector('option[value="commission"]');
-  commission.disabled = find('provider').value === 'yahoo';
-  if (commission.disabled && find('mode').value === 'commission') find('mode').value = 'search';
-});
+function updateSearchOptions() {
+  activeProvider = find('provider').value;
+  for (const [mode, source] of [['commission', 'rakuten'], ['rate', 'yahoo']]) {
+    const option = find('mode').querySelector('option[value="' + mode + '"]');
+    option.disabled = activeProvider !== source;
+    option.hidden = option.disabled;
+    if (option.disabled && find('mode').value === mode) find('mode').value = 'search';
+  }
+}
+
+function search(mode) {
+  if (!find('search').reportValidity()) return;
+  const title = { popular: '人気候補', commission: '高報酬候補', rate: '高料率候補' }[mode] || '検索結果';
+  load({ keyword: find('keyword').value, mode, maxPrice: find('price').value }, title, activeProvider);
+}
+
+find('provider').addEventListener('change', updateSearchOptions);
 find('search').addEventListener('submit', event => {
   event.preventDefault();
-  load({ keyword: find('keyword').value, mode: find('mode').value, maxPrice: find('price').value }, '検索結果', find('provider').value);
+  search(find('mode').value);
 });
 document.querySelectorAll('nav [data-mode]').forEach(node => {
-  node.addEventListener('click', () => load({ mode: node.dataset.mode }, node.textContent));
+  node.addEventListener('click', () => load({ mode: node.dataset.mode }, node.textContent, node.dataset.provider));
 });
+for (const [id, getMode] of [['popular-ranking', () => 'popular'],
+  ['commission-ranking', () => activeProvider === 'yahoo' ? 'rate' : 'commission']]) {
+  find(id).addEventListener('click', () => {
+    const mode = getMode();
+    find('mode').value = mode;
+    if (!find('keyword').value.trim()) {
+      find('keyword').focus();
+      return;
+    }
+    search(mode);
+  });
+}
 
 find('favorites').addEventListener('click', () => {
   const list = element('div');
@@ -221,7 +271,8 @@ find('favorites').addEventListener('click', () => {
     const row = element('article');
     row.append(button('商品を表示（' + code + '）', () => {
       panel.close();
-      load({ mode: 'detail', code }, 'お気に入りの商品');
+      const yahoo = code.startsWith('yahoo/');
+      load({ mode: 'detail', code: yahoo ? code.slice(6) : code }, 'お気に入りの商品', yahoo ? 'yahoo' : 'rakuten');
     }), button('削除', () => {
       try {
         localStorage.setItem(favoriteKey, JSON.stringify(savedCodes().filter(value => value !== code)));
@@ -248,14 +299,33 @@ for (const keyword of themes) {
     find('keyword').value = keyword;
     find('mode').value = 'search';
     find('price').value = '';
-    load({ keyword, mode: 'search' }, '季節のおすすめ検索', find('provider').value);
+    load({ keyword, mode: 'search' }, '季節の注目商品 ｜ ' + keyword, activeProvider);
   }));
 }
 
-// Display rank changes only after the active deployment enables rank history.
-fetch('/api/catalog?mode=capabilities')
-  .then(response => response.ok ? response.json() : null)
-  .then(config => {
-    if (config?.rising === true) document.querySelector('[data-mode="rising"]').hidden = false;
-  })
-  .catch(() => {});
+async function capabilities(path) {
+  try {
+    const response = await fetch(path + '?mode=capabilities');
+    return response.ok ? await response.json() : {};
+  } catch {
+    return {};
+  }
+}
+
+Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([rakuten, yahoo]) => {
+  available.rakuten = rakuten.rakuten === true;
+  available.yahoo = yahoo.yahoo === true;
+  for (const option of find('provider').options) option.disabled = !available[option.value];
+  if (!available[find('provider').value]) find('provider').value = available.yahoo ? 'yahoo' : 'rakuten';
+  updateSearchOptions();
+  for (const node of document.querySelectorAll('nav [data-mode]')) {
+    node.disabled = !available[node.dataset.provider];
+    if (node.dataset.mode === 'rising') node.hidden = rakuten.rising !== true;
+  }
+  find('search-fields').disabled = !available.rakuten && !available.yahoo;
+  for (const link of document.querySelectorAll('#themes button, #popular-ranking, #commission-ranking')) {
+    link.disabled = !available.rakuten && !available.yahoo;
+  }
+  if (!available.rakuten && !available.yahoo) status.textContent = '商品データを取得できません。公式ランキングのリンクをご利用ください。';
+});
+updateSearchOptions();

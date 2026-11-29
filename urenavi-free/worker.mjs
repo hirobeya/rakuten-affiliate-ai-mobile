@@ -1,4 +1,6 @@
-import { createHash, timingSafeEqual, randomUUID } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
+import yahooProvider from './lib/yahoo.js';
 import catalog from './api/catalog.js';
 import yahoo from './api/yahoo.js';
 
@@ -117,7 +119,15 @@ export default {
     }
     if (url.pathname === '/api/yahoo') {
       if (request.method !== 'GET') return new Response(null, { status: 405, headers: jsonHeaders });
-      const result = await yahoo.handleYahoo(env, preview, asQuery(url));
+      const query = asQuery(url);
+      if (query.mode === 'capabilities') return Response.json({
+        yahoo: yahoo.allowed(env, preview) && Boolean(yahooProvider.createYahoo(env))
+      }, { headers: jsonHeaders });
+      const ip = request.headers.get('CF-Connecting-IP');
+      const secret = env.URENAVI_FREE_EVENT_SECRET;
+      const client = ip && isIP(ip) && typeof secret === 'string' && secret.length >= 32 ?
+        createHmac('sha256', secret).update(ip).digest('hex') : null;
+      const result = await yahoo.handleYahoo(env, preview, query, { client });
       return Response.json(result.data, { status: result.status, headers: jsonHeaders });
     }
     if (url.pathname !== '/api/catalog') {

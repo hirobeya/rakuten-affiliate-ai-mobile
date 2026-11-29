@@ -1,51 +1,30 @@
 # 無料ウレナビ
 
-このディレクトリが無料版の配備ルート。既存のVercelプロジェクト、環境変数、データベースとは分離する。楽天アプリIDは登録URLの適合と他経路の通信状況を確認したうえで再利用を判断する。設定を空にした検証版ではトップページを表示し、商品APIは503を返す。検索エンジンの登録はHTMLとHTTPの両方で停止する。
+楽天市場とYahoo!ショッピングの商品発掘・比較用Worker。UIはログイン不要。隔離QAの固定URLにのみ Basic 認証を適用する。既存のVercel環境・有料版・本番DBと設定を共有しない。
 
-## Cloudflare Workers Freeの隔離検証
+## 取得元と表示
 
-- 専用の `urenavi-free-qa-191` Workerを使用する。Workers Freeのアカウントであることを確認する。設定は `workers_dev: false` で通常ルートを無効にし、バージョンURLを有効にする。既存Workerとカスタムドメインへの変更は不要。
-- Gitの対象ブランチのHEAD・作業ツリーの状態を確認し、`npm test` を実行後、`wrangler versions upload --preview-alias verify --tag "feature/urenavi-free-20261127:<確認した40桁のHEAD>"` を実行する。初回は秘密設定を持たせず、静的ページ200および商品API503を確認する。バージョンアップロード後の有効化・昇格コマンドはこの手順に含めない。
-- 実測に進む前にCloudflare Accessで固定の検証用別名URL（`verify-`から始まるWorkersのバージョンURL）を検証者専用にする。その固定URLを楽天で登録し、アプリIDが既存経路と共有されていないことを確認する。Cloudflare版はバージョンメタデータの存在、ブランチとSHAを含むタグ、固定URL、承認済みSHAと期限を照合する。アップロード後は実際のバージョンIDを配備記録と照合する。設定移行で楽天の既存承認を引き継がない。
-- 本番の無料枠はWorkers Free 100,000 Workerリクエスト/日。Upstashは専用Free Redis（月500,000コマンド・250 MB）を使い、有料化やカード登録を行わない。上限・障害時はアプリの検索を停止させる。同時実行試験は利用枠に収まる量で行い、上限到達まで実サービスに負荷をかけない。
+- 楽天の売れ筋・リアルタイムは公式ランキングAPIの順位。急上昇は取得元更新時刻が5分以上離れた同条件の2回に共通する商品について、公式順位が改善した幅を表示する。履歴は最長1時間。比較元の時刻も表示する。
+- Yahoo!の高評価トレンドは注文人数・レビューなどを組み合わせた公式順位。キーワード検索の人気候補は取得範囲内のレビュー件数順。高料率候補はYahoo!の掲載料率順。
+- 楽天の高報酬候補は取得した商品の価格×掲載料率（1商品1,000円上限）を参考額として並べる。成果の確定は楽天のレポートで確認する。価格、掲載料率、レビュー件数、順位が欠ける場合はその値を補わない。
+- 季節の注目商品は日本時間の季節に合う編集キーワードから商品検索する。商品カード、詳細、比較は取得元を表示し、取得日時と提供元更新日時を区別する。お気に入りには商品識別子のみ保存する。
+- 楽天の購入リンクは対象商品と照合済みの公式アフィリエイトURLを優先する。Yahoo!は公式の商品リンクを使用する。Amazonは公式ページへのリンクのみ。
+- [楽天商品検索API](https://webservice.rakuten.co.jp/documentation/ichiba-item-search) ／ [楽天キャッシュ条件](https://webservice.faq.rakuten.net/hc/ja/articles/900001974343) ／ [楽天の他社商品併置](https://webservice.faq.rakuten.net/hc/ja/articles/900001970786) ／ [Yahoo!商品検索](https://developer.yahoo.co.jp/webapi/shopping/v3/itemsearch.html) ／ [Yahoo!高評価トレンド](https://developer.yahoo.co.jp/webapi/shopping/shopping/v1/highRatingTrendRanking.html)
 
-## データと表示
+## 隔離QA
 
-- 接続対象は楽天市場の公式商品検索とランキングAPI。価格・レビュー・順位は提供元と時刻を表示する。お買い得候補は予算上限付きの価格順で、値下げや最安値を示すものではない。
-- 急上昇は同一条件で取得したリアルタイムランキングの順位差。取得元時刻が5分以上離れ、両方の順位が確認できた商品だけ表示する。順位比較用の保存は最長1時間。季節のキーワードは編集した検索候補。
-- 楽天の成果リンクは、承認済みの運営者IDを付けた楽天APIの応答から取得する。商品URLと購入先が照合できたリンクを原文のまま掲載。楽天の応答リンク内のIDが送信IDと異なる場合があるため、実測ではアフィリエイトレポート側も確認する。
-- 表示する推定報酬は取得時点の価格×提示料率で1商品1,000円を上限とした参考値。確定報酬の正本は楽天アフィリエイトのレポート。お気に入りには商品コードだけを保存し、商品情報は利用者が開いたときに取得する。
-- Yahoo!ショッピングとAmazonは未接続。追加時は各社アダプターで正規化し、取得元、商品識別子、購入リンクを揃える。複数ECの価格を横断比較する前に、Amazonの新品・中古の最低価格表示など、各社固有条件を満たす。
-- 公式資料 [楽天 データ更新](https://webservice.faq.rakuten.net/hc/ja/articles/900001974343) ／ [楽天 他社商品併置](https://webservice.faq.rakuten.net/hc/ja/articles/900001970786) ／ [Yahoo! 商品検索](https://developer.yahoo.co.jp/webapi/shopping/v3/itemsearch.html) ／ [Amazon 運営ポリシー](https://affiliate.amazon.co.jp/help/operating/policies) ／ [Vercel 利用規約](https://vercel.com/legal/terms)
+- 専用の `urenavi-free-qa-191` Workerで、対象ブランチの作業ツリーから `node urenavi-free/deploy-qa.mjs` を実行する。Workerのバージョンを `verify` エイリアスにアップロードし、認証付きのメタデータで実行SHAとバージョンIDを照合する。QAの通常ルートは `workers_dev: false`。
+- 設定はWorkers Buildsの変数・シークレットを使用する。従来の `URENAVI_FREE_PREVIEW_PASSWORD`、`URENAVI_FREE_REDIS_URL`、`URENAVI_FREE_REDIS_TOKEN` を再利用する。集計用の `URENAVI_FREE_EVENT_SECRET` が未設定なら、QAに限りパスワードから用途別に導出する。
+- 楽天は登録済みのQA URL、アプリID・アクセスキー・運営者のアフィリエイトIDとその照合用SHA-256、`URENAVI_FREE_RAKUTEN_ENABLED=true` を使用する。Yahoo!は `URENAVI_FREE_YAHOO_APP_ID`、`URENAVI_FREE_YAHOO_TERMS_CONFIRMED=true`、`URENAVI_FREE_YAHOO_ENABLED=true` を使用する。各社の条件と該当する利用登録を確認できた設定だけ有効にする。
+- 楽天キャッシュの利用条件を確認した環境で `URENAVI_FREE_CACHE_APPROVED=true` を設定すると、共有キャッシュが60秒間有効になる。さらに `URENAVI_FREE_RANK_HISTORY_APPROVED=true` を設定すると急上昇を利用できる。Yahoo!商品データの共有キャッシュは使用しない。
+- 配備先の照合後、利用可能な提供元のランキングと楽天リアルタイム／Yahoo!検索を各1回実行し、件数と取得日時を出す。停止・設定不足は提供元別に記録する。商品や認証情報をビルドログに書かない。
 
-## 通信承認と停止
+## 無料枠と停止
 
-実接続には、このブランチ・対象SHA・有効期限・日次上限・承認全体の送信上限・登録済みサイトURLを含む新しい承認が必要。実行SHAは配備側のバージョン情報に基づき照合する。明示の承認まで以下は設定しない。
+- Workers Freeは1日100,000リクエスト。Upstash Freeは月500,000コマンド、250 MB。予約・完了に加えて詳細、クリック、楽天キャッシュなどに1取得あたり36コマンドを見込み、拒否・監視用に25%を確保し、31日で割った上限は336取得/日。楽天・Yahoo!共通の上限を `URENAVI_FREE_DAILY_LIMIT` で1〜336、IPごとの1分上限を `URENAVI_FREE_SEARCHES_PER_IP_MINUTE` で1〜8に設定できる。UTCの日次枠は公開・QAで同じRedisを使用した場合も共有する。
+- 楽天とYahoo!は独立した送信中フラグで保護し、同じ提供元への予約は最低2秒間隔。Yahoo!商品検索APIの30件/分に対応する。429、通信結果不明、Redis障害では送信を自動再試行しない。失敗した提供元の送信中フラグは結果を照合してから当該フラグだけ復旧する。
+- [Yahoo!商品検索の利用制限](https://developer.yahoo.co.jp/changelog/2022-05-20-shopping294.html) ／ [Upstash Free](https://upstash.com/pricing/redis)
 
-- `URENAVI_FREE_APPROVED_SHA`、`URENAVI_FREE_APPROVED_FROM`、`URENAVI_FREE_APPROVED_UNTIL`（ISO 8601）、`URENAVI_FREE_DAILY_LIMIT`、`URENAVI_FREE_APPROVAL_LIMIT`
-- `URENAVI_FREE_RAKUTEN_ORIGIN`、`URENAVI_FREE_RAKUTEN_APP_ID`、`URENAVI_FREE_RAKUTEN_ACCESS_KEY`、`URENAVI_FREE_RAKUTEN_AFFILIATE_ID`、`URENAVI_FREE_APPROVED_AFFILIATE_HASH`
-- 隔離したRedisの `URENAVI_FREE_REDIS_URL`、`URENAVI_FREE_REDIS_TOKEN` と独立した `URENAVI_FREE_EVENT_SECRET`。閲覧・クリックの重複防止は30分、日別集計は90日。
-- 楽天データ保存条件と配備先を確認後、`URENAVI_FREE_CACHE_APPROVED=true` で60秒の共有キャッシュを有効にする。公開時の順位履歴は、別の `URENAVI_FREE_RANK_HISTORY_APPROVED=true` を設定してから有効にする。検証枠では共有キャッシュと順位履歴は常に無効。
+## 公開判定
 
-通信予約はRedisで原子的に記録する。429、タイムアウト、処理中断、結果保存失敗で予約が残った場合は楽天への送信が止まる。運営者は停止を維持して記録を照合し、送信が終わったことと残りの承認枠を確認した後に当該予約だけを解除する。期限切れや再配備で自動解除しない。商用配備と検索登録は、運用先を確定し実機・実データと帰属を検証してから実装する。
-
-## iPhone検証
-
-承認済みの隔離検証URLをSafariで開く。一般検索、予算上限、売れ筋、詳細、2商品の比較、お気に入り登録・再読み込み、購入リンクの順に確認する。楽天への遷移は購入確定前に終了する。検索・ランキングに必要な通信を事前に数え、急上昇の確認には提供元の異なる時刻の取得枠を含める。
-
-### 初回の楽天実測で申請する範囲
-
-1. 商品検索1回。キーワード「折りたたみ傘」、ジャンル全体、標準順、価格条件なし。
-2. 楽天市場ランキング1回。総合、1ページ目、通常ランキング。
-3. 商品詳細の再取得1回。上の結果でお気に入りに追加した同一商品コードを指定。
-4. 最大3回、日次上限3回、承認時に確定する日本時間の開始から30分間。楽天公式上限は同一アプリIDで毎秒1回以下。アプリの予約間隔は最低2秒。429、結果不明、Redis障害、承認範囲の不一致があれば停止し、再試行しない。
-5. 初回は共有キャッシュ・順位履歴の保存を無効にする。集計はテスト環境に限定する。楽天応答のリンクは改変せず、商品一致を確認する。自己購入・クリックの反復は行わない。
-
-## 一般公開枠の設定
-
-管理者の3通信枠と公開枠は配備先・公開フラグ・承認変数を分ける。今回の検証用Workerでは公開枠を起動しない。公開時は専用の `urenavi-free-public` Worker、配備元の同じタグ形式、楽天に登録した実URLと一致する `URENAVI_FREE_PUBLIC_ORIGIN` / `URENAVI_FREE_RAKUTEN_ORIGIN`、リリースSHAに一致する `URENAVI_FREE_PUBLIC_SHA`、`URENAVI_FREE_PUBLIC_ENABLED=true` が必要。公開枠は検索ごとの30分承認を参照しない。管理者検証と公開の同時利用が不要になった時点で管理者検証を無効にする。楽天アプリIDが他サービスと共用の場合はこのアプリだけで通信間隔を保証できないため、共有の上限管理を用意するか専用化する。
-
-- Upstashの月500,000コマンドについて、予約・完了と詳細・クリックおよびキャッシュ更新用に検索単位あたり36コマンドを予算化。拒否・監視用に25%を残し、31日で割った公開上限は336件/日、31日では10,416件。負荷検証前は `URENAVI_FREE_DAILY_LIMIT` をこの範囲内の低い値に設定する。レスポンスサイズ・保存量・帯域の上限、拒否やイベントの実測に応じて見直す。
-- 予約時は `URENAVI_FREE_SEARCHES_PER_IP_MINUTE` で1～8回/分の端末側IP制限を設定できる。上流全体は2秒に1予約まで、追加の端末・Workerインスタンスにも同じRedisの上限が適用される。Freeの上限が近づいた場合は公開フラグを無効にして翌サイクルの回復を確認する。大量リクエストの拒否にもRedisコマンドがかかるため、公開時の入口の流量対策とUsageの確認が必要。
-- ローカル隔離Redisの観測値は、公開モードのキャッシュなし検索17コマンド、初回詳細・初回クリックを各1回含めると28コマンド。UpstashはEVAL本体と内部Redisコマンドをそれぞれ数えるため、クラウド側Usageでも照合する。
-- 検証枠では検索・ランキング・商品再取得を各1回まで予約し、再取得は当該枠の検索またはランキングが返したコードに限る。予約の重複はサーバーで拒否する。楽天への通信開始前に検証者と承認時刻を合わせる。
+隔離QAで公式データ取得、順位と根拠の表示、最大3商品の比較、お気に入り再取得、購入リンクの一致を確認する。成功した提供元と機能から公開可否を判定する。一般公開は専用の `urenavi-free-public` Workerに限定し、対象URL・バージョン・`URENAVI_FREE_PUBLIC_SHA`・`URENAVI_FREE_PUBLIC_ENABLED=true` を照合する。公開先に登録したアプリ情報と無料枠を使用する。公開URLの設定はQAスクリプトの対象外。

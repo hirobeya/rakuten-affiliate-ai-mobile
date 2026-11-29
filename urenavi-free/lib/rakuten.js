@@ -66,6 +66,7 @@ function normalize(item, ranked) {
     reviews: numberIn(item.reviewCount, 0, Number.MAX_SAFE_INTEGER),
     rating: numberIn(item.reviewAverage, 0, 5),
     rank,
+    productUrl: destination.href,
     affiliateUrl: affiliateLink(item.affiliateUrl, destination)
   };
 }
@@ -93,7 +94,7 @@ function createRakuten(env, send = fetch) {
         if (query.maxPrice) params.set('maxPrice', query.maxPrice);
         params.set('hits', '30');
         params.set('availability', '1');
-        const sort = { budget: '+itemPrice', commission: '-affiliateRate' };
+        const sort = { budget: '+itemPrice', commission: '-affiliateRate', popular: '-reviewCount' };
         params.set('sort', sort[query.mode] || 'standard');
       }
       url.search = params;
