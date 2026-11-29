@@ -23,7 +23,7 @@ function createYahoo(env, send = fetch) {
   return {
     async search(query) {
       if (typeof query.keyword !== 'string' || !query.keyword.trim() || query.keyword.length > 128 ||
-          !['search','budget'].includes(query.mode) ||
+          !['search','budget','popular'].includes(query.mode) ||
           (query.maxPrice && !/^[1-9][0-9]{0,8}$/.test(query.maxPrice))) throw new Error('invalid-query');
       const url = new URL(endpoint);
       url.searchParams.set('appid', env.URENAVI_FREE_YAHOO_APP_ID);
@@ -31,11 +31,13 @@ function createYahoo(env, send = fetch) {
       url.searchParams.set('results', '20');
       if (query.maxPrice) url.searchParams.set('price_to', query.maxPrice);
       if (query.mode === 'budget') url.searchParams.set('sort', '+price');
+      if (query.mode === 'popular') url.searchParams.set('sort', '-review_count');
       const response = await send(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
       if (!response.ok) throw new Error('yahoo-unavailable');
       const data = await response.json();
       if (!Array.isArray(data.hits)) throw new Error('yahoo-invalid-response');
       const products = data.hits.map(normalize).filter(Boolean).filter(p => !query.maxPrice || p.price <= Number(query.maxPrice));
+      if (query.mode === 'popular') products.sort((a,b) => (b.reviews ?? -1) - (a.reviews ?? -1));
       return { source: 'yahoo', fetchedAt: new Date().toISOString(), products };
     }
   };
