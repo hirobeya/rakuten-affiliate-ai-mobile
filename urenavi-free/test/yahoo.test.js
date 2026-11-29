@@ -27,3 +27,28 @@ test('Yahoo failure does not settle or retry',async()=>{
  const result=await handleYahoo(env,preview,query,{now:()=>now,redisFetch:async()=>{reserve++;return Response.json({result:1});},providerFetch:async()=>{sent++;return new Response('',{status:429});}});
  assert.equal(result.status,503);assert.equal(reserve,1);assert.equal(sent,1);
 });
+
+test('Yahoo allows more than three sequential requests on one day while retaining atomic usage counting and rate spacing',async()=>{
+ let used=0, pending=false, last=-Infinity, clock=now, sends=0;
+ const redisFetch=async(_,opts)=>{
+   const args=JSON.parse(opts.body);
+   if(args[2]===3){
+     assert.equal(args.length,7);
+     assert.match(args[1],/INCR/);
+     assert.match(args[1],/'PX',1000/);
+     assert.doesNotMatch(args[1],/ARGV\[2\]/);
+     if(pending || clock-last<1000) return Response.json({result:0});
+     used++;pending=true;last=clock;
+   } else { pending=false; }
+   return Response.json({result:1});
+ };
+ const deps={now:()=>clock,redisFetch,providerFetch:async()=>{sends++;return Response.json({hits:[hit]});}};
+ for(let i=0;i<5;i++){assert.equal((await handleYahoo(env,preview,query,deps)).status,200);clock+=1000;}
+ clock-=500;
+ assert.equal((await handleYahoo(env,preview,query,deps)).status,429);
+ assert.equal(used,5);assert.equal(sends,5);
+});
+test('Yahoo Redis quota or connection error blocks provider before sending',async()=>{
+ const result=await handleYahoo(env,preview,query,{now:()=>now,redisFetch:async()=>new Response('',{status:429}),providerFetch:()=>assert.fail('provider must not be called')});
+ assert.equal(result.status,503);
+});
