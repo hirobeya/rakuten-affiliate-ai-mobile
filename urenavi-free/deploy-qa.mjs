@@ -45,6 +45,7 @@ async function main() {
       '--var', 'URENAVI_FREE_RAKUTEN_ORIGIN:' + origin,
       '--var', 'URENAVI_FREE_REDIS_URL:' + redis,
       '--var', 'URENAVI_FREE_BUILD_REF:feature/urenavi-free-20261127:' + sha,
+      ...(env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED === 'true' && env.URENAVI_FREE_YAHOO_ENABLED === 'true' && env.URENAVI_FREE_YAHOO_APP_ID ? ['--var','URENAVI_FREE_YAHOO_TERMS_CONFIRMED:true','--var','URENAVI_FREE_YAHOO_ENABLED:true'] : []),
       '--secrets-file', file], { encoding: 'utf8', stdio: ['ignore','pipe','pipe'] });
     requireCondition(result.status === 0, 'QA_UPLOAD_FAILED');
     const ids = [...(result.stdout || '').matchAll(/Worker Version ID:\s*([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/ig)];
