@@ -25,7 +25,7 @@ test('Yahoo successful search reserves and settles independently',async()=>{
 test('Yahoo failure does not settle or retry',async()=>{
  let reserve=0, sent=0;
  const result=await handleYahoo(env,preview,query,{client:'fixture',now:()=>now,redisFetch:async()=>{reserve++;return Response.json({result:['send']});},providerFetch:async()=>{sent++;return new Response('',{status:429});}});
- assert.equal(result.status,503);assert.equal(reserve,1);assert.equal(sent,1);
+ assert.equal(result.status,503);assert.equal(result.stage,'YAHOO_HTTP_429');assert.equal(reserve,1);assert.equal(sent,1);
 });
 
 test('Yahoo allows more than three sequential requests on one day while retaining atomic usage counting and rate spacing',async()=>{

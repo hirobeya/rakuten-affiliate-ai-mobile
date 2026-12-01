@@ -10,25 +10,29 @@ function allowed(env, preview) {
 }
 
 async function handleYahoo(env, preview, query, deps = {}) {
-  const closed = { status: 503, data: { message: 'Yahoo!の商品取得は現在停止中です。' } };
-  if (!allowed(env, preview)) return closed;
+  const closed = stage => ({ status: 503, stage, data: { message: 'Yahoo!の商品取得は現在停止中です。' } });
+  if (!allowed(env, preview)) return closed('DISABLED');
   const parsed = parseYahooQuery(query);
   if (!parsed) return { status: 400, data: { message: '検索条件を確認してください。' } };
   const provider = createYahoo(env, deps.providerFetch);
   const state = createState(env, deps.redisFetch, { provider: 'yahoo', scope: preview.isPublic ? 'public' : 'qa' });
-  if (!provider || !state || !deps.client) return closed;
+  if (!provider || !state) return closed('CONFIGURATION');
+  if (!deps.client) return closed('CLIENT_IDENTITY');
+  let stage = 'REDIS_CLAIM';
   try {
     const nonce = randomUUID();
     const [action] = await state.claim(parsed, deps.client, nonce);
     if (action === 'busy' || action === 'limited') {
       return { status: 429, data: { message: 'Yahoo!の商品取得が集中しています。時間をおいてお試しください。' } };
     }
-    if (action !== 'send') return closed;
+    if (action !== 'send') return closed(action === 'stopped' ? 'PENDING' : stage);
+    stage = 'YAHOO_RESPONSE';
     const data = await provider.search(parsed);
-    if (await state.finish(parsed, nonce, data) !== 1) return closed;
+    stage = 'REDIS_FINISH';
+    if (await state.finish(parsed, nonce, data) !== 1) return closed(stage);
     return { status: 200, data };
-  } catch {
-    return closed;
+  } catch (error) {
+    return closed(stage === 'YAHOO_RESPONSE' && /^YAHOO_HTTP_[1-5][0-9]{2}$/.test(error?.message) ? error.message : stage);
   }
 }
 

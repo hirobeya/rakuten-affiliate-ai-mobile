@@ -106,6 +106,28 @@ async function main() {
   console.log(allPassed ? 'QA_LIVE_COMPLETE' : 'QA_LIVE_INCOMPLETE');
 }
 
+async function yahooReservationClear() {
+  try {
+    // Inspect the same reservation key used by Yahoo without touching its value.
+    const response = await fetch(redis, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(['EXISTS', 'urenavi:free:yahoo:v1:pending']),
+      redirect: 'manual', signal: AbortSignal.timeout(2500)
+    });
+    if (!response.ok) {
+      console.log('QA_LIVE_BLOCKED yahoo REDIS_HTTP_' + response.status);
+      return false;
+    }
+    const { result } = await response.json();
+    if (result === 0) return true;
+    console.log('QA_LIVE_BLOCKED yahoo ' + (result === 1 ? 'PENDING_PRIOR_REQUEST' : 'REDIS_RESULT_INVALID'));
+  } catch {
+    console.log('QA_LIVE_BLOCKED yahoo REDIS_TRANSPORT_OR_PARSE');
+  }
+  return false;
+}
+
 async function verifyLive(path, source, modes, authorization) {
   const options = { headers: { Authorization: authorization }, redirect: 'error', signal: AbortSignal.timeout(12000) };
   const capability = await fetch(origin + path + '?mode=capabilities', options);
@@ -114,6 +136,7 @@ async function verifyLive(path, source, modes, authorization) {
     console.log('QA_LIVE_SKIPPED ' + source + ' configuration disabled');
     return false;
   }
+  if (source === 'yahoo' && !await yahooReservationClear()) return false;
   let code;
   for (const mode of modes) {
     const query = new URLSearchParams({ mode });
@@ -123,7 +146,9 @@ async function verifyLive(path, source, modes, authorization) {
     try { response = await fetch(origin + path + '?' + query, { ...options, signal: AbortSignal.timeout(12000) }); }
     catch { console.log('QA_LIVE_FAILED ' + source + ' ' + mode + ' transport'); return false; }
     if (!response.ok) {
-      console.log('QA_LIVE_FAILED ' + source + ' ' + mode + ' HTTP_' + response.status);
+      const stage = response.headers.get('X-QA-Live-Stage') ?? '';
+      const diagnostic = /^(DISABLED|CONFIGURATION|CLIENT_IDENTITY|PENDING|REDIS_CLAIM|REDIS_FINISH|YAHOO_RESPONSE|YAHOO_HTTP_[1-5][0-9]{2})$/.test(stage) ? ' ' + stage : '';
+      console.log('QA_LIVE_FAILED ' + source + ' ' + mode + ' HTTP_' + response.status + diagnostic);
       return false;
     }
     const data = await response.json();

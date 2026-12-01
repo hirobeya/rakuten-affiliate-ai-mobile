@@ -86,7 +86,7 @@ function createYahoo(env, send = fetch) {
         if (query.mode === 'popular') url.searchParams.set('sort', '-review_count');
       }
       const response = await send(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
-      if (!response.ok) throw new Error('yahoo-unavailable');
+      if (!response.ok) throw new Error('YAHOO_HTTP_' + response.status);
       const fetchedAt = new Date().toISOString();
       if (query.mode === 'detail') {
         const jsonp = (await response.text()).trim();

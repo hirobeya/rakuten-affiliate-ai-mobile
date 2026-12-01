@@ -128,7 +128,9 @@ export default {
       const client = ip && isIP(ip) && typeof secret === 'string' && secret.length >= 32 ?
         createHmac('sha256', secret).update(ip).digest('hex') : null;
       const result = await yahoo.handleYahoo(env, preview, query, { client });
-      return Response.json(result.data, { status: result.status, headers: jsonHeaders });
+      const headers = preview.isIsolatedPreview && result.stage ?
+        { ...jsonHeaders, 'X-QA-Live-Stage': result.stage } : jsonHeaders;
+      return Response.json(result.data, { status: result.status, headers });
     }
     if (url.pathname !== '/api/catalog') {
       if (url.pathname.startsWith('/api/')) return new Response(null, { status: 404, headers: jsonHeaders });
