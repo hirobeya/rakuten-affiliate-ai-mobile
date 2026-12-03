@@ -19,20 +19,25 @@ async function handleYahoo(env, preview, query, deps = {}) {
   if (!provider || !state) return closed('CONFIGURATION');
   if (!deps.client) return closed('CLIENT_IDENTITY');
   let stage = 'REDIS_CLAIM';
+  const nonce = randomUUID();
+  const claimStarted = performance.now();
   try {
-    const nonce = randomUUID();
     const [action] = await state.claim(parsed, deps.client, nonce);
     if (action === 'busy' || action === 'limited') {
       return { status: 429, data: { message: 'Yahoo!の商品取得が集中しています。時間をおいてお試しください。' } };
     }
     if (action !== 'send') return closed(action === 'stopped' ? 'PENDING' : stage);
+    if (performance.now() - claimStarted > 10000) return closed(stage);
     stage = 'YAHOO_RESPONSE';
     const data = await provider.search(parsed);
     stage = 'REDIS_FINISH';
     if (await state.finish(parsed, nonce, data) !== 1) return closed(stage);
     return { status: 200, data };
   } catch (error) {
-    return closed(stage === 'YAHOO_RESPONSE' && /^YAHOO_HTTP_[1-5][0-9]{2}$/.test(error?.message) ? error.message : stage);
+    if (stage === 'YAHOO_RESPONSE' && error?.message === 'YAHOO_HTTP_429') {
+      await state.defer(nonce).catch(() => {});
+    }
+    return closed(stage === 'YAHOO_RESPONSE' && /^YAHOO_(?:HTTP_[1-5][0-9]{2}|TRANSPORT|DETAIL_(?:BODY|JSON|FIELDS))$/.test(error?.message) ? error.message : stage);
   }
 }
 

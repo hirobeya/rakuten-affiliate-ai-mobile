@@ -10,16 +10,18 @@ if redis.call('EXISTS', KEYS[2]) == 1 then return {'stopped'} end
 local cached = redis.call('GET', KEYS[3])
 local previous = redis.call('GET', KEYS[6]) or ''
 if cached and tonumber(ARGV[3]) > 0 then return {'cached', cached, previous, redis.call('GET', KEYS[7]) or ''} end
+if redis.call('EXISTS', KEYS[8]) == 1 then return {'stopped'} end
 if redis.call('EXISTS', KEYS[5]) == 1 then return {'busy'} end
 local day = math.floor(tonumber(redis.call('TIME')[1]) / 86400)
 if day ~= tonumber(ARGV[5]) then return {'busy'} end
 local bucket = KEYS[4]
 local used = tonumber(redis.call('GET', bucket) or 0)
 if used >= tonumber(ARGV[2]) then return {'limited'} end
-redis.call('SET', KEYS[2], ARGV[1])
-redis.call('SET', KEYS[5], '1', 'EX', 2)
 redis.call('INCR', bucket)
 redis.call('EXPIRE', bucket, 172800)
+redis.call('SET', KEYS[8], ARGV[1], 'EX', 172800)
+redis.call('SET', KEYS[2], ARGV[1], 'EX', 60)
+redis.call('SET', KEYS[5], '1', 'EX', 2)
 return {'send', '', previous, redis.call('GET', KEYS[7]) or ''}
 `;
 
@@ -37,7 +39,15 @@ if tonumber(ARGV[2]) > 0 and ARGV[4] ~= '' then
   end
 end
 redis.call('DEL', KEYS[1])
+redis.call('DEL', KEYS[5])
 return 1
+`;
+
+const defer = `
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+local now = tonumber(redis.call('TIME')[1])
+local remaining = 86400 - now % 86400
+return redis.call('EXPIRE', KEYS[1], math.max(60, remaining))
 `;
 
 const record = `
@@ -92,6 +102,10 @@ function createState(env, send = fetch, { provider = 'rakuten', scope = 'qa' } =
     return body.result;
   }
   const cacheKey = query => namespace + activeKey + 'cache:' + key(JSON.stringify(query) + env.URENAVI_FREE_APPROVED_AFFILIATE_HASH);
+  const unresolvedKey = query => {
+    const upstreamQuery = provider === 'yahoo' && query.mode === 'rate' ? { ...query, mode: 'search' } : query;
+    return pending + ':unresolved:' + key(JSON.stringify(upstreamQuery));
+  };
 
   return {
     claim(query, client, nonce) {
@@ -99,7 +113,7 @@ function createState(env, send = fetch, { provider = 'rakuten', scope = 'qa' } =
       const day = Math.floor(Date.now() / 86400000);
       return command(claim, [
         namespace + 'search:' + client, pending, cache, namespace + 'used:' + day, spacing,
-        cache + ':current', cache + ':previous'
+        cache + ':current', cache + ':previous', unresolvedKey(query)
       ], [nonce, daily, ttl, userLimit, day]);
     },
     finish(query, nonce, result) {
@@ -107,8 +121,11 @@ function createState(env, send = fetch, { provider = 'rakuten', scope = 'qa' } =
       const timestamp = Date.parse(result.updatedAt);
       const snapshot = history && query.mode === 'realtime' && Number.isFinite(timestamp) && result.products.length ?
         JSON.stringify({ timestamp, updatedAt: result.updatedAt, ranks: result.products.map(({ code, rank }) => [code, rank]) }) : '';
-      return command(finish, [pending, cache, cache + ':current', cache + ':previous'],
+      return command(finish, [pending, cache, cache + ':current', cache + ':previous', unresolvedKey(query)],
         [nonce, ttl, JSON.stringify(result), snapshot]);
+    },
+    defer(nonce) {
+      return command(defer, [pending], [nonce]);
     },
     record(code, event, client) {
       const date = new Date().toISOString().slice(0, 10);

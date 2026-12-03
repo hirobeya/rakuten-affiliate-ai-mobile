@@ -62,7 +62,7 @@ function normalizeDetail(data, code) {
     review: { rate: Number(hit.Review?.Rate ?? NaN), count: Number(hit.Review?.Count ?? NaN) },
     seller: { name: hit.Store?.Name }
   });
-  if (!product) throw new Error('yahoo-invalid-detail');
+  if (!product) throw new Error('YAHOO_DETAIL_FIELDS');
   return [product];
 }
 
@@ -76,6 +76,7 @@ function createYahoo(env, send = fetch) {
       if (query.mode === 'detail') {
         url.searchParams.set('itemcode', query.code);
         url.searchParams.set('callback', 'urenaviItem');
+        url.searchParams.set('responsegroup', 'medium');
       } else if (query.mode === 'trend') {
         url.searchParams.set('limit', '20');
       } else {
@@ -85,13 +86,29 @@ function createYahoo(env, send = fetch) {
         if (query.mode === 'budget') url.searchParams.set('sort', '+price');
         if (query.mode === 'popular') url.searchParams.set('sort', '-review_count');
       }
-      const response = await send(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      let response;
+      try {
+        response = await send(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      } catch {
+        throw new Error('YAHOO_TRANSPORT');
+      }
       if (!response.ok) throw new Error('YAHOO_HTTP_' + response.status);
       const fetchedAt = new Date().toISOString();
       if (query.mode === 'detail') {
-        const jsonp = (await response.text()).trim();
+        let jsonp;
+        try {
+          jsonp = (await response.text()).trim();
+        } catch {
+          throw new Error('YAHOO_DETAIL_BODY');
+        }
         const payload = jsonp.match(/^urenaviItem\(([\s\S]*)\);?$/)?.[1] ?? jsonp;
-        return { source: 'yahoo', fetchedAt, products: normalizeDetail(JSON.parse(payload), query.code) };
+        let data;
+        try {
+          data = JSON.parse(payload);
+        } catch {
+          throw new Error('YAHOO_DETAIL_JSON');
+        }
+        return { source: 'yahoo', fetchedAt, products: normalizeDetail(data, query.code) };
       }
       const data = await response.json();
       const trend = data.high_rating_trend_ranking;

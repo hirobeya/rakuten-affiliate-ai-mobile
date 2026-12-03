@@ -60,14 +60,19 @@ function makeHandler(env = process.env, deps = {}) {
 
       const nonce = randomUUID();
       const sourceQuery = query.mode === 'rising' ? { ...query, mode: 'realtime' } : query;
+      const claimStarted = performance.now();
       const [action, cached, last, older] = await state.claim(sourceQuery, client, nonce);
       let result;
       if (action === 'cached') {
         result = JSON.parse(cached);
       } else if (action === 'send') {
-        // A crash, unknown response or failure leaves the durable pending flag in place.
-        if (!liveAllowed(env, deps.preview)) return send(503, closed);
-        result = await provider.get(sourceQuery);
+        if (!liveAllowed(env, deps.preview) || performance.now() - claimStarted > 10000) return send(503, closed);
+        try {
+          result = await provider.get(sourceQuery);
+        } catch (error) {
+          if (error?.message === 'rate-limited') await state.defer?.(nonce)?.catch(() => {});
+          throw error;
+        }
         if (await state.finish(sourceQuery, nonce, result) !== 1) return send(503, closed);
       } else {
         return send(action === 'busy' || action === 'limited' ? 429 : 503,
