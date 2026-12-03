@@ -11,9 +11,6 @@ const password = env.URENAVI_FREE_PREVIEW_PASSWORD;
 const token = env.URENAVI_FREE_REDIS_TOKEN;
 const yahooPending = 'urenavi:free:yahoo:v1:pending';
 const yahooArchive = 'urenavi:qa:191:yahoo:unresolved:37516086';
-const detailArchive = 'urenavi:qa:191:yahoo:unresolved:6ede9dec';
-const diagnosticVersion = 'ba6c30eb-6c8f-4d65-9eef-70daeebc2530';
-const detailCode = 'hmv_17213717';
 function requireCondition(ok, label) { if (!ok) throw new Error(label); }
 async function main() {
   requireCondition(typeof password === 'string' && password.length >= 32, 'QA_PASSWORD_MISSING');
@@ -28,10 +25,7 @@ async function main() {
   const authorization = 'Basic ' + Buffer.from('urenavi:' + password).toString('base64');
   const yahooEnabled = env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED === 'true' &&
     env.URENAVI_FREE_YAHOO_ENABLED === 'true' && Boolean(env.URENAVI_FREE_YAHOO_APP_ID);
-  const reservation = await inspectYahooReservation();
-  const previous = reservation && yahooEnabled ? await fetch(origin + '/api/qa-version', {
-    headers: { Authorization: authorization }, redirect: 'error', signal: AbortSignal.timeout(4000)
-  }).then(response => response.ok ? response.json() : null).catch(() => null) : null;
+  await inspectYahooReservation();
   let uploadedVersionId;
   const dir = mkdtempSync(join(tmpdir(), 'urenavi-qa-'));
   try {
@@ -108,11 +102,8 @@ async function main() {
   }
   requireCondition(ready, 'QA_ALIAS_PROPAGATION_TIMEOUT');
   console.log('QA_ALIAS_VERSION_OK ' + uploadedVersionId);
-  if (previous?.ready !== true || previous.versionId !== diagnosticVersion || !reservation) {
-    console.log('QA_LIVE_DEFERRED yahoo_detail_precondition');
-    return;
-  }
-  await verifyNewYahooDetail(reservation, authorization);
+  // Live checks are run explicitly after reviewing the reservation state.
+  console.log('QA_LIVE_DEFERRED read_only_deployment');
 }
 
 async function yahooRedisCommand(command) {
@@ -133,13 +124,11 @@ async function inspectYahooReservation() {
     const day = Math.floor(Date.now() / 86400000);
     const incidentDay = Math.floor(Date.parse('2026-12-01T11:26:55Z') / 86400000);
     const result = await yahooRedisCommand(['EVAL_RO', `
-local reservation = redis.call('GET', KEYS[1])
 return {redis.call('TTL', KEYS[1]), redis.call('EXISTS', KEYS[2]),
-  redis.call('GET', KEYS[3]) or 'missing', redis.call('GET', KEYS[4]) or 'missing',
-  reservation and redis.sha1hex(reservation) or ''}
+  redis.call('GET', KEYS[3]) or 'missing', redis.call('GET', KEYS[4]) or 'missing'}
 `, 4, yahooPending, yahooArchive, 'urenavi:free:v1:used:' + day, 'urenavi:free:v1:used:' + incidentDay]);
     const validCount = value => value === 'missing' || /^\d{1,3}$/.test(String(value));
-    if (!Array.isArray(result) || result.length !== 5 || !Number.isSafeInteger(result[0]) ||
+    if (!Array.isArray(result) || result.length !== 4 || !Number.isSafeInteger(result[0]) ||
         ![0, 1].includes(result[1]) || !validCount(result[2]) || !validCount(result[3])) {
       throw new Error('invalid-state');
     }
@@ -147,50 +136,8 @@ return {redis.call('TTL', KEYS[1]), redis.call('EXISTS', KEYS[2]),
     const pending = ttl === -2 ? 'absent' : ttl === -1 ? 'legacy' : 'leased';
     console.log('QA_YAHOO_REDIS_STATE pending=' + pending + ' prior_archive=' + archived +
       ' reserved_current_utc_day=' + today + ' reserved_incident_utc_day=' + incident);
-    if (ttl === -1 && archived === 1 && /^[a-f0-9]{40}$/.test(result[4])) return result[4];
   } catch {
     console.log('QA_YAHOO_REDIS_STATE_UNAVAILABLE');
-  }
-}
-
-async function verifyNewYahooDetail(reservation, authorization) {
-  try {
-    // Rename only the observed legacy reservation. The archive also prevents repeating this check.
-    const archived = await yahooRedisCommand(['EVAL', `
-local value = redis.call('GET', KEYS[1])
-if not value or redis.call('TTL', KEYS[1]) ~= -1 or redis.sha1hex(value) ~= ARGV[1] then return 0 end
-return redis.call('RENAMENX', KEYS[1], KEYS[2])
-`, 2, yahooPending, detailArchive, reservation]);
-    if (archived !== 1) {
-      console.log('QA_LIVE_DEFERRED yahoo_detail_reservation_changed');
-      return;
-    }
-  } catch {
-    console.log('QA_LIVE_DEFERRED yahoo_detail_archive_unconfirmed');
-    return;
-  }
-  console.log('QA_YAHOO_DETAIL_RESERVATION_ARCHIVED result=unknown usage_unchanged=true');
-  try {
-    const query = new URLSearchParams({ mode: 'detail', code: detailCode });
-    const response = await fetch(origin + '/api/yahoo?' + query, {
-      headers: { Authorization: authorization }, redirect: 'error', signal: AbortSignal.timeout(12000)
-    });
-    if (!response.ok) {
-      const stage = response.headers.get('X-QA-Live-Stage') ?? '';
-      const safeStage = /^(DISABLED|CONFIGURATION|CLIENT_IDENTITY|PENDING|REDIS_CLAIM|REDIS_FINISH|YAHOO_(?:RESPONSE|HTTP_[1-5][0-9]{2}|TRANSPORT|DETAIL_(?:BODY|JSON|FIELDS)))$/.test(stage);
-      console.log('QA_LIVE_FAILED yahoo detail HTTP_' + response.status + (safeStage ? ' ' + stage : ''));
-      return;
-    }
-    const { products, fetchedAt } = await response.json();
-    const product = Array.isArray(products) && products.length === 1 ? products[0] : null;
-    if (!product || product.source !== 'yahoo' || product.sourceCode !== detailCode ||
-        !product.title || !Number.isFinite(product.price) || !product.productUrl || !Number.isFinite(Date.parse(fetchedAt))) {
-      console.log('QA_LIVE_FAILED yahoo detail invalid_or_empty_result');
-      return;
-    }
-    console.log('QA_LIVE_OK yahoo detail count=1 fetchedAt=' + fetchedAt);
-  } catch {
-    console.log('QA_LIVE_FAILED yahoo detail qa_transport_or_response');
   }
 }
 

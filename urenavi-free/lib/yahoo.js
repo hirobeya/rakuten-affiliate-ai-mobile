@@ -75,7 +75,6 @@ function createYahoo(env, send = fetch) {
       url.searchParams.set('appid', env.URENAVI_FREE_YAHOO_APP_ID);
       if (query.mode === 'detail') {
         url.searchParams.set('itemcode', query.code);
-        url.searchParams.set('callback', 'urenaviItem');
         url.searchParams.set('responsegroup', 'medium');
       } else if (query.mode === 'trend') {
         url.searchParams.set('limit', '20');
@@ -88,26 +87,31 @@ function createYahoo(env, send = fetch) {
       }
       let response;
       try {
-        response = await send(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+        response = await send(url, {
+          ...(query.mode === 'detail' ? { headers: { Accept: 'application/json' } } : {}),
+          redirect: 'manual', signal: AbortSignal.timeout(5000)
+        });
       } catch {
         throw new Error('YAHOO_TRANSPORT');
       }
       if (!response.ok) throw new Error('YAHOO_HTTP_' + response.status);
       const fetchedAt = new Date().toISOString();
       if (query.mode === 'detail') {
-        let jsonp;
+        let body;
         try {
-          jsonp = (await response.text()).trim();
+          body = (await response.text()).trim();
         } catch {
           throw new Error('YAHOO_DETAIL_BODY');
         }
-        const payload = jsonp.match(/^urenaviItem\(([\s\S]*)\);?$/)?.[1] ?? jsonp;
+        if (!body) throw new Error('YAHOO_DETAIL_EMPTY');
+        if (body.startsWith('<')) throw new Error('YAHOO_DETAIL_MARKUP');
         let data;
         try {
-          data = JSON.parse(payload);
+          data = JSON.parse(body);
         } catch {
           throw new Error('YAHOO_DETAIL_JSON');
         }
+        if (!data || typeof data !== 'object' || !data.ResultSet) throw new Error('YAHOO_DETAIL_FIELDS');
         return { source: 'yahoo', fetchedAt, products: normalizeDetail(data, query.code) };
       }
       const data = await response.json();

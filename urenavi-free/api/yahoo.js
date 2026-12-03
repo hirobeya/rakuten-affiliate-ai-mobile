@@ -37,7 +37,7 @@ async function handleYahoo(env, preview, query, deps = {}) {
     if (stage === 'YAHOO_RESPONSE' && error?.message === 'YAHOO_HTTP_429') {
       await state.defer(nonce).catch(() => {});
     }
-    return closed(stage === 'YAHOO_RESPONSE' && /^YAHOO_(?:HTTP_[1-5][0-9]{2}|TRANSPORT|DETAIL_(?:BODY|JSON|FIELDS))$/.test(error?.message) ? error.message : stage);
+    return closed(stage === 'YAHOO_RESPONSE' && /^YAHOO_(?:HTTP_[1-5][0-9]{2}|TRANSPORT|DETAIL_(?:BODY|JSON|FIELDS|EMPTY|MARKUP))$/.test(error?.message) ? error.message : stage);
   }
 }
 
