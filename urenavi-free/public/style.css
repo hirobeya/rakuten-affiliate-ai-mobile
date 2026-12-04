@@ -89,4 +89,4 @@ footer a { color: #234f87; overflow-wrap: anywhere; }
 
 /* Official ranking links: three equal-width buttons in one horizontal row. */
 main > section.themes:last-child > .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; }
-main > section.themes:last-child > .actions > .buy { min-width: 0; min-height: 48px; padding: .4rem .2rem; font-size: clamp(.68rem, 2.7vw, .88rem); line-height: 1.35; text-align: center; justify-content: center; overflow-wrap: anywhere; }
+main > section.themes:last-child > .actions > .buy { min-width: 0; min-height: 48px; padding: .4rem .2rem; font-size: clamp(.8rem, 3.5vw, .95rem); line-height: 1.35; text-align: center; justify-content: center; white-space: nowrap; overflow-wrap: normal; }
