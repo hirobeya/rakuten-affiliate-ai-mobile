@@ -106,7 +106,7 @@ function createState(env, send = fetch, { provider = 'rakuten', scope = 'qa' } =
   }
   const cacheKey = query => namespace + activeKey + 'cache:' + key(JSON.stringify(query) + env.URENAVI_FREE_APPROVED_AFFILIATE_HASH);
   const unresolvedKey = query => {
-    const upstreamQuery = provider === 'yahoo' && query.mode === 'rate' ? { ...query, mode: 'search' } : query;
+    const upstreamQuery = provider === 'yahoo' && ['popular', 'rate'].includes(query.mode) ? { ...query, mode: 'search' } : query;
     return pending + ':unresolved:' + key(JSON.stringify(upstreamQuery));
   };
 

@@ -64,7 +64,8 @@ function makeHandler(env = process.env, deps = {}) {
       }
 
       const nonce = randomUUID();
-      const sourceQuery = query.mode === 'rising' ? { ...query, mode: 'realtime' } : query;
+      const sourceQuery = query.mode === 'rising' ? { ...query, mode: 'realtime' } :
+        ['popular', 'commission'].includes(query.mode) ? { ...query, mode: 'search' } : query;
       const claimStarted = performance.now();
       stage = 'REDIS_CLAIM';
       const [action, cached, last, older] = await state.claim(sourceQuery, client, nonce);
@@ -96,7 +97,7 @@ function makeHandler(env = process.env, deps = {}) {
       const snapshots = query.mode === 'rising' ?
         [last, older].filter(Boolean).map(snapshot => JSON.parse(snapshot)) : [];
       const previous = snapshots.find(snapshot => Date.parse(result.updatedAt) - snapshot.timestamp >= 300000);
-      const matched = query.mode === 'rising' ? risingProducts(result, previous) : orderProducts(result.products, query.mode);
+      const matched = query.mode === 'rising' ? risingProducts(result, previous) : orderProducts(result.products, query.mode, query.keyword);
       const products = matched.map(product => {
         const token = event => sign(secret, [client, product.code, expires, event].join('|'));
         return { ...product, expires, viewToken: token('view'), clickToken: product.affiliateUrl ? token('click') : null };

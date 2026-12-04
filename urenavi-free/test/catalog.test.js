@@ -226,3 +226,15 @@ test('Rakuten daily and exact detail fixtures retain review, commission and dest
   assert.equal(detail.estimatedCommission, 240);
   assert.equal(detail.affiliateUrl, affiliateUrl);
 });
+
+test('keyword rankings keep relevant candidates before ordering by reviews or commission', () => {
+  const candidates = [
+    { title: '卓上 ＵＳＢ 加湿器', reviews: 20, estimatedCommission: 10, rate: 3 },
+    { title: 'マスク', description: 'USB 加湿器', reviews: 1000, estimatedCommission: 999, rate: 80 },
+    { title: '加湿器 USB給電', reviews: 10, estimatedCommission: 50, rate: 9 },
+    { title: '大型加湿器', reviews: 900, estimatedCommission: 500, rate: 40 }
+  ];
+  for (const [mode, indices] of [['popular', [0, 2]], ['commission', [2, 0]], ['rate', [2, 0]]]) {
+    assert.deepEqual(orderProducts(candidates, mode, 'usb 加湿器'), indices.map(index => candidates[index]));
+  }
+});

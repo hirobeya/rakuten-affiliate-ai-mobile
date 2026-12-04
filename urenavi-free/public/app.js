@@ -111,7 +111,7 @@ function favoriteCodeFor(product) {
 function detail(product) {
   const body = element('div');
   body.append(element('h3', product.title), element('p', yen(product.price), 'money'),
-    element('p', product.shop + ' ｜ ' + review(product), 'meta'));
+    element('p', (product.shop || 'ショップ名未取得') + ' ｜ ' + review(product), 'meta'));
   const image = productImage(product);
   if (image) body.append(image);
   if (product.description) body.append(element('p', descriptionText(product.description), 'product-description'));
@@ -138,7 +138,7 @@ function renderProduct(product, mode) {
   if (image) summary.append(image);
   const copy = element('div', undefined, 'product-copy');
   copy.append(element('h3', product.title), element('p', yen(product.price), 'money'),
-    element('p', product.shop + ' ｜ ' + review(product), 'meta'));
+    element('p', (product.shop || 'ショップ名未取得') + ' ｜ ' + review(product), 'meta'));
   summary.append(copy);
   card.append(summary);
   if (product.estimatedCommission !== null && mode === 'commission') {
@@ -212,7 +212,7 @@ find('compare').addEventListener('click', () => {
   table.append(productRow);
   for (const [label, getter] of [
     ['価格', item => yen(item.price)], ['レビュー', review], ['取得元', item => sourceName(item.source)], ['取得日時', item => dateLabel(item.fetchedAt)],
-    ['販売ショップ', item => item.shop]
+    ['販売ショップ', item => item.shop || 'ショップ名未取得']
   ]) {
     const row = element('tr');
     const heading = element('th', label);
@@ -347,7 +347,7 @@ find('favorites').addEventListener('click', () => {
       row.append(summary);
     } else {
       row.append(element('p', code.startsWith('yahoo/') ? 'Yahoo!ショッピングの保存商品' : '楽天市場の保存商品', 'meta'),
-        element('p', '商品名・画像は商品情報を再取得すると表示されます。', 'meta'));
+        element('p', '商品番号 ' + (code.startsWith('yahoo/') ? code.slice(6) : code), 'meta'));
     }
     const actions = element('div', undefined, 'actions');
     actions.append(button(saved ? '商品情報' : '商品情報を再取得', () => {

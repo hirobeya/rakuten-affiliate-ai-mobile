@@ -19,7 +19,14 @@ function commission(price, rate) {
   return rate === null ? null : Math.round(Math.min(1000, price * rate / 100));
 }
 
-function orderProducts(products, mode) {
+function orderProducts(products, mode, keyword = '') {
+  if (keyword && ['popular', 'commission', 'rate'].includes(mode)) {
+    const terms = keyword.normalize('NFKC').toLowerCase().split(/\s+/u).filter(Boolean);
+    products = products.filter(({ title }) => {
+      const normalized = title.normalize('NFKC').toLowerCase();
+      return terms.every(term => normalized.includes(term));
+    });
+  }
   if (mode === 'commission') {
     return products.filter(product => product.estimatedCommission > 0)
       .sort((a, b) => b.estimatedCommission - a.estimatedCommission);

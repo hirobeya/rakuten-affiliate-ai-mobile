@@ -56,11 +56,13 @@ test('Yahoo Redis quota or connection error blocks provider before sending',asyn
 
 test('Yahoo popularity ranks by documented review count, without timed grants',async()=>{
  const result=await handleYahoo(env,preview,{...query,mode:'popular'},{client:'fixture',now:()=>now+86400000,redisFetch:async(_, opts)=>Response.json({result:JSON.parse(opts.body)[2]===8?['send']:1}),providerFetch:async url=>{
- assert.equal(url.searchParams.get('sort'),'-review_count');
- return Response.json({hits:[{...hit,code:'low',review:{rate:4.8,count:1}},hit]});
+ assert.equal(url.searchParams.has('sort'),false);
+ assert.equal(url.searchParams.get('query'),'傘');
+ return Response.json({hits:[{...hit,code:'low',review:{rate:4.8,count:1}},
+   {...hit,code:'mask',name:'マスク',description:'傘と一緒に',review:{count:10000}},hit]});
  }});
  assert.equal(result.status,200);
- assert.equal(result.data.products[0].reviews,100);
+ assert.deepEqual(result.data.products.map(item => item.reviews),[100,1]);
  assert.equal(result.data.products[0].rank,null);
 });
 
@@ -85,7 +87,7 @@ test('Yahoo detail uses the official XML endpoint and returns the exact item', a
     assert.equal(url.searchParams.get('itemcode'), hit.code);
     assert.equal(url.searchParams.has('callback'), false);
     assert.equal(options.headers.Accept, 'application/xml, text/xml');
-    assert.equal(url.searchParams.get('responsegroup'), 'medium');
+    assert.equal(url.searchParams.get('responsegroup'), 'large');
     return new Response(`<ResultSet xmlns="urn:yahoo:shopping"><Result>
       <Hit><Code>wrong</Code></Hit>
       <Hit><Code>${hit.code}</Code><Name>傘 &amp; ケース</Name><Url>${hit.url}</Url>
@@ -98,6 +100,7 @@ test('Yahoo detail uses the official XML endpoint and returns the exact item', a
   assert.equal(item.sourceCode, hit.code);
   assert.equal(item.title, '傘 & ケース');
   assert.equal(item.description, 'サンプル説明');
+  assert.equal(item.shop, '店');
   assert.equal(item.reviews, 0);
   assert.equal(item.rating, null);
   assert.equal(item.imageUrl, 'https://item-shopping.c.yimg.jp/i/g/test-item');

@@ -94,7 +94,7 @@ function createRakuten(env, send = fetch) {
         if (query.maxPrice) params.set('maxPrice', query.maxPrice);
         params.set('hits', '30');
         params.set('availability', '1');
-        const sort = { budget: '+itemPrice', commission: '-affiliateRate', popular: '-reviewCount' };
+        const sort = { budget: '+itemPrice' };
         params.set('sort', sort[query.mode] || 'standard');
       }
       url.search = params;

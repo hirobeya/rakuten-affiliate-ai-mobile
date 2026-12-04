@@ -107,7 +107,7 @@ function normalizeDetail(body, code) {
     price: number(product.Price), description: product.Description,
     review: { rate: number(product['Review/Rate']), count: number(product['Review/Count']) },
     image: { medium: product['Image/Medium']?.trim(), small: product['Image/Small']?.trim() },
-    seller: { name: product['Store/Name'] }
+    seller: { name: product['Store/Name']?.trim() }
   });
   if (!item) throw new Error('YAHOO_DETAIL_FIELDS');
   return [item];
@@ -122,7 +122,7 @@ function createYahoo(env, send = fetch) {
       url.searchParams.set('appid', env.URENAVI_FREE_YAHOO_APP_ID);
       if (query.mode === 'detail') {
         url.searchParams.set('itemcode', query.code);
-        url.searchParams.set('responsegroup', 'medium');
+        url.searchParams.set('responsegroup', 'large');
       } else if (query.mode === 'trend') {
         url.searchParams.set('limit', '20');
       } else {
@@ -130,7 +130,6 @@ function createYahoo(env, send = fetch) {
         url.searchParams.set('results', '20');
         if (query.maxPrice) url.searchParams.set('price_to', query.maxPrice);
         if (query.mode === 'budget') url.searchParams.set('sort', '+price');
-        if (query.mode === 'popular') url.searchParams.set('sort', '-review_count');
       }
       let response;
       try {
@@ -165,7 +164,7 @@ function createYahoo(env, send = fetch) {
       return {
         source: 'yahoo', fetchedAt,
         updatedOn: typeof updatedOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(updatedOn) ? updatedOn : null,
-        products: orderProducts(filtered, query.mode)
+        products: orderProducts(filtered, query.mode, query.keyword)
       };
     }
   };
