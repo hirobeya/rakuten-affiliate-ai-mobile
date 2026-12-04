@@ -90,10 +90,13 @@ function productImage(product, size = 146) {
   image.alt = product.title;
   image.width = size;
   image.height = size;
-  image.loading = 'lazy';
+  image.loading = size === 104 ? 'eager' : 'lazy';
   image.referrerPolicy = 'no-referrer';
+  image.addEventListener('error', () => {
+    const fallback = element('span', '画像を表示できません', 'image-unavailable');
+    image.replaceWith(fallback);
+  }, { once: true });
   image.src = product.imageUrl;
-  image.addEventListener('error', () => image.remove(), { once: true });
   return image;
 }
 
@@ -243,6 +246,7 @@ async function load(query, title, provider = null) {
   find('results-title').textContent = title;
   results.replaceChildren();
   status.textContent = '商品情報を取得中です。';
+  find('search-options').open = false;
   find('results-title').scrollIntoView({ block: 'start' });
   const providers = provider ? [provider] : ['rakuten', 'yahoo'].filter(source => available[source]);
   const summaries = [];

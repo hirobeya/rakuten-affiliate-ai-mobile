@@ -131,3 +131,13 @@ article > .meta:first-child { background: #e2f7ff; color: #0751a6; }
 .comparison .buy { width: 100%; justify-content: center; white-space: nowrap; }
 .dialog-head { z-index: 1; }
 #panel-body { min-width: 0; overflow-wrap: anywhere; }
+
+/* Persistent compact search, including after scrolling through products. */
+.sticky-search { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; padding: .55rem .75rem !important; margin-bottom: .75rem; box-shadow: 0 4px 14px #15366b19; }
+.sticky-search .search-row { margin-top: 0; }
+.sticky-search input[type="search"] { font-size: 16px; }
+#search-options { margin-top: .25rem; }
+#search-options > summary { cursor: pointer; color: #0751a6; font-size: .8rem; padding: .35rem 0; }
+#results-title { scroll-margin-top: calc(118px + env(safe-area-inset-top, 0px)); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.image-unavailable { display: flex; flex: 0 0 28%; aspect-ratio: 1; align-items: center; justify-content: center; background: #e1f5ff; border-radius: .6rem; color: #48657b; font-size: .7rem; text-align: center; }

@@ -6,12 +6,34 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="description" content="楽天市場の商品検索・比較と、他の通販サイトの公式ランキングへの商品発見導線。">
   <title>無料ウレナビ | 商品発掘ランキング</title>
-  <link rel="stylesheet" href="/style.css">
-  <script src="/app.js" defer></script>
+  <link rel="stylesheet" href="/style.css?v=mobile-20261204-2">
+  <script src="/app.js?v=mobile-20261204-2" defer></script>
 </head>
 <body>
   <header><div class="wrap"><a href="/">ウレナビ</a><span>無料・ログイン不要</span></div></header>
   <main class="wrap">
+    <section class="hero sticky-search" aria-label="商品検索">
+      <form id="search">
+        <fieldset id="search-fields" disabled>
+        <label for="keyword" class="visually-hidden">商品名・キーワード</label>
+        <div class="search-row">
+          <input type="search" id="keyword" placeholder="例：折りたたみ傘" required maxlength="128" enterkeyhint="search">
+          <button type="submit">検索</button>
+        </div>
+        <details id="search-options"><summary>検索条件・取得元</summary>
+        <p id="search-sources" class="meta">利用できる通販サイトを自動検索します。</p>
+        <div class="options">
+          <label for="mode">探し方
+            <select id="mode"><option value="search">標準</option><option value="popular">人気候補ランキング（レビュー数順）</option><option value="budget">お買い得候補（価格の安い順）</option><option value="commission">報酬・料率の高い候補</option></select>
+          </label>
+          <label for="price">予算上限（円）
+            <input type="number" id="price" min="1" max="999999999" inputmode="numeric" placeholder="指定なし">
+          </label>
+        </div>
+        </details>
+        </fieldset>
+      </form>
+    </section>
     <section class="hero" aria-labelledby="heading">
       <p class="source">商品発見・ランキング・比較</p>
       <p class="notice">広告・PRを含みます。購入リンク経由で運営者が報酬を受け取る場合があります。</p>
@@ -31,26 +53,6 @@
     <section class="themes" aria-labelledby="theme-title">
       <h2 id="theme-title">季節のキーワード</h2>
       <div id="themes"></div>
-    </section>
-    <section class="hero" aria-label="商品検索"><h2>条件を指定して探す</h2>
-      <form id="search">
-        <fieldset id="search-fields" disabled>
-        <label for="keyword">商品名・キーワード</label>
-        <div class="search-row">
-          <input type="search" id="keyword" placeholder="例：折りたたみ傘" required maxlength="128" enterkeyhint="search">
-          <button type="submit">検索</button>
-        </div>
-        <p id="search-sources" class="meta">利用できる通販サイトを自動検索します。</p>
-        <div class="options">
-          <label for="mode">探し方
-            <select id="mode"><option value="search">標準</option><option value="popular">人気候補ランキング（レビュー数順）</option><option value="budget">お買い得候補（価格の安い順）</option><option value="commission">報酬・料率の高い候補</option></select>
-          </label>
-          <label for="price">予算上限（円）
-            <input type="number" id="price" min="1" max="999999999" inputmode="numeric" placeholder="指定なし">
-          </label>
-        </div>
-        </fieldset>
-      </form>
     </section>
     <section aria-labelledby="results-title">
       <h2 id="results-title">検索結果</h2>
