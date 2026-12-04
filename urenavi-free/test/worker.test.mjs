@@ -85,3 +85,27 @@ test('QA Redis probe is POST-only, requires authorization, and is not a public r
   assert.equal((await worker.fetch(new Request(origin + '/api/qa-redis', { method: 'POST', headers: { ...headers, 'X-QA-Expected-Version': versionId, 'X-QA-Expected-Sha': sha } }), env)).status, 503);
   assert.equal((await worker.fetch(new Request('https://urenavi-free-public.fixture.workers.dev/api/qa-redis', { method: 'POST', headers }), env)).status, 404);
 });
+
+test('dedicated public Worker serves Yahoo without QA credentials only after release gates match', async () => {
+  const origin = 'https://urenavi-free-public.fixture.workers.dev';
+  const sha = 'a'.repeat(40);
+  const env = {
+    ASSETS: { fetch: () => new Response('static') },
+    WORKER_VERSION: { id: 'fixture', tag: 'feature/urenavi-free-20261127:' + sha },
+    URENAVI_FREE_PUBLIC_ORIGIN: origin,
+    URENAVI_FREE_PUBLIC_SHA: sha,
+    URENAVI_FREE_YAHOO_ENABLED: 'true',
+    URENAVI_FREE_YAHOO_TERMS_CONFIRMED: 'true',
+    URENAVI_FREE_YAHOO_APP_ID: 'fixture'
+  };
+  const get = (path, bindings = env) => worker.fetch(new Request(origin + path), bindings);
+  assert.equal((await get('/')).status, 404);
+  env.URENAVI_FREE_PUBLIC_ENABLED = 'true';
+  assert.equal((await get('/', { ...env, URENAVI_FREE_PUBLIC_SHA: 'b'.repeat(40) })).status, 404);
+  const home = await get('/');
+  assert.equal(await home.text(), 'static');
+  assert.equal(home.headers.get('WWW-Authenticate'), null);
+  assert.deepEqual(await (await get('/api/yahoo?mode=capabilities')).json(), { yahoo: true });
+  assert.deepEqual(await (await get('/api/catalog?mode=capabilities')).json(), { rakuten: false, rising: false });
+  assert.equal((await get('/api/qa-version')).status, 404);
+});

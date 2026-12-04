@@ -28,3 +28,5 @@
 ## 公開判定
 
 隔離QAで公式データ取得、順位と根拠の表示、最大3商品の比較、お気に入り再取得、購入リンクの一致を確認する。成功した提供元と機能から公開可否を判定する。一般公開は専用の `urenavi-free-public` Workerに限定し、対象URL・バージョン・`URENAVI_FREE_PUBLIC_SHA`・`URENAVI_FREE_PUBLIC_ENABLED=true` を照合する。公開先に登録したアプリ情報と無料枠を使用する。公開URLの設定はQAスクリプトの対象外。
+
+公開用の構成は `wrangler.public.jsonc` を使う。初期状態では workers.dev、プレビューURL、公開ルートを無効にしている。公開先が確定したら、公開専用Workerの `URENAVI_FREE_PUBLIC_ORIGIN` に正確なHTTPS originを設定し、検証済みコミットのタグと `URENAVI_FREE_PUBLIC_SHA` を一致させる。公開先で利用できるYahoo!の登録設定、無料プランのRedis接続、公開用の集計シークレットを設定する。QAパスワードは公開用Workerに設定しない。楽天が利用できない間は楽天のフラグを有効化しない。承認後に限り公開フラグと公開ルートを有効にする。

@@ -9,7 +9,8 @@ const { createState } = require('../lib/state');
 const { deploymentEnabled } = require('../lib/deployment');
 
 function liveAllowed(env, preview) {
-  return env.URENAVI_FREE_RAKUTEN_ENABLED === 'true' && deploymentEnabled(env, preview);
+  return env.URENAVI_FREE_RAKUTEN_ENABLED === 'true' && deploymentEnabled(env, preview) &&
+    (!preview.isPublic || env.URENAVI_FREE_RAKUTEN_ORIGIN === env.URENAVI_FREE_PUBLIC_ORIGIN);
 }
 
 function sign(secret, value) {

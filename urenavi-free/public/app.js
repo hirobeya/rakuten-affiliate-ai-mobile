@@ -301,7 +301,8 @@ async function load(query, title, provider = null) {
     }[sourceQuery.mode];
     if (basis) notes.push(basis);
     if (rankedMode) notes.push('上位最大10件を表示');
-    if (!items.length) notes.push(query.mode === 'rising' ?
+    if (!items.length && query.mode === 'detail') notes.push('保存した商品を取得できませんでした。販売終了などにより表示できない場合があります。');
+    else if (!items.length) notes.push(query.mode === 'rising' ?
       '比較できる履歴がないか、順位が上がった商品がありません。' : '条件に合う商品が見つかりませんでした。');
     if (providers.length > 1) {
       const heading = element('h3', sourceName(source), 'result-source');
@@ -370,9 +371,17 @@ find('favorites').addEventListener('click', () => {
         detail(product);
         return;
       }
+      const source = code.startsWith('yahoo/') ? 'yahoo' : 'rakuten';
+      if (available[source] === false) {
+        if (!row.querySelector('[role="status"]')) {
+          const unavailable = element('p', sourceName(source) + 'の商品情報は現在取得できません。保存商品はここから削除できます。', 'meta');
+          unavailable.setAttribute('role', 'status');
+          row.append(unavailable);
+        }
+        return;
+      }
       panel.close();
-      const yahoo = code.startsWith('yahoo/');
-      load({ mode: 'detail', code: yahoo ? code.slice(6) : code }, 'お気に入りの商品', yahoo ? 'yahoo' : 'rakuten');
+      load({ mode: 'detail', code: source === 'yahoo' ? code.slice(6) : code }, 'お気に入りの商品', source);
     }), button('削除', () => {
       try {
         localStorage.setItem(favoriteKey, JSON.stringify(savedCodes().filter(value => value !== code)));
@@ -419,7 +428,8 @@ Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([r
   available.yahoo = yahoo.yahoo === true;
   const enabled = ['rakuten', 'yahoo'].filter(source => available[source]);
   find('search-sources').textContent = enabled.length ? '自動検索：' + enabled.map(sourceName).join('・') : '現在、商品検索は利用できません。';
-  if (enabled.length === 1) find('search-sources').textContent += '（もう一方は現在利用できません）';
+  if (available.yahoo && !available.rakuten) find('search-sources').textContent += '（楽天市場の商品検索・アプリ内ランキングは現在停止中）';
+  if (available.rakuten && !available.yahoo) find('search-sources').textContent += '（Yahoo!ショッピングの商品検索は現在停止中）';
   for (const node of document.querySelectorAll('nav [data-mode]')) {
     node.disabled = !available[node.dataset.provider];
     if (node.dataset.mode === 'rising') node.hidden = rakuten.rising !== true;

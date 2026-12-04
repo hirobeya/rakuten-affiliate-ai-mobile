@@ -167,6 +167,7 @@ test('Cloudflare public gate is separate from the trial grant and requires match
   const input = {
     ...env,
     URENAVI_FREE_PUBLIC_SHA: sha,
+    URENAVI_FREE_PUBLIC_ORIGIN: env.URENAVI_FREE_RAKUTEN_ORIGIN,
     URENAVI_FREE_PUBLIC_ENABLED: 'true',
     URENAVI_FREE_APPROVED_UNTIL: ''
   };

@@ -47,16 +47,18 @@ async function parseBody(request) {
   }
 }
 
+const publicHostPattern = /^urenavi-free-public\.[a-z0-9-]+\.workers\.dev$/;
+
 function deployment(url, env) {
   const version = env.WORKER_VERSION;
   const qaHost = qaAliasPattern.test(url.hostname);
   const [ref, sha] = (qaHost ? (env.URENAVI_FREE_BUILD_REF ?? '') : (version?.tag ?? '')).split(':');
-  const matches = ref === branch && /^[a-f0-9]{40}$/.test(sha || '') && Boolean(version?.id) && url.origin === env.URENAVI_FREE_RAKUTEN_ORIGIN;
+  const matches = ref === branch && /^[a-f0-9]{40}$/.test(sha || '') && Boolean(version?.id);
   return {
     sha,
-    isIsolatedPreview: matches && qaHost,
+    isIsolatedPreview: matches && qaHost && url.origin === env.URENAVI_FREE_RAKUTEN_ORIGIN,
     isPublic: matches && url.origin === env.URENAVI_FREE_PUBLIC_ORIGIN &&
-      /^urenavi-free-public\.[a-z0-9-]+\.workers\.dev$/.test(url.hostname)
+      publicHostPattern.test(url.hostname)
   };
 }
 
@@ -104,6 +106,10 @@ export default {
     if (qaHostPattern.test(url.hostname)) {
       const denied = protectPreview(request, env);
       if (denied) return denied;
+    }
+    if (publicHostPattern.test(url.hostname) && (!preview.isPublic ||
+        env.URENAVI_FREE_PUBLIC_ENABLED !== 'true' || env.URENAVI_FREE_PUBLIC_SHA !== preview.sha)) {
+      return new Response(null, { status: 404, headers: jsonHeaders });
     }
     if (url.pathname === '/api/qa-version') {
       if (!qaAliasPattern.test(url.hostname)) return new Response(null, { status: 404, headers: jsonHeaders });
