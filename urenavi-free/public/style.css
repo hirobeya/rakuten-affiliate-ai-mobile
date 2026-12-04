@@ -133,7 +133,7 @@ article > .meta:first-child { background: #e2f7ff; color: #0751a6; }
 #panel-body { min-width: 0; overflow-wrap: anywhere; }
 
 /* Persistent compact search, including after scrolling through products. */
-.sticky-search { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; padding: .55rem .75rem !important; margin-bottom: .75rem; box-shadow: 0 4px 14px #15366b19; }
+.sticky-search { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; padding: .55rem .75rem !important; margin-top: .75rem; margin-bottom: .75rem; box-shadow: 0 4px 14px #15366b19; background: #fff; border: 1px solid var(--line); border-radius: 1rem; }
 .sticky-search .search-row { margin-top: 0; }
 .sticky-search input[type="search"] { font-size: 16px; }
 #search-options { margin-top: .25rem; }

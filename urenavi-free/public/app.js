@@ -247,7 +247,18 @@ async function load(query, title, provider = null) {
   results.replaceChildren();
   status.textContent = '商品情報を取得中です。';
   find('search-options').open = false;
-  find('results-title').scrollIntoView({ block: 'start' });
+  // Dismiss the software keyboard before scrolling; the bar is outside main
+  // so its sticky boundary spans the whole document rather than only results.
+  if (document.activeElement?.closest?.('#search')) document.activeElement.blur();
+  requestAnimationFrame(() => {
+    if (request.signal.aborted) return;
+    const bar = document.querySelector('.sticky-search');
+    const titleNode = find('results-title');
+    if (!bar || !titleNode) return;
+    const safeTop = Number.parseFloat(getComputedStyle(bar).top) || 0;
+    const offset = bar.getBoundingClientRect().height + safeTop + 12;
+    window.scrollTo({ top: Math.max(0, window.scrollY + titleNode.getBoundingClientRect().top - offset), behavior: 'instant' });
+  });
   const providers = provider ? [provider] : ['rakuten', 'yahoo'].filter(source => available[source]);
   const summaries = [];
   if (!providers.length) {
