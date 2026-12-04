@@ -296,7 +296,7 @@ async function load(query, title, provider = null) {
       popular: '取得候補内のレビュー件数順',
       commission: '取得候補内で商品価格×掲載料率（1商品1,000円上限）の概算順',
       rate: '取得候補内のAPI掲載料率順',
-      budget: '商品価格順。送料・割引は購入先で確認',
+      budget: '取得候補内の価格が安い順。送料・割引は購入先で確認',
       search: '提供元の商品検索結果'
     }[sourceQuery.mode];
     if (basis) notes.push(basis);
