@@ -1,6 +1,13 @@
 {
   "name": "urenavi-free",
   "private": true,
-  "engines": {"node": "24.x"},
-  "scripts": {"test": "node --test"}
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "saxes": "6.0.0"
+  }
 }

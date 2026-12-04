@@ -5,6 +5,7 @@ const results = find('results');
 const status = find('status');
 const panel = find('panel');
 const selected = new Map();
+const yahooFavorites = new Map();
 const favoriteKey = 'urenavi-free-favorites-v1';
 const codePattern = /^(?:[\w-]{1,64}:[\w-]{1,80}|yahoo\/[\w-]{1,160})$/;
 const formatter = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', timeZone: 'Asia/Tokyo' });
@@ -88,7 +89,17 @@ function detail(product) {
   const body = element('div');
   body.append(element('h3', product.title), element('p', yen(product.price), 'money'),
     element('p', product.shop + ' ｜ ' + review(product), 'meta'));
+  if (product.imageUrl) {
+    const image = element('img', undefined, 'product-image');
+    image.alt = product.title;
+    image.width = 146;
+    image.height = 146;
+    image.referrerPolicy = 'no-referrer';
+    image.src = product.imageUrl;
+    body.append(image);
+  }
   if (product.description) body.append(element('p', product.description));
+  else if (product.source === 'yahoo') body.append(element('p', '商品説明はYahoo!ショッピングの商品ページでご確認ください。', 'meta'));
   body.append(element('p', sourceName(product.source) + ' ｜ ' + dateLabel(product.fetchedAt), 'meta'), buyLink(product));
   showPanel('商品情報', body);
   track(product, 'view');
@@ -126,6 +137,10 @@ function renderProduct(product, mode) {
     try {
       localStorage.setItem(favoriteKey, JSON.stringify([...codes]));
       favorite.setAttribute('aria-pressed', String(codes.has(favoriteCode)));
+    if (product.source === 'yahoo') {
+      if (codes.has(favoriteCode)) yahooFavorites.set(favoriteCode, product);
+      else yahooFavorites.delete(favoriteCode);
+    }
     } catch {
       status.textContent = 'このブラウザにお気に入りを保存できませんでした。';
     }
@@ -200,6 +215,13 @@ async function load(query, title, provider = 'rakuten') {
     const items = data.products.map((item, index) => ({
       ...item, fetchedAt: data.fetchedAt, displayRank: orderedCandidates ? index + 1 : null
     }));
+    if (provider === 'yahoo') {
+      const favorites = new Set(savedCodes());
+      for (const item of items) {
+        const key = 'yahoo/' + item.sourceCode;
+        if (favorites.has(key)) yahooFavorites.set(key, item);
+      }
+    }
     const notes = [sourceName(provider), items.length + '件', '取得 ' + dateLabel(data.fetchedAt)];
     if (data.updatedAt) notes.push('提供元更新 ' + dateLabel(data.updatedAt));
     if (data.updatedOn) notes.push('提供元更新日 ' + data.updatedOn);
@@ -270,12 +292,18 @@ find('favorites').addEventListener('click', () => {
   for (const code of codes) {
     const row = element('article');
     row.append(button('商品を表示（' + code + '）', () => {
+      const product = yahooFavorites.get(code);
+      if (product) {
+        detail(product);
+        return;
+      }
       panel.close();
       const yahoo = code.startsWith('yahoo/');
       load({ mode: 'detail', code: yahoo ? code.slice(6) : code }, 'お気に入りの商品', yahoo ? 'yahoo' : 'rakuten');
     }), button('削除', () => {
       try {
         localStorage.setItem(favoriteKey, JSON.stringify(savedCodes().filter(value => value !== code)));
+        yahooFavorites.delete(code);
         row.remove();
         if (!list.children.length) list.append(element('p', 'お気に入りはまだありません。'));
         results.replaceChildren();

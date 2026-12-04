@@ -79,30 +79,37 @@ test('Yahoo official high-rating trend preserves source rank and update date', a
   assert.equal(result.products[1].sourceCode, hit.code);
 });
 
-test('Yahoo detail requests JSONP and parses only the declared callback', async () => {
+test('Yahoo detail uses the official XML endpoint and returns the exact item', async () => {
   const yahoo = createYahoo(env, async (url, options) => {
+    assert.equal(url.pathname, '/ShoppingWebService/V1/itemLookup');
     assert.equal(url.searchParams.get('itemcode'), hit.code);
-    assert.equal(url.searchParams.get('callback'), 'urenaviItem');
-    assert.equal(options.headers.Accept, 'application/javascript, application/json');
+    assert.equal(url.searchParams.has('callback'), false);
+    assert.equal(options.headers.Accept, 'application/xml, text/xml');
     assert.equal(url.searchParams.get('responsegroup'), 'medium');
-    const data = { ResultSet: { Result: { Hit: {
-      Code: hit.code, Name: hit.name, Url: hit.url, Price: '1500', Store: { Name: '店' }
-    } } } };
-    return new Response('urenaviItem(' + JSON.stringify(data) + ');');
+    return new Response(`<ResultSet xmlns="urn:yahoo:shopping"><Result>
+      <Hit><Code>wrong</Code></Hit>
+      <Hit><Code>${hit.code}</Code><Name>傘 &amp; ケース</Name><Url>${hit.url}</Url>
+      <Price currency="JPY">1500</Price><Store><Name>店</Name></Store>
+      <Description><![CDATA[サンプル説明]]></Description><Review><Count>0</Count></Review>
+      <Image><Medium>https://item-shopping.c.yimg.jp/i/g/test-item</Medium></Image></Hit>
+    </Result></ResultSet>`);
   });
-  assert.equal((await yahoo.search({ mode: 'detail', code: hit.code })).products[0].sourceCode, hit.code);
+  const { products: [item] } = await yahoo.search({ mode: 'detail', code: hit.code });
+  assert.equal(item.sourceCode, hit.code);
+  assert.equal(item.title, '傘 & ケース');
+  assert.equal(item.description, 'サンプル説明');
+  assert.equal(item.reviews, 0);
+  assert.equal(item.rating, null);
+  assert.equal(item.imageUrl, 'https://item-shopping.c.yimg.jp/i/g/test-item');
 });
 
-test('Yahoo detail diagnostics separate malformed payloads from invalid product fields', async () => {
+test('Yahoo detail rejects XML with a doctype, malformed data, or missing required fields', async () => {
   const query = { mode: 'detail', code: hit.code };
-  const malformed = createYahoo(env, async () => new Response('urenaviItem(invalid)'));
-  await assert.rejects(malformed.search(query), { message: 'YAHOO_DETAIL_JSON' });
-  const executable = createYahoo(env, async () => new Response('urenaviItem({}); alert(1);'));
-  await assert.rejects(executable.search(query), { message: 'YAHOO_DETAIL_JSON' });
-  const markup = createYahoo(env, async () => new Response('<html></html>'));
-  await assert.rejects(markup.search(query), { message: 'YAHOO_DETAIL_MARKUP' });
-  const invalid = createYahoo(env, async () => Response.json({
-    ResultSet: { Result: { Hit: { Code: hit.code, Name: hit.name, Url: hit.url } } }
-  }));
-  await assert.rejects(invalid.search(query), { message: 'YAHOO_DETAIL_FIELDS' });
+  for (const body of ['<ResultSet>', '<html/>', '<!DOCTYPE ResultSet><ResultSet/>']) {
+    const yahoo = createYahoo(env, async () => new Response(body));
+    await assert.rejects(yahoo.search(query), { message: 'YAHOO_DETAIL_XML' });
+  }
+  const yahoo = createYahoo(env, async () => new Response(
+    `<ResultSet><Result><Hit><Code>${hit.code}</Code><Name>傘</Name></Hit></Result></ResultSet>`));
+  await assert.rejects(yahoo.search(query), { message: 'YAHOO_DETAIL_FIELDS' });
 });

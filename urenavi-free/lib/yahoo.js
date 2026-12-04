@@ -1,14 +1,13 @@
 'use strict';
 
+const { SaxesParser } = require('saxes');
 const { createHash } = require('node:crypto');
 const { parseQuery, orderProducts } = require('./catalog');
 const origin = 'https://shopping.yahooapis.jp';
-const detailCallback = 'urenaviItem';
-const detailWrapper = /^urenaviItem\s*\(([\s\S]*)\)\s*;?$/;
 const paths = {
   search: '/ShoppingWebService/V3/itemSearch',
   trend: '/ShoppingWebService/V1/highRatingTrendRanking',
-  detail: '/ShoppingWebService/V1/json/itemLookup'
+  detail: '/ShoppingWebService/V1/itemLookup'
 };
 
 function parseYahooQuery(input) {
@@ -18,6 +17,15 @@ function parseYahooQuery(input) {
       typeof input.code === 'string' && /^[\w-]{1,160}$/.test(input.code)) return { mode: 'detail', code: input.code };
   const parsed = parseQuery(input);
   return parsed && ['search', 'budget', 'popular', 'rate'].includes(parsed.mode) ? parsed : null;
+}
+
+function normalizeImage(value) {
+  try {
+    const url = new URL(value);
+    return url.origin === 'https://item-shopping.c.yimg.jp' && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 function normalize(hit) {
@@ -33,6 +41,7 @@ function normalize(hit) {
   return {
     source: 'yahoo', code: 'yahoo:' + createHash('sha256').update(hit.code).digest('hex'),
     sourceCode: hit.code, title: hit.name, price: hit.price, shop: typeof hit.seller?.name === 'string' ? hit.seller.name : '',
+    imageUrl: normalizeImage(hit.image?.medium ?? hit.image?.small),
     description: typeof hit.description === 'string' ? hit.description : '',
     rating: typeof rating === 'number' && rating >= 0 && rating <= 5 ? rating : null,
     reviews: Number.isSafeInteger(reviews) && reviews >= 0 ? reviews : null,
@@ -48,24 +57,60 @@ function normalizeTrend(entry) {
   const shopId = entry.seller?.id;
   const code = typeof shopId === 'string' && typeof item.code === 'string' && !item.code.startsWith(shopId + '_') ?
     shopId + '_' + item.code : item.code;
-  const product = normalize({ ...item, code, price: item.regular_price, review: entry.review, seller: entry.seller });
+  const product = normalize({ ...item, code, price: item.regular_price, review: entry.review, seller: entry.seller, image: entry.image });
   return product && { ...product, rank: entry.rank };
 }
 
-function normalizeDetail(data, code) {
-  const results = data.ResultSet?.Result ?? data.ResultSet?.[0]?.Result;
-  const hit = results?.Hit ?? results?.[0]?.Hit ?? results?.[0];
-  if (!hit || hit.Code !== code) return [];
-  const price = hit.Price?._value ?? hit.Price;
-  const product = normalize({
-    code, name: hit.Name, url: hit.Url,
-    price: typeof price === 'string' && /^\d+$/.test(price) ? Number(price) : price,
-    description: hit.Description,
-    review: { rate: Number(hit.Review?.Rate ?? NaN), count: Number(hit.Review?.Count ?? NaN) },
-    seller: { name: hit.Store?.Name }
+function normalizeDetail(body, code) {
+  const fields = new Set(['Code', 'Name', 'Url', 'Price', 'Description', 'Store/Name',
+    'Review/Rate', 'Review/Count', 'Image/Medium', 'Image/Small']);
+  const path = [];
+  const root = 'ResultSet/Result/Hit';
+  const parser = new SaxesParser({ xmlns: true });
+  let isResultSet = false;
+  let hit;
+  let product;
+  let field;
+  parser.on('doctype', () => { throw new Error('YAHOO_DETAIL_XML'); });
+  parser.on('opentag', tag => {
+    path.push(tag.local);
+    const current = path.join('/');
+    if (path.length === 1) isResultSet = current === 'ResultSet';
+    if (current === root) hit = Object.create(null);
+    const relative = current.slice(root.length + 1);
+    field = hit && current.startsWith(root + '/') && fields.has(relative) ? relative : null;
   });
-  if (!product) throw new Error('YAHOO_DETAIL_FIELDS');
-  return [product];
+  const readText = value => {
+    if (field) hit[field] = (hit[field] ?? '') + value;
+  };
+  parser.on('text', readText);
+  parser.on('cdata', readText);
+  parser.on('closetag', () => {
+    if (path.join('/') === root && hit.Code?.trim() === code) {
+      if (product) throw new Error('YAHOO_DETAIL_XML');
+      product = hit;
+    }
+    if (path.join('/') === root) hit = null;
+    path.pop();
+    field = null;
+  });
+  try {
+    parser.write(body).close();
+    if (!isResultSet) throw new Error('YAHOO_DETAIL_XML');
+  } catch {
+    throw new Error('YAHOO_DETAIL_XML');
+  }
+  if (!product) return [];
+  const number = value => value?.trim() ? Number(value) : NaN;
+  const item = normalize({
+    code, name: product.Name?.trim(), url: product.Url?.trim(),
+    price: number(product.Price), description: product.Description,
+    review: { rate: number(product['Review/Rate']), count: number(product['Review/Count']) },
+    image: { medium: product['Image/Medium']?.trim(), small: product['Image/Small']?.trim() },
+    seller: { name: product['Store/Name'] }
+  });
+  if (!item) throw new Error('YAHOO_DETAIL_FIELDS');
+  return [item];
 }
 
 function createYahoo(env, send = fetch) {
@@ -78,7 +123,6 @@ function createYahoo(env, send = fetch) {
       if (query.mode === 'detail') {
         url.searchParams.set('itemcode', query.code);
         url.searchParams.set('responsegroup', 'medium');
-        url.searchParams.set('callback', detailCallback);
       } else if (query.mode === 'trend') {
         url.searchParams.set('limit', '20');
       } else {
@@ -91,7 +135,7 @@ function createYahoo(env, send = fetch) {
       let response;
       try {
         response = await send(url, {
-          ...(query.mode === 'detail' ? { headers: { Accept: 'application/javascript, application/json' } } : {}),
+          ...(query.mode === 'detail' ? { headers: { Accept: 'application/xml, text/xml' } } : {}),
           redirect: 'manual', signal: AbortSignal.timeout(5000)
         });
       } catch {
@@ -107,15 +151,7 @@ function createYahoo(env, send = fetch) {
           throw new Error('YAHOO_DETAIL_BODY');
         }
         if (!body) throw new Error('YAHOO_DETAIL_EMPTY');
-        if (body.startsWith('<')) throw new Error('YAHOO_DETAIL_MARKUP');
-        let data;
-        try {
-          data = JSON.parse(detailWrapper.exec(body)?.[1] ?? body);
-        } catch {
-          throw new Error('YAHOO_DETAIL_JSON');
-        }
-        if (!data || typeof data !== 'object' || !data.ResultSet) throw new Error('YAHOO_DETAIL_FIELDS');
-        return { source: 'yahoo', fetchedAt, products: normalizeDetail(data, query.code) };
+        return { source: 'yahoo', fetchedAt, products: normalizeDetail(body, query.code) };
       }
       const data = await response.json();
       const trend = data.high_rating_trend_ranking;

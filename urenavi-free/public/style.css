@@ -50,3 +50,5 @@ footer { margin-top: 2rem !important; }
 :focus-visible { outline: 3px solid #a65609; outline-offset: 3px; }
 
 #search-fields { padding: 0; margin: 0; border: 0; min-inline-size: 0; }
+
+.product-image { display: block; max-width: 100%; object-fit: contain; }

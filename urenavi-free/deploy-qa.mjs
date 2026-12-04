@@ -25,6 +25,8 @@ async function main() {
   const authorization = 'Basic ' + Buffer.from('urenavi:' + password).toString('base64');
   const yahooEnabled = env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED === 'true' &&
     env.URENAVI_FREE_YAHOO_ENABLED === 'true' && Boolean(env.URENAVI_FREE_YAHOO_APP_ID);
+  const install = spawnSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { stdio: 'ignore' });
+  requireCondition(install.status === 0, 'QA_DEPENDENCIES_INSTALL_FAILED');
   let uploadedVersionId;
   const dir = mkdtempSync(join(tmpdir(), 'urenavi-qa-'));
   try {
@@ -102,11 +104,7 @@ async function main() {
   requireCondition(ready, 'QA_ALIAS_PROPAGATION_TIMEOUT');
   console.log('QA_ALIAS_VERSION_OK ' + uploadedVersionId);
   if (yahooEnabled) {
-    const delay = await verifyYahoo('detail', { code: 'hmv_17094110' }, authorization, uploadedVersionId);
-    if (delay !== null) {
-      await new Promise(resolve => setTimeout(resolve, delay ?? 2500));
-      await verifyYahoo('trend', {}, authorization, uploadedVersionId);
-    }
+    await verifyYahoo('hmv_17435083', authorization, uploadedVersionId);
   }
 }
 
@@ -125,11 +123,11 @@ async function yahooRedisCommand(command) {
 
 // Only these two isolated QA probes use these markers. The Worker owns the
 // provider reservation, spacing, use accounting and settlement.
-async function verifyYahoo(mode, params, authorization, versionId) {
+async function verifyYahoo(code, authorization, versionId) {
   const day = Math.floor(Date.now() / 86400000);
   const usageKey = 'urenavi:free:v1:used:' + day;
-  const probeKey = 'urenavi:qa:191:yahoo:20261204:' + mode;
-  const prefix = 'QA_LIVE ';
+  const probeKey = 'urenavi:qa:191:yahoo:20261204:detail-xml';
+  const prefix = 'QA_LIVE detail';
   try {
     const preflight = await yahooRedisCommand(['EVAL', `
 local ttl = redis.call('TTL', KEYS[1])
@@ -143,10 +141,10 @@ return {claimed and 'ready' or 'already_attempted', ttl, usage, history}
     const validUsage = value => value === 'missing' || /^\d{1,3}$/.test(String(value));
     requireCondition(['ready', 'blocked', 'already_attempted'].includes(action) &&
       Number.isInteger(ttl) && validUsage(usage) && [0, 1, 2].includes(archives), 'QA_LIVE_PREFLIGHT_INVALID');
-    console.log(prefix + mode + ' preflight=' + action + ' pending_ttl=' + ttl +
+    console.log(prefix + ' preflight=' + action + ' pending_ttl=' + ttl +
       ' shared_daily_reserved=' + usage + ' historical_archives=' + archives);
     if (action !== 'ready') return;
-    const query = new URLSearchParams({ mode, ...params });
+    const query = new URLSearchParams({ mode: 'detail', code });
     const response = await fetch(origin + '/api/yahoo?' + query, {
       headers: { Authorization: authorization, 'X-QA-Expected-Version': versionId },
       redirect: 'error', signal: AbortSignal.timeout(12000)
@@ -157,9 +155,8 @@ return {claimed and 'ready' or 'already_attempted', ttl, usage, history}
     const data = await response.json();
     const products = Array.isArray(data.products) ? data.products : [];
     const valid = response.ok && data.source === 'yahoo' && Number.isFinite(Date.parse(data.fetchedAt)) &&
-      (mode === 'detail' ? products.some(product => product.sourceCode === params.code) :
-        products.length > 0 && products.every(product => Number.isInteger(product.rank)));
-    console.log(prefix + mode + ' result=' + (valid ? 'ok' : 'failed') + ' qa_http=' + response.status +
+      products.length === 1 && products[0].sourceCode === code && Boolean(products[0].productUrl);
+    console.log(prefix + ' result=' + (valid ? 'ok' : 'failed') + ' qa_http=' + response.status +
       ' upstream_http=' + (/^[1-5][0-9]{2}$/.test(status) ? status : 'unknown') +
       ' upstream_type=' + (/^[a-z0-9.+-]{1,32}\/[a-z0-9.+-]{1,64}$/.test(type) ? type : 'unknown') +
       ' stage=' + (/^[A-Z0-9_]{1,40}$/.test(stage) ? stage : 'unknown') +
@@ -168,22 +165,16 @@ return {claimed and 'ready' or 'already_attempted', ttl, usage, history}
 return {redis.call('TTL', KEYS[1]), redis.call('GET', KEYS[2]) or 'missing'}
 `, 2, yahooPending, usageKey]);
     if (Number.isInteger(afterTtl) && validUsage(afterUsage)) {
-      console.log(prefix + mode + ' pending_ttl_after=' + afterTtl + ' shared_daily_reserved_after=' + afterUsage);
-      if (status !== '429' && response.status !== 429 && afterTtl > 0 && afterTtl <= 60) {
-        return (afterTtl + 2) * 1000;
-      }
-      if (afterTtl === -2 && response.status !== 429) return undefined;
+      console.log(prefix + ' pending_ttl_after=' + afterTtl + ' shared_daily_reserved_after=' + afterUsage);
     }
-    return null;
   } catch {
-    console.log(prefix + mode + ' stopped result=unconfirmed');
-    return null;
+    console.log(prefix + ' stopped result=unconfirmed');
   }
 }
 
 main().catch(error => {
   const code = error instanceof Error ? error.message : '';
-  const allowed = /^(QA_CAPACITY_CONFIG_INVALID|QA_PASSWORD_MISSING|REDIS_TOKEN_MISSING|REDIS_ENDPOINT_INVALID|REDIS_ENDPOINT_MISMATCH|GIT_SHA_INVALID|REDIS_NETWORK_FAILED|REDIS_HTTP_[1-5][0-9]{2}|REDIS_RESPONSE_INVALID|REDIS_PING_FAILED|QA_UPLOAD_FAILED|QA_UPLOAD_VERSION_ID_MISSING|QA_ALIAS_PROPAGATION_TIMEOUT|QA_ALIAS_AUTH_OR_HTTP_FAILURE|QA_RUNTIME_NETWORK_FAILED|QA_RUNTIME_HTTP_[1-5][0-9]{2}|QA_RUNTIME_RESPONSE_INVALID|QA_RUNTIME_PROOF_MISMATCH)$/;
+  const allowed = /^(QA_DEPENDENCIES_INSTALL_FAILED|QA_CAPACITY_CONFIG_INVALID|QA_PASSWORD_MISSING|REDIS_TOKEN_MISSING|REDIS_ENDPOINT_INVALID|REDIS_ENDPOINT_MISMATCH|GIT_SHA_INVALID|REDIS_NETWORK_FAILED|REDIS_HTTP_[1-5][0-9]{2}|REDIS_RESPONSE_INVALID|REDIS_PING_FAILED|QA_UPLOAD_FAILED|QA_UPLOAD_VERSION_ID_MISSING|QA_ALIAS_PROPAGATION_TIMEOUT|QA_ALIAS_AUTH_OR_HTTP_FAILURE|QA_RUNTIME_NETWORK_FAILED|QA_RUNTIME_HTTP_[1-5][0-9]{2}|QA_RUNTIME_RESPONSE_INVALID|QA_RUNTIME_PROOF_MISMATCH)$/;
   console.error('QA_DEPLOY_STOPPED: ' + (allowed.test(code) ? code : 'UNEXPECTED_FAILURE'));
   process.exitCode = 1;
 });
