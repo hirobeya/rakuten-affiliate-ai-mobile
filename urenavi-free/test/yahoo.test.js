@@ -116,3 +116,27 @@ test('Yahoo detail rejects XML with a doctype, malformed data, or missing requir
     `<ResultSet><Result><Hit><Code>${hit.code}</Code><Name>傘</Name></Hit></Result></ResultSet>`));
   await assert.rejects(yahoo.search(query), { message: 'YAHOO_DETAIL_FIELDS' });
 });
+
+test('all keyword modes exclude unrelated items and apply inclusive bounds before sorting', async () => {
+ let requests=0;
+ const yahoo=createYahoo(env, async url=>{
+   requests++;
+   assert.equal(url.searchParams.get('query'),'テント');
+   assert.equal(url.searchParams.get('price_from'),'1000');
+   assert.equal(url.searchParams.get('price_to'),'2000');
+   assert.equal(url.searchParams.has('sort'),false);
+   return Response.json({hits:[
+     {...hit,code:'high',name:'テント 本体',price:2000,review:{count:12},affiliateRate:8},
+     {...hit,code:'part',name:'テント用 補修シート',price:1500,review:{count:200},affiliateRate:50},
+     {...hit,code:'above',name:'テント',price:2001,review:{count:100}},
+     {...hit,code:'low',name:'テント 収納袋付き',price:1000,review:{count:3},affiliateRate:3},
+     {...hit,code:'unrelated',name:'水筒',price:1100,review:{count:500}},
+     {...hit,code:'below',name:'テント',price:999}
+   ]});
+ });
+ for (const mode of ['search','budget','popular','rate']) {
+   const result=await yahoo.search({keyword:'テント',mode,minPrice:'1000',maxPrice:'2000'});
+   assert.deepEqual(result.products.map(item=>item.price),mode==='budget'?[1000,2000]:[2000,1000]);
+ }
+ assert.equal(requests,4);
+});

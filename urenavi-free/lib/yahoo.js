@@ -2,7 +2,7 @@
 
 const { SaxesParser } = require('saxes');
 const { createHash } = require('node:crypto');
-const { parseQuery, orderProducts } = require('./catalog');
+const { parseQuery, orderProducts, matchesProductIntent } = require('./catalog');
 const origin = 'https://shopping.yahooapis.jp';
 const paths = {
   search: '/ShoppingWebService/V3/itemSearch',
@@ -19,36 +19,12 @@ function parseYahooQuery(input) {
   return parsed && ['search', 'budget', 'popular', 'rate'].includes(parsed.mode) ? parsed : null;
 }
 
-// Use the provider's category hierarchy before sorting. Accessory searches remain valid
-// when the requested keyword itself names an accessory or consumable.
-function matchesProductIntent(hit, keyword) {
-  const normalizeText = value => typeof value === 'string' ? value.normalize('NFKC').toLowerCase() : '';
-  const query = normalizeText(keyword);
-  if (!query) return true;
-  const title = normalizeText(hit?.name);
-  const accessoryIntent = /部品|パーツ|アクセサリ|消耗品|交換用|替え|フィルタ|カートリッジ|綿棒|掃除用品|洗浄剤|クリーナー|インク|トナー|ケース|カバー|充電器|ケーブル|バッテリー|アダプタ|ブラシ|リフィル|詰め替え|紙パック|保護フィルム|スタンド|ホルダー|リモコン|替刃|替え刃|内釜|取っ手|ストラップ|メンテナンス用品/u;
-  if (accessoryIntent.test(query)) return true;
-  const categories = [hit?.genreCategory, ...(Array.isArray(hit?.parentGenreCategories) ? hit.parentGenreCategories : [])];
-  // A mixed parent category (e.g. products and accessories) is not sufficient evidence.
-  const dedicatedAccessory = categories.some(category => {
-    const name = normalizeText(category?.name);
-    return Number(category?.id) === 26336 ||
-      /部品[、・,と及びおよび]*アクセサリ|専用(?:部品|パーツ|アクセサリ)|交換(?:用)?(?:部品|パーツ|フィルタ)|消耗品|(?:部品|パーツ|アクセサリー|フィルター|カートリッジ|替刃|替え刃|紙パック|洗浄剤|掃除用品|メンテナンス用品|インク|トナー)$/u.test(name);
+function matchesYahooProduct(hit, keyword) {
+  return matchesProductIntent(keyword, {
+    title: hit?.name,
+    category: hit?.genreCategory?.name,
+    parents: Array.isArray(hit?.parentGenreCategories) ? hit.parentGenreCategories.map(category => category?.name) : []
   });
-  // Do not treat a mixed parent ending in アクセサリー as a dedicated accessory category.
-  const mixed = category => /[、・,と及びおよび]\s*アクセサリ/u.test(normalizeText(category?.name)) &&
-    !/部品|パーツ|消耗品/u.test(normalizeText(category?.name));
-  const parts = categories.filter(category => !mixed(category)).some(category => {
-    const name = normalizeText(category?.name);
-    return Number(category?.id) === 26336 ||
-      /部品|パーツ|消耗品|交換用|(?:アクセサリー|フィルター|カートリッジ|替刃|替え刃|紙パック|洗浄剤|掃除用品|メンテナンス用品|インク|トナー)$/u.test(name);
-  });
-  if (parts || (dedicatedAccessory && !categories.some(mixed))) return false;
-  // Fallback only for explicit replacement/maintenance products; never exclude
-  // a normal product merely because its title mentions an included filter.
-  if (/交換用(?:の)?(?:フィルタ|カートリッジ|部品|パーツ|綿棒|ブラシ|バッテリー)|(?:フィルタ|カートリッジ|部品|パーツ|綿棒|ブラシ|バッテリー)交換用|リフィル綿棒|お掃除タイム|(?:用|専用)\s*(?:抗菌)?(?:カートリッジ|フィルター|洗浄剤|紙パック)/u.test(title) &&
-      !/(?:本体|セット)\s*(?:付き|付属|同梱)|(?:フィルタ|カートリッジ)(?:付き|付属|搭載)/u.test(title)) return false;
-  return true;
 }
 
 function normalizeImage(value) {
@@ -193,17 +169,17 @@ function createYahoo(env, send = fetch) {
         entry, product: (query.mode === 'trend' ? normalizeTrend : normalize)(entry)
       })).filter(item => item.product);
       if (entries.length && !valid.length) throw new Error('YAHOO_INVALID_RESPONSE');
-      const products = valid.filter(({ entry }) => query.mode === 'trend' || matchesProductIntent(entry, query.keyword)).map(({ product }) => product);
+      const products = valid.filter(({ entry }) => query.mode === 'trend' || matchesYahooProduct(entry, query.keyword)).map(({ product }) => product);
       const unique = new Map(products.map(product => [product.code, product]));
       const filtered = [...unique.values()].filter(product => (!query.minPrice || product.price >= Number(query.minPrice)) && (!query.maxPrice || product.price <= Number(query.maxPrice)));
       const updatedOn = trend?.meta?.last_modified;
       return {
         source: 'yahoo', fetchedAt,
         updatedOn: typeof updatedOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(updatedOn) ? updatedOn : null,
-        products: orderProducts(filtered, query.mode, query.keyword)
+        products: orderProducts(filtered, query.mode)
       };
     }
   };
 }
 
-module.exports = { createYahoo, normalize, parseYahooQuery, matchesProductIntent };
+module.exports = { createYahoo, normalize, parseYahooQuery, matchesProductIntent: matchesYahooProduct };

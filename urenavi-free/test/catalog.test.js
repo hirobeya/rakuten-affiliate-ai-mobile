@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { parseQuery, orderProducts, risingProducts } = require('../lib/catalog');
+const { parseQuery, matchesProductIntent, orderProducts, risingProducts } = require('../lib/catalog');
 const { createRakuten } = require('../lib/rakuten');
 const { createState } = require('../lib/state');
 const { makeHandler } = require('../api/catalog');
@@ -28,7 +28,7 @@ const env = {
 const headers = { 'x-vercel-forwarded-for': '192.0.2.1' };
 const itemUrl = 'https://item.rakuten.co.jp/fixture/123/';
 const affiliateUrl = 'https://hb.afl.rakuten.co.jp/hgc/provider-reported-id/?pc=' + encodeURIComponent(itemUrl);
-const sample = { itemCode: 'fixture:123', itemName: 'テスト商品', itemPrice: 3000, itemUrl, affiliateUrl, affiliateRate: 8 };
+const sample = { itemCode: 'fixture:123', itemName: '砂糖 テスト商品', itemPrice: 3000, itemUrl, affiliateUrl, affiliateRate: 8 };
 const preview = { isIsolatedPreview: true, sha };
 const query = { keyword: '砂糖' };
 
@@ -236,6 +236,6 @@ test('keyword rankings keep relevant candidates before ordering by reviews or co
     { title: '大型加湿器', reviews: 900, estimatedCommission: 500, rate: 40 }
   ];
   for (const [mode, indices] of [['popular', [0, 2]], ['commission', [2, 0]], ['rate', [2, 0]]]) {
-    assert.deepEqual(orderProducts(candidates, mode, 'usb 加湿器'), indices.map(index => candidates[index]));
+    assert.deepEqual(orderProducts(candidates.filter(item => matchesProductIntent('usb 加湿器', item)), mode), indices.map(index => candidates[index]));
   }
 });

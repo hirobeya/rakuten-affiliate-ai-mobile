@@ -1,7 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { commission } = require('./catalog');
+const { commission, matchesProductIntent } = require('./catalog');
 
 const origin = 'https://openapi.rakuten.co.jp';
 const endpoints = {
@@ -95,8 +95,7 @@ function createRakuten(env, send = fetch) {
         if (query.maxPrice) params.set('maxPrice', query.maxPrice);
         params.set('hits', '30');
         params.set('availability', '1');
-        const sort = { budget: '+itemPrice' };
-        params.set('sort', sort[query.mode] || 'standard');
+        params.set('sort', 'standard');
       }
       url.search = params;
       const response = await send(url, { headers: { accessKey: access, Origin: site, Referer: site + '/' }, signal: AbortSignal.timeout(7000), redirect: 'manual' }).catch(() => { throw new Error('RAKUTEN_TRANSPORT'); });
@@ -114,12 +113,15 @@ function createRakuten(env, send = fetch) {
       const items = data?.Items ?? data?.items;
       if (!Array.isArray(items)) throw new Error('invalid-upstream');
       const products = new Map();
+      let valid = 0;
       for (const entry of items.slice(0, 30)) {
         if (!entry || typeof entry !== 'object') continue;
         const item = normalize(entry.Item ?? entry, ranked);
-        if (item && (!query.code || item.code === query.code) && !products.has(item.code)) products.set(item.code, item);
+        if (!item) continue;
+        valid++;
+        if ((!query.code || item.code === query.code) && matchesProductIntent(query.keyword, item) && !products.has(item.code)) products.set(item.code, item);
       }
-      if (items.length && !products.size && !query.code) throw new Error('invalid-upstream-products');
+      if (items.length && !valid && !query.code) throw new Error('invalid-upstream-products');
       const updated = typeof data.lastBuildDate === 'string' ? Date.parse(data.lastBuildDate) : NaN;
       return {
         products: Array.from(products.values()),

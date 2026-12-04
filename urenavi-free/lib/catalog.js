@@ -21,14 +21,45 @@ function commission(price, rate) {
   return rate === null ? null : Math.round(Math.min(1000, price * rate / 100));
 }
 
-function orderProducts(products, mode, keyword = '') {
-  if (keyword && ['popular', 'commission', 'rate'].includes(mode)) {
-    const terms = keyword.normalize('NFKC').toLowerCase().split(/\s+/u).filter(Boolean);
-    products = products.filter(({ title }) => {
-      const normalized = title.normalize('NFKC').toLowerCase();
-      return terms.every(term => normalized.includes(term));
-    });
-  }
+function productText(value) {
+  return typeof value === 'string' ? value.normalize('NFKC').toLowerCase().trim() : '';
+}
+
+function matchesProductIntent(keyword, { title, category, parents = [] }) {
+  const terms = productText(keyword).split(/\s+/u).filter(Boolean);
+  const name = productText(title);
+  const leaf = productText(category);
+  if (!terms.length) return true;
+
+  const dependent = /(?:部品|パーツ|付属品|消耗品|関連用品|周辺機器|メンテナンス用品|アクセサリー)$/u;
+  const mixed = /[、・,]|(?:および|及び|と)(?:関連|周辺|付属|部品|アクセサ)/u.test(leaf) &&
+    !/^[^、・,]+(?:部品|パーツ|消耗品)[、・,]/u.test(leaf);
+  const partCategory = !mixed && dependent.test(leaf);
+  const explicitReplacement = /^(?:交換用|補修用|詰め替え用|互換用)/u.test(name);
+  const ownCategory = mixed ? '' : leaf;
+  const context = parents.map(productText);
+  const relation = /^(?:専用|対応|互換|用(?!途)|の(?=.{2}))/u;
+  const asTarget = (text, term) => {
+    const suffixes = text.split(term).slice(1);
+    return suffixes.length > 0 && suffixes.every(suffix => relation.test(suffix));
+  };
+
+  // A broad parent can supply context for an explicit replacement, never the
+  // identity of the item being sold.
+  const namesItem = term => (name.includes(term) && !asTarget(name, term) &&
+    (!partCategory || (!leaf.startsWith(term) && !context.some(parent => parent.includes(term))))) ||
+    (ownCategory.includes(term) && !asTarget(ownCategory, term) &&
+      (!partCategory || !leaf.startsWith(term) || dependent.test(term)));
+  if (!terms.every(term => name.includes(term) || ownCategory.includes(term) ||
+      (explicitReplacement && context.some(parent => parent.includes(term))))) return false;
+  if (partCategory || explicitReplacement) return terms.some(namesItem);
+
+  return terms.some(term => namesItem(term)) &&
+    !terms.every(term => asTarget(name, term) || (!name.includes(term) && asTarget(ownCategory, term)));
+
+}
+
+function orderProducts(products, mode) {
   if (mode === 'commission') {
     return products.filter(product => product.estimatedCommission > 0)
       .sort((a, b) => b.estimatedCommission - a.estimatedCommission);
@@ -52,4 +83,4 @@ function risingProducts(current, previous) {
     .sort((a, b) => b.rankGain - a.rankGain || a.rank - b.rank);
 }
 
-module.exports = { parseQuery, commission, orderProducts, risingProducts };
+module.exports = { parseQuery, commission, matchesProductIntent, orderProducts, risingProducts };
