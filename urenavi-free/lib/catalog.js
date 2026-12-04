@@ -3,8 +3,8 @@
 const modes = new Set(['search', 'ranking', 'realtime', 'rising', 'commission', 'budget', 'detail', 'popular', 'rate']);
 
 function parseQuery(input) {
-  const { mode = 'search', keyword = '', genre = '', code = '', maxPrice = '' } = input;
-  if (![mode, keyword, genre, code, maxPrice].every(value => typeof value === 'string')) return null;
+  const { mode = 'search', keyword = '', genre = '', code = '', maxPrice = '', minPrice = '' } = input;
+  if (![mode, keyword, genre, code, maxPrice, minPrice].every(value => typeof value === 'string')) return null;
   if (!modes.has(mode) || (genre && !/^\d{1,12}$/.test(genre))) return null;
   const phrase = keyword.normalize('NFKC').trim().replace(/\s+/g, ' ');
   if (Buffer.byteLength(phrase) > 128 || /[\p{Cc}\p{Cf}]/u.test(phrase)) return null;
@@ -12,7 +12,9 @@ function parseQuery(input) {
   if (['ranking', 'realtime', 'rising'].includes(mode)) return { mode, genre };
   if (!phrase && !genre) return null;
   if (maxPrice && !/^[1-9]\d{0,8}$/.test(maxPrice)) return null;
-  return { mode, keyword: phrase, genre, maxPrice };
+  if (minPrice && !/^[1-9]\d{0,8}$/.test(minPrice)) return null;
+  if (minPrice && maxPrice && Number(minPrice) > Number(maxPrice)) return null;
+  return { mode, keyword: phrase, genre, maxPrice, ...(minPrice ? { minPrice } : {}) };
 }
 
 function commission(price, rate) {

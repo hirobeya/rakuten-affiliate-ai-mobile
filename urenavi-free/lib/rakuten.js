@@ -91,6 +91,7 @@ function createRakuten(env, send = fetch) {
       } else {
         if (query.code) params.set('itemCode', query.code);
         if (query.keyword) params.set('keyword', query.keyword);
+        if (query.minPrice) params.set('minPrice', query.minPrice);
         if (query.maxPrice) params.set('maxPrice', query.maxPrice);
         params.set('hits', '30');
         params.set('availability', '1');

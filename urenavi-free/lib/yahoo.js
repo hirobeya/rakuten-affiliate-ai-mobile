@@ -11,7 +11,7 @@ const paths = {
 };
 
 function parseYahooQuery(input) {
-  if (Object.keys(input).some(key => !['keyword', 'mode', 'maxPrice', 'code'].includes(key))) return null;
+  if (Object.keys(input).some(key => !['keyword', 'mode', 'maxPrice', 'minPrice', 'code'].includes(key))) return null;
   if (input.mode === 'trend' && Object.keys(input).length === 1) return { mode: 'trend' };
   if (input.mode === 'detail' && Object.keys(input).length === 2 &&
       typeof input.code === 'string' && /^[\w-]{1,160}$/.test(input.code)) return { mode: 'detail', code: input.code };
@@ -128,6 +128,7 @@ function createYahoo(env, send = fetch) {
       } else {
         url.searchParams.set('query', query.keyword);
         url.searchParams.set('results', '20');
+        if (query.minPrice) url.searchParams.set('price_from', query.minPrice);
         if (query.maxPrice) url.searchParams.set('price_to', query.maxPrice);
         if (query.mode === 'budget') url.searchParams.set('sort', '+price');
       }
@@ -159,7 +160,7 @@ function createYahoo(env, send = fetch) {
       const products = entries.slice(0, 20).map(query.mode === 'trend' ? normalizeTrend : normalize).filter(Boolean);
       if (entries.length && !products.length) throw new Error('YAHOO_INVALID_RESPONSE');
       const unique = new Map(products.map(product => [product.code, product]));
-      const filtered = [...unique.values()].filter(product => !query.maxPrice || product.price <= Number(query.maxPrice));
+      const filtered = [...unique.values()].filter(product => (!query.minPrice || product.price >= Number(query.minPrice)) && (!query.maxPrice || product.price <= Number(query.maxPrice)));
       const updatedOn = trend?.meta?.last_modified;
       return {
         source: 'yahoo', fetchedAt,

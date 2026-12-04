@@ -320,11 +320,15 @@ async function load(query, title, provider = null) {
 }
 
 function search(mode) {
+  const min = find('min-price');
+  const max = find('price');
+  max.setCustomValidity(min.value && max.value && Number(min.value) > Number(max.value) ? '予算上限は下限以上にしてください。' : '');
   if (!find('search').reportValidity()) return;
   const title = { popular: '人気候補', commission: '報酬・料率の高い候補' }[mode] || '検索結果';
-  load({ keyword: find('keyword').value, mode, maxPrice: find('price').value }, title);
+  load({ keyword: find('keyword').value, mode, minPrice: min.value, maxPrice: max.value }, title);
 }
 
+for (const id of ['min-price', 'price']) find(id).addEventListener('input', () => find('price').setCustomValidity(''));
 find('search').addEventListener('submit', event => {
   event.preventDefault();
   search(find('mode').value);
@@ -409,7 +413,9 @@ for (const keyword of themes) {
   find('themes').append(button(keyword, () => {
     find('keyword').value = keyword;
     find('mode').value = 'search';
+    find('min-price').value = '';
     find('price').value = '';
+    find('price').setCustomValidity('');
     load({ keyword, mode: 'search' }, '季節の注目商品 ｜ ' + keyword);
   }));
 }

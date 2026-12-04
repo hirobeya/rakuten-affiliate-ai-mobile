@@ -6,8 +6,8 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="description" content="楽天市場の商品検索・比較と、他の通販サイトの公式ランキングへの商品発見導線。">
   <title>無料ウレナビ | 商品発掘ランキング</title>
-  <link rel="stylesheet" href="/style.css?v=mobile-20261204-4">
-  <script src="/app.js?v=mobile-20261204-release-prep" defer></script>
+  <link rel="stylesheet" href="/style.css?v=mobile-20261204-price-range">
+  <script src="/app.js?v=mobile-20261204-price-range" defer></script>
 </head>
 <body>
   <header><div class="wrap"><a href="/">ウレナビ</a><span>無料・ログイン不要</span></div></header>
@@ -19,14 +19,17 @@
           <input type="search" id="keyword" placeholder="例：折りたたみ傘" required maxlength="128" enterkeyhint="search">
           <button type="submit">検索</button>
         </div>
+        <div class="price-row">
+          <span>予算</span>
+          <input type="number" id="min-price" min="1" max="999999999" inputmode="numeric" placeholder="下限（円）" aria-label="予算下限（円）">
+          <span>〜</span>
+          <input type="number" id="price" min="1" max="999999999" inputmode="numeric" placeholder="上限（円）" aria-label="予算上限（円）">
+        </div>
         <details id="search-options"><summary>検索条件・取得元</summary>
         <p id="search-sources" class="meta">利用できる通販サイトを自動検索します。</p>
         <div class="options">
           <label for="mode">探し方
             <select id="mode"><option value="search">標準</option><option value="popular">人気候補ランキング（レビュー数順）</option><option value="budget">お買い得候補（価格の安い順）</option><option value="commission">報酬・料率の高い候補</option></select>
-          </label>
-          <label for="price">予算上限（円）
-            <input type="number" id="price" min="1" max="999999999" inputmode="numeric" placeholder="指定なし">
           </label>
         </div>
         </details>
