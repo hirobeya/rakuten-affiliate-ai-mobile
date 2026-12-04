@@ -100,20 +100,20 @@ nav button[data-mode="realtime"]::before, #favorites::before { color: #007e8b; }
 button[aria-pressed="true"] { border-color: #007e8b; }
 
 /* Bright logo palette: white canvas, luminous cyan, cobalt wordmark and golden accent. */
-:root { background: #f5fcff; color: #15366b; --navy: #0736a5; --blue: #0878df; --muted: #48657b; --line: #cdebf7; }
-header { background: #fff; color: #0739ad; border-bottom: 2px solid #c8f0fa; }
+:root { background: #edf8ff; color: #15366b; --navy: #0736a5; --blue: #0878df; --muted: #48657b; --line: #cdebf7; }
+header { background: linear-gradient(105deg, #fff 0%, #e3f7ff 72%, #a8f2ed 100%); color: #0739ad; border-bottom: 3px solid #13b8d2; }
 header a { color: #0739ad; }
 header span { color: #007982; border-color: #9de4e8; background: #edfcfc; }
-.hero[aria-labelledby="heading"] { background: linear-gradient(120deg, #ffffff 8%, #e7f8ff 57%, #d7faf6 100%); color: #0739ad; border-color: #bcebf5; }
+.hero[aria-labelledby="heading"] { background: linear-gradient(115deg, #ffffff 0%, #c7efff 58%, #9ceee7 100%); color: #0739ad; border-color: #bcebf5; }
 .hero[aria-labelledby="heading"] .source { color: #087f91; }
 .hero[aria-labelledby="heading"] > p:last-child, .hero[aria-labelledby="heading"] .notice { color: #355d78; }
 .themes h2::before, #results-title::before { background: linear-gradient(180deg, #00adf2, #1dd3c7); }
-.search-row button, .buy, #compare { background: linear-gradient(110deg, #0879e5 0%, #0784cd 53%, #00838e 100%); border-color: #0782ba; color: #fff; }
-main > section.themes:last-child > .actions > .buy { background: linear-gradient(115deg, #e5f7ff, #e3fcf8); color: #0751a6; border-color: #90d8ed; }
-.themes button:not(:disabled) { background: linear-gradient(145deg, #fff, #edfaff); border-color: #b0dfef; color: #0751a6; }
-#themes button:not(:disabled) { background: #e9fcfa; border-color: #a4e3e3; color: #006b78; }
+.search-row button, .buy, #compare { background: linear-gradient(110deg, #0060d8 0%, #0079d7 55%, #007f8e 100%); border-color: #0782ba; color: #fff; }
+main > section.themes:last-child > .actions > .buy { background: linear-gradient(115deg, #005ed4, #007f8c); color: #fff; border-color: #087ac3; }
+.themes button:not(:disabled) { background: linear-gradient(145deg, #f9fdff, #ccefff); border-color: #71c9e9; color: #0751a6; }
+#themes button:not(:disabled) { background: #c7f5f0; border-color: #68d6d4; color: #005c69; }
 button[aria-pressed="true"], .themes button[aria-pressed="true"]:not(:disabled) { background: #d0f5f6; border-color: #00838e; color: #075582; }
 nav button[data-mode="ranking"]::before, nav button[data-mode="rising"]::before { color: #b35c00; }
 .money { color: #ad5600; }
 article > .meta:first-child { background: #e2f7ff; color: #0751a6; }
-#status, th { background: #edfaff; }
+#status, th { background: #e1f5ff; }
