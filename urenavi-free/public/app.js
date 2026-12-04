@@ -274,7 +274,9 @@ async function load(query, title, provider = null) {
     if (!response.ok) throw new Error(data.message || '商品情報を読み込めませんでした。');
     if (request.signal.aborted) return;
     const orderedCandidates = ['popular', 'commission', 'rate'].includes(sourceQuery.mode);
-    const items = data.products.map((item, index) => ({
+    const rankedMode = ['ranking', 'realtime', 'rising', 'trend', 'popular', 'commission', 'rate'].includes(sourceQuery.mode);
+    const candidates = rankedMode ? data.products.slice(0, 10) : data.products;
+    const items = candidates.map((item, index) => ({
       ...item, fetchedAt: data.fetchedAt, displayRank: orderedCandidates ? index + 1 : null
     }));
     const favorites = new Set(savedCodes());
@@ -298,6 +300,7 @@ async function load(query, title, provider = null) {
       search: '提供元の商品検索結果'
     }[sourceQuery.mode];
     if (basis) notes.push(basis);
+    if (rankedMode) notes.push('上位最大10件を表示');
     if (!items.length) notes.push(query.mode === 'rising' ?
       '比較できる履歴がないか、順位が上がった商品がありません。' : '条件に合う商品が見つかりませんでした。');
     if (providers.length > 1) {
