@@ -86,3 +86,7 @@ footer a { color: #234f87; overflow-wrap: anywhere; }
 :focus-visible { outline: 3px solid #ad5a0b; outline-offset: 3px; }
 #search-fields { padding: 0; margin: 0; border: 0; min-inline-size: 0; }
 .product-image { display: block; max-width: 100%; object-fit: contain; border-radius: .6rem; }
+
+/* Official ranking links: three equal-width buttons in one horizontal row. */
+main > section.themes:last-child > .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; }
+main > section.themes:last-child > .actions > .buy { min-width: 0; min-height: 48px; padding: .4rem .2rem; font-size: clamp(.68rem, 2.7vw, .88rem); line-height: 1.35; text-align: center; justify-content: center; overflow-wrap: anywhere; }
