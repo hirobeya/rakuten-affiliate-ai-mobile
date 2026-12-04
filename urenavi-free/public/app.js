@@ -5,7 +5,7 @@ const results = find('results');
 const status = find('status');
 const panel = find('panel');
 const selected = new Map();
-const yahooFavorites = new Map();
+const favoriteProducts = new Map();
 const favoriteKey = 'urenavi-free-favorites-v1';
 const codePattern = /^(?:[\w-]{1,64}:[\w-]{1,80}|yahoo\/[\w-]{1,160})$/;
 const formatter = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', timeZone: 'Asia/Tokyo' });
@@ -84,20 +84,34 @@ function review(product) {
   return parts.join(' ｜ ') || 'レビュー情報なし';
 }
 
+function productImage(product, size = 146) {
+  if (!product.imageUrl) return null;
+  const image = element('img', undefined, 'product-image');
+  image.alt = product.title;
+  image.width = size;
+  image.height = size;
+  image.loading = 'lazy';
+  image.referrerPolicy = 'no-referrer';
+  image.src = product.imageUrl;
+  image.addEventListener('error', () => image.remove(), { once: true });
+  return image;
+}
+
+function descriptionText(value) {
+  return String(value).replace(/<br\s*\/?\s*>/gi, '\n');
+}
+
+function favoriteCodeFor(product) {
+  return product.source === 'yahoo' ? 'yahoo/' + product.sourceCode : product.code;
+}
+
 function detail(product) {
   const body = element('div');
   body.append(element('h3', product.title), element('p', yen(product.price), 'money'),
     element('p', product.shop + ' ｜ ' + review(product), 'meta'));
-  if (product.imageUrl) {
-    const image = element('img', undefined, 'product-image');
-    image.alt = product.title;
-    image.width = 146;
-    image.height = 146;
-    image.referrerPolicy = 'no-referrer';
-    image.src = product.imageUrl;
-    body.append(image);
-  }
-  if (product.description) body.append(element('p', product.description));
+  const image = productImage(product);
+  if (image) body.append(image);
+  if (product.description) body.append(element('p', descriptionText(product.description), 'product-description'));
   else if (product.source === 'yahoo') body.append(element('p', '商品説明はYahoo!ショッピングの商品ページでご確認ください。', 'meta'));
   body.append(element('p', sourceName(product.source) + ' ｜ ' + dateLabel(product.fetchedAt), 'meta'), buyLink(product));
   showPanel('商品情報', body);
@@ -115,8 +129,15 @@ function renderProduct(product, mode) {
   const source = sourceName(product.source);
   const info = element('p', product.rank ? product.rank + '位' + (product.rankGain ? '（' + product.rankGain + '位上昇）' : '') + ' ｜ ' + source : source, 'meta');
   if (product.displayRank) card.append(element('p', '取得候補内 ' + product.displayRank + '位', 'meta'));
-  card.append(info, element('h3', product.title), element('p', yen(product.price), 'money'),
+  card.append(info);
+  const summary = element('div', undefined, 'product-summary');
+  const image = productImage(product, 104);
+  if (image) summary.append(image);
+  const copy = element('div', undefined, 'product-copy');
+  copy.append(element('h3', product.title), element('p', yen(product.price), 'money'),
     element('p', product.shop + ' ｜ ' + review(product), 'meta'));
+  summary.append(copy);
+  card.append(summary);
   if (product.estimatedCommission !== null && mode === 'commission') {
     card.append(element('p', '推定報酬 ' + yen(product.estimatedCommission) + '・確定報酬は楽天のレポートで確認', 'meta'));
   }
@@ -124,7 +145,7 @@ function renderProduct(product, mode) {
   if (mode === 'rate' && Number.isFinite(product.rate)) card.append(element('p', 'API掲載料率 ' + product.rate + '%', 'meta'));
 
   const actions = element('div', undefined, 'actions');
-  const favoriteCode = product.source === 'yahoo' ? 'yahoo/' + product.sourceCode : product.code;
+  const favoriteCode = favoriteCodeFor(product);
   const favorite = button('お気に入り', () => {
     const codes = new Set(savedCodes());
     if (codes.has(favoriteCode)) codes.delete(favoriteCode);
@@ -136,10 +157,8 @@ function renderProduct(product, mode) {
     try {
       localStorage.setItem(favoriteKey, JSON.stringify([...codes]));
       favorite.setAttribute('aria-pressed', String(codes.has(favoriteCode)));
-    if (product.source === 'yahoo') {
-      if (codes.has(favoriteCode)) yahooFavorites.set(favoriteCode, product);
-      else yahooFavorites.delete(favoriteCode);
-    }
+      if (codes.has(favoriteCode)) favoriteProducts.set(favoriteCode, product);
+      else favoriteProducts.delete(favoriteCode);
     } catch {
       status.textContent = 'このブラウザにお気に入りを保存できませんでした。';
     }
@@ -173,9 +192,24 @@ find('compare').addEventListener('click', () => {
   const body = element('div', undefined, 'comparison');
   const table = element('table');
   const products = [...selected.values()];
+  const productRow = element('tr');
+  const productHeading = element('th', '商品');
+  productHeading.scope = 'row';
+  productRow.append(productHeading);
+  for (const product of products) {
+    const cell = element('td', undefined, 'compare-product');
+    const image = productImage(product, 72);
+    if (image) cell.append(image);
+    const name = element('span', product.title, 'compare-name');
+    cell.append(name, button('全文', () => {
+      name.classList.toggle('expanded');
+    }));
+    productRow.append(cell);
+  }
+  table.append(productRow);
   for (const [label, getter] of [
-    ['商品', item => item.title], ['取得元', item => sourceName(item.source)], ['取得日時', item => dateLabel(item.fetchedAt)], ['価格', item => yen(item.price)],
-    ['販売ショップ', item => item.shop], ['レビュー', review]
+    ['価格', item => yen(item.price)], ['レビュー', review], ['取得元', item => sourceName(item.source)], ['取得日時', item => dateLabel(item.fetchedAt)],
+    ['販売ショップ', item => item.shop]
   ]) {
     const row = element('tr');
     const heading = element('th', label);
@@ -189,7 +223,12 @@ find('compare').addEventListener('click', () => {
   links.append(label);
   for (const product of products) {
     const cell = element('td');
-    cell.append(buyLink(product));
+    const link = buyLink(product);
+    if (link.tagName === 'A') {
+      link.setAttribute('aria-label', link.textContent);
+      link.textContent = '見る';
+    }
+    cell.append(link);
     links.append(cell);
   }
   table.append(links);
@@ -223,12 +262,10 @@ async function load(query, title, provider = null) {
     const items = data.products.map((item, index) => ({
       ...item, fetchedAt: data.fetchedAt, displayRank: orderedCandidates ? index + 1 : null
     }));
-    if (source === 'yahoo') {
-      const favorites = new Set(savedCodes());
-      for (const item of items) {
-        const key = 'yahoo/' + item.sourceCode;
-        if (favorites.has(key)) yahooFavorites.set(key, item);
-      }
+    const favorites = new Set(savedCodes());
+    for (const item of items) {
+      const key = favoriteCodeFor(item);
+      if (favorites.has(key)) favoriteProducts.set(key, item);
     }
     const notes = [sourceName(source), items.length + '件', '取得 ' + dateLabel(data.fetchedAt)];
     if (data.updatedAt) notes.push('提供元更新 ' + dateLabel(data.updatedAt));
@@ -295,8 +332,22 @@ find('favorites').addEventListener('click', () => {
   if (!codes.length) list.append(element('p', 'お気に入りはまだありません。'));
   for (const code of codes) {
     const row = element('article');
-    row.append(button('商品を表示（' + code + '）', () => {
-      const product = yahooFavorites.get(code);
+    const saved = favoriteProducts.get(code);
+    if (saved) {
+      const summary = element('div', undefined, 'product-summary');
+      const image = productImage(saved, 88);
+      if (image) summary.append(image);
+      const copy = element('div', undefined, 'product-copy');
+      copy.append(element('h3', saved.title), element('p', sourceName(saved.source) + ' ｜ ' + dateLabel(saved.fetchedAt), 'meta'));
+      summary.append(copy);
+      row.append(summary);
+    } else {
+      row.append(element('p', code.startsWith('yahoo/') ? 'Yahoo!ショッピングの保存商品' : '楽天市場の保存商品', 'meta'),
+        element('p', '商品名・画像は商品情報を再取得すると表示されます。', 'meta'));
+    }
+    const actions = element('div', undefined, 'actions');
+    actions.append(button(saved ? '商品情報' : '商品情報を再取得', () => {
+      const product = favoriteProducts.get(code);
       if (product) {
         detail(product);
         return;
@@ -307,7 +358,7 @@ find('favorites').addEventListener('click', () => {
     }), button('削除', () => {
       try {
         localStorage.setItem(favoriteKey, JSON.stringify(savedCodes().filter(value => value !== code)));
-        yahooFavorites.delete(code);
+        favoriteProducts.delete(code);
         row.remove();
         if (!list.children.length) list.append(element('p', 'お気に入りはまだありません。'));
         results.replaceChildren();
@@ -316,6 +367,7 @@ find('favorites').addEventListener('click', () => {
         list.append(element('p', 'このブラウザのお気に入りを変更できませんでした。'));
       }
     }));
+    row.append(actions);
     list.append(row);
   }
   showPanel('お気に入り', list);

@@ -117,3 +117,17 @@ nav button[data-mode="ranking"]::before, nav button[data-mode="rising"]::before 
 .money { color: #ad5600; }
 article > .meta:first-child { background: #e2f7ff; color: #0751a6; }
 #status, th { background: #e1f5ff; }
+
+/* Product discovery and compact mobile comparisons. No palette or home layout changes. */
+.product-summary { display: flex; gap: .7rem; align-items: flex-start; }
+.product-summary > .product-image { flex: 0 0 auto; width: min(30%, 104px); height: auto; aspect-ratio: 1; object-fit: contain; }
+.product-copy { flex: 1 1 0; min-width: 0; }
+.product-copy h3 { margin-top: 0; }
+.product-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.comparison .compare-product .product-image { width: min(100%, 72px); height: auto; aspect-ratio: 1; margin: 0 auto .35rem; }
+.compare-name { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.compare-name.expanded { display: block; overflow: visible; }
+.compare-product button { min-height: 44px; width: 100%; padding: .2rem; font-size: inherit; margin-top: .2rem; white-space: nowrap; }
+.comparison .buy { width: 100%; justify-content: center; white-space: nowrap; }
+.dialog-head { z-index: 1; }
+#panel-body { min-width: 0; overflow-wrap: anywhere; }
