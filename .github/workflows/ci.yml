@@ -10,4 +10,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - run: npm ci --prefix urenavi-free --ignore-scripts --no-audit --no-fund
+        if: ${{ hashFiles('urenavi-free/package-lock.json') != '' }}
       - run: node --test
