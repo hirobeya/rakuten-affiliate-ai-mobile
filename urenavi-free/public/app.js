@@ -11,7 +11,6 @@ const codePattern = /^(?:[\w-]{1,64}:[\w-]{1,80}|yahoo\/[\w-]{1,160})$/;
 const formatter = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', timeZone: 'Asia/Tokyo' });
 const yen = value => value.toLocaleString('ja-JP') + '円';
 let currentRequest;
-let activeProvider;
 const available = {};
 
 function element(tag, content, className) {
@@ -198,7 +197,7 @@ find('compare').addEventListener('click', () => {
   showPanel('商品を比較', body);
 });
 
-async function load(query, title, provider = 'rakuten') {
+async function load(query, title, provider = null) {
   currentRequest?.abort();
   const request = new AbortController();
   currentRequest = request;
@@ -206,23 +205,32 @@ async function load(query, title, provider = 'rakuten') {
   results.replaceChildren();
   status.textContent = '商品情報を取得中です。';
   find('results-title').scrollIntoView({ block: 'start' });
-  try {
-    const response = await fetch((provider === 'yahoo' ? '/api/yahoo?' : '/api/catalog?') + new URLSearchParams(query), { signal: request.signal });
+  const providers = provider ? [provider] : ['rakuten', 'yahoo'].filter(source => available[source]);
+  const summaries = [];
+  if (!providers.length) {
+    status.textContent = '現在、利用できる商品検索先がありません。';
+    return;
+  }
+  for (const source of providers) {
+    if (request.signal.aborted) return;
+    const sourceQuery = { ...query, mode: source === 'yahoo' && query.mode === 'commission' ? 'rate' : query.mode };
+    try {
+    const response = await fetch((source === 'yahoo' ? '/api/yahoo?' : '/api/catalog?') + new URLSearchParams(sourceQuery), { signal: request.signal });
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || '商品情報を読み込めませんでした。');
     if (request.signal.aborted) return;
-    const orderedCandidates = ['popular', 'commission', 'rate'].includes(query.mode);
+    const orderedCandidates = ['popular', 'commission', 'rate'].includes(sourceQuery.mode);
     const items = data.products.map((item, index) => ({
       ...item, fetchedAt: data.fetchedAt, displayRank: orderedCandidates ? index + 1 : null
     }));
-    if (provider === 'yahoo') {
+    if (source === 'yahoo') {
       const favorites = new Set(savedCodes());
       for (const item of items) {
         const key = 'yahoo/' + item.sourceCode;
         if (favorites.has(key)) yahooFavorites.set(key, item);
       }
     }
-    const notes = [sourceName(provider), items.length + '件', '取得 ' + dateLabel(data.fetchedAt)];
+    const notes = [sourceName(source), items.length + '件', '取得 ' + dateLabel(data.fetchedAt)];
     if (data.updatedAt) notes.push('提供元更新 ' + dateLabel(data.updatedAt));
     if (data.updatedOn) notes.push('提供元更新日 ' + data.updatedOn);
     if (data.comparedAt) notes.push('比較対象 ' + dateLabel(data.comparedAt));
@@ -236,35 +244,31 @@ async function load(query, title, provider = 'rakuten') {
       rate: '取得候補内のAPI掲載料率順',
       budget: '商品価格順。送料・割引は購入先で確認',
       search: '提供元の商品検索結果'
-    }[query.mode];
+    }[sourceQuery.mode];
     if (basis) notes.push(basis);
     if (!items.length) notes.push(query.mode === 'rising' ?
       '比較できる履歴がないか、順位が上がった商品がありません。' : '条件に合う商品が見つかりませんでした。');
-    status.textContent = notes.join(' ｜ ');
-    results.append(...items.map(item => renderProduct(item, query.mode)));
-  } catch (error) {
-    if (!request.signal.aborted) status.textContent = error instanceof SyntaxError ?
-      '商品情報を読み込めませんでした。' : error.message;
-  }
-}
-
-function updateSearchOptions() {
-  activeProvider = find('provider').value;
-  for (const [mode, source] of [['commission', 'rakuten'], ['rate', 'yahoo']]) {
-    const option = find('mode').querySelector('option[value="' + mode + '"]');
-    option.disabled = activeProvider !== source;
-    option.hidden = option.disabled;
-    if (option.disabled && find('mode').value === mode) find('mode').value = 'search';
+    if (providers.length > 1) {
+      const heading = element('h3', sourceName(source), 'result-source');
+      heading.style.gridColumn = '1 / -1';
+      results.append(heading);
+    }
+    summaries.push(notes.join(' ｜ '));
+    results.append(...items.map(item => renderProduct(item, sourceQuery.mode)));
+    } catch (error) {
+      if (request.signal.aborted) return;
+      summaries.push(sourceName(source) + '：' + (error instanceof SyntaxError ? '商品情報を読み込めませんでした。' : error.message));
+    }
+    status.textContent = summaries.join(' ／ ') + (source !== providers.at(-1) ? ' ／ 次の検索先を取得中…' : '');
   }
 }
 
 function search(mode) {
   if (!find('search').reportValidity()) return;
-  const title = { popular: '人気候補', commission: '高報酬候補', rate: '高料率候補' }[mode] || '検索結果';
-  load({ keyword: find('keyword').value, mode, maxPrice: find('price').value }, title, activeProvider);
+  const title = { popular: '人気候補', commission: '報酬・料率の高い候補' }[mode] || '検索結果';
+  load({ keyword: find('keyword').value, mode, maxPrice: find('price').value }, title);
 }
 
-find('provider').addEventListener('change', updateSearchOptions);
 find('search').addEventListener('submit', event => {
   event.preventDefault();
   search(find('mode').value);
@@ -273,7 +277,7 @@ document.querySelectorAll('nav [data-mode]').forEach(node => {
   node.addEventListener('click', () => load({ mode: node.dataset.mode }, node.textContent, node.dataset.provider));
 });
 for (const [id, getMode] of [['popular-ranking', () => 'popular'],
-  ['commission-ranking', () => activeProvider === 'yahoo' ? 'rate' : 'commission']]) {
+  ['commission-ranking', () => 'commission']]) {
   find(id).addEventListener('click', () => {
     const mode = getMode();
     find('mode').value = mode;
@@ -327,7 +331,7 @@ for (const keyword of themes) {
     find('keyword').value = keyword;
     find('mode').value = 'search';
     find('price').value = '';
-    load({ keyword, mode: 'search' }, '季節の注目商品 ｜ ' + keyword, activeProvider);
+    load({ keyword, mode: 'search' }, '季節の注目商品 ｜ ' + keyword);
   }));
 }
 
@@ -343,9 +347,9 @@ async function capabilities(path) {
 Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([rakuten, yahoo]) => {
   available.rakuten = rakuten.rakuten === true;
   available.yahoo = yahoo.yahoo === true;
-  for (const option of find('provider').options) option.disabled = !available[option.value];
-  if (!available[find('provider').value]) find('provider').value = available.yahoo ? 'yahoo' : 'rakuten';
-  updateSearchOptions();
+  const enabled = ['rakuten', 'yahoo'].filter(source => available[source]);
+  find('search-sources').textContent = enabled.length ? '自動検索：' + enabled.map(sourceName).join('・') : '現在、商品検索は利用できません。';
+  if (enabled.length === 1) find('search-sources').textContent += '（もう一方は現在利用できません）';
   for (const node of document.querySelectorAll('nav [data-mode]')) {
     node.disabled = !available[node.dataset.provider];
     if (node.dataset.mode === 'rising') node.hidden = rakuten.rising !== true;
@@ -356,4 +360,3 @@ Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([r
   }
   if (!available.rakuten && !available.yahoo) status.textContent = '商品データを取得できません。公式ランキングのリンクをご利用ください。';
 });
-updateSearchOptions();
