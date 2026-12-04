@@ -5,24 +5,27 @@ const { createHash } = require('node:crypto');
 const claim = `
 local minute = redis.call('INCR', KEYS[1])
 if minute == 1 then redis.call('EXPIRE', KEYS[1], 60) end
-if minute > tonumber(ARGV[4]) then return {'limited'} end
+if minute > tonumber(ARGV[4]) then return {'client-limit'} end
 if redis.call('EXISTS', KEYS[2]) == 1 then return {'stopped'} end
-local cached = redis.call('GET', KEYS[3])
-local previous = redis.call('GET', KEYS[6]) or ''
-if cached and tonumber(ARGV[3]) > 0 then return {'cached', cached, previous, redis.call('GET', KEYS[7]) or ''} end
+local cacheEnabled = tonumber(ARGV[3]) > 0
+if cacheEnabled then
+  local cached = redis.call('GET', KEYS[3])
+  if cached then return {'cached', cached, redis.call('GET', KEYS[6]) or '', redis.call('GET', KEYS[7]) or ''} end
+end
 if redis.call('EXISTS', KEYS[8]) == 1 then return {'stopped'} end
 if redis.call('EXISTS', KEYS[5]) == 1 then return {'busy'} end
 local day = math.floor(tonumber(redis.call('TIME')[1]) / 86400)
 if day ~= tonumber(ARGV[5]) then return {'busy'} end
 local bucket = KEYS[4]
 local used = tonumber(redis.call('GET', bucket) or 0)
-if used >= tonumber(ARGV[2]) then return {'limited'} end
+if used >= tonumber(ARGV[2]) then return {'daily-limit'} end
 redis.call('INCR', bucket)
 redis.call('EXPIRE', bucket, 172800)
 redis.call('SET', KEYS[8], ARGV[1], 'EX', 172800)
 redis.call('SET', KEYS[2], ARGV[1], 'EX', 60)
 redis.call('SET', KEYS[5], '1', 'EX', 2)
-return {'send', '', previous, redis.call('GET', KEYS[7]) or ''}
+if cacheEnabled then return {'send', '', redis.call('GET', KEYS[6]) or '', redis.call('GET', KEYS[7]) or ''} end
+return {'send', '', '', ''}
 `;
 
 const finish = `

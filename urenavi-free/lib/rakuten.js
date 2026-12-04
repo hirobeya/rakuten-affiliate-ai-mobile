@@ -98,19 +98,19 @@ function createRakuten(env, send = fetch) {
         params.set('sort', sort[query.mode] || 'standard');
       }
       url.search = params;
-      const response = await send(url, { headers: { accessKey: access, Origin: site, Referer: site + '/' }, signal: AbortSignal.timeout(7000), redirect: 'manual' });
+      const response = await send(url, { headers: { accessKey: access, Origin: site, Referer: site + '/' }, signal: AbortSignal.timeout(7000), redirect: 'manual' }).catch(() => { throw new Error('RAKUTEN_TRANSPORT'); });
       if ([400, 404].includes(response.status)) {
-        const body = await response.json();
-        if (response.status === 404 && body.error === 'not_found') {
+        const body = await response.json().catch(() => null);
+        if (response.status === 404 && body?.error === 'not_found') {
           return { products: [], updatedAt: null, fetchedAt: new Date().toISOString() };
         }
-        if (response.status === 400 && body.error === 'wrong_parameter' && query.keyword) {
+        if (response.status === 400 && body?.error === 'wrong_parameter' && query.keyword) {
           return { products: [], updatedAt: null, fetchedAt: new Date().toISOString(), inputRejected: true };
         }
       }
-      if (!response.ok) throw new Error(response.status === 429 ? 'rate-limited' : 'upstream-failed');
-      const data = await response.json();
-      const items = data.Items ?? data.items;
+      if (!response.ok) throw new Error(response.status === 429 ? 'rate-limited' : 'RAKUTEN_HTTP_' + response.status);
+      const data = await response.json().catch(() => null);
+      const items = data?.Items ?? data?.items;
       if (!Array.isArray(items)) throw new Error('invalid-upstream');
       const products = new Map();
       for (const entry of items.slice(0, 30)) {

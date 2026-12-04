@@ -153,12 +153,12 @@ function createYahoo(env, send = fetch) {
         if (!body) throw new Error('YAHOO_DETAIL_EMPTY');
         return { source: 'yahoo', fetchedAt, products: normalizeDetail(body, query.code) };
       }
-      const data = await response.json();
-      const trend = data.high_rating_trend_ranking;
-      const entries = query.mode === 'trend' ? trend?.ranking_data : data.hits;
-      if (!Array.isArray(entries)) throw new Error('yahoo-invalid-response');
+      const data = await response.json().catch(() => null);
+      const trend = data?.high_rating_trend_ranking;
+      const entries = query.mode === 'trend' ? trend?.ranking_data : data?.hits;
+      if (!Array.isArray(entries)) throw new Error('YAHOO_INVALID_RESPONSE');
       const products = entries.slice(0, 20).map(query.mode === 'trend' ? normalizeTrend : normalize).filter(Boolean);
-      if (entries.length && !products.length) throw new Error('yahoo-invalid-products');
+      if (entries.length && !products.length) throw new Error('YAHOO_INVALID_RESPONSE');
       const unique = new Map(products.map(product => [product.code, product]));
       const filtered = [...unique.values()].filter(product => !query.maxPrice || product.price <= Number(query.maxPrice));
       const updatedOn = trend?.meta?.last_modified;

@@ -34,7 +34,11 @@ function makeHandler(env = process.env, deps = {}) {
     const query = req.method === 'GET' ? parseQuery(req.query ?? {}) : null;
     if (req.method === 'GET' && !query) return send(400, { message: '検索語や価格の入力を確認してください。' });
     const closed = { message: '現在、楽天市場の商品データ取得を停止しています。' };
-    if (!liveAllowed(env, deps.preview)) return send(503, closed);
+    function fail(stage, status = 503, data = closed) {
+      if (deps.preview?.isIsolatedPreview) res.setHeader('X-QA-Live-Stage', stage);
+      return send(status, data);
+    }
+    if (!liveAllowed(env, deps.preview)) return fail('DISABLED');
     if (query?.mode === 'rising' &&
         (env.URENAVI_FREE_CACHE_APPROVED !== 'true' || env.URENAVI_FREE_RANK_HISTORY_APPROVED !== 'true')) return send(404, closed);
 
@@ -43,9 +47,10 @@ function makeHandler(env = process.env, deps = {}) {
     const ip = req.clientIp;
     const secret = env.URENAVI_FREE_EVENT_SECRET;
     if (!provider || !state || typeof secret !== 'string' || secret.length < 32 ||
-        typeof ip !== 'string' || !isIP(ip)) return send(503, closed);
+        typeof ip !== 'string' || !isIP(ip)) return fail('CONFIGURATION');
     const client = sign(secret, ip);
 
+    let stage = 'REDIS_RECORD';
     try {
       if (req.method === 'POST') {
         const { code, event, expires, token } = req.body ?? {};
@@ -61,22 +66,29 @@ function makeHandler(env = process.env, deps = {}) {
       const nonce = randomUUID();
       const sourceQuery = query.mode === 'rising' ? { ...query, mode: 'realtime' } : query;
       const claimStarted = performance.now();
+      stage = 'REDIS_CLAIM';
       const [action, cached, last, older] = await state.claim(sourceQuery, client, nonce);
       let result;
       if (action === 'cached') {
+        stage = 'REDIS_CACHE';
         result = JSON.parse(cached);
       } else if (action === 'send') {
-        if (!liveAllowed(env, deps.preview) || performance.now() - claimStarted > 10000) return send(503, closed);
+        if (!liveAllowed(env, deps.preview) || performance.now() - claimStarted > 10000) return fail('REDIS_CLAIM');
+        stage = 'RAKUTEN_RESPONSE';
         try {
           result = await provider.get(sourceQuery);
         } catch (error) {
           if (error?.message === 'rate-limited') await state.defer?.(nonce)?.catch(() => {});
           throw error;
         }
-        if (await state.finish(sourceQuery, nonce, result) !== 1) return send(503, closed);
+        stage = 'REDIS_FINISH';
+        if (await state.finish(sourceQuery, nonce, result) !== 1) return fail(stage);
       } else {
-        return send(action === 'busy' || action === 'limited' ? 429 : 503,
-          action === 'busy' || action === 'limited' ? { message: '検索が集中しています。時間をおいてお試しください。' } : closed);
+        if (action === 'daily-limit') return fail('DAILY_LIMIT', 429, { message: '本日分の商品取得枠に達しました。' });
+        if (['busy', 'client-limit', 'limited'].includes(action)) {
+          return fail(action === 'busy' ? 'BUSY' : 'CLIENT_LIMIT', 429, { message: '検索が集中しています。時間をおいてお試しください。' });
+        }
+        return fail(action === 'stopped' ? 'PENDING' : stage);
       }
 
       const expires = Date.now() + 30 * 60 * 1000;
@@ -90,8 +102,13 @@ function makeHandler(env = process.env, deps = {}) {
         return { ...product, expires, viewToken: token('view'), clickToken: product.affiliateUrl ? token('click') : null };
       });
       return send(200, { ...result, products, comparedAt: previous?.updatedAt ?? null });
-    } catch {
-      return send(503, closed);
+    } catch (error) {
+      if (stage === 'RAKUTEN_RESPONSE') {
+        if (error?.message === 'rate-limited') return fail('RAKUTEN_HTTP_429');
+        if (/^invalid-upstream(?:-products)?$/.test(error?.message)) return fail('RAKUTEN_INVALID_RESPONSE');
+        if (/^RAKUTEN_(?:HTTP_[1-5][0-9]{2}|TRANSPORT)$/.test(error?.message)) return fail(error.message);
+      }
+      return fail(stage);
     }
   };
 }

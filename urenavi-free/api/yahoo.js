@@ -10,7 +10,8 @@ function allowed(env, preview) {
 }
 
 async function handleYahoo(env, preview, query, deps = {}) {
-  const closed = stage => ({ status: 503, stage, data: { message: 'Yahoo!の商品取得は現在停止中です。' } });
+  const closed = (stage, status = 503, message = 'Yahoo!の商品情報を取得できませんでした。時間をおいてお試しください。') =>
+    ({ status, stage, data: { message } });
   if (!allowed(env, preview)) return closed('DISABLED');
   const parsed = parseYahooQuery(query);
   if (!parsed) return { status: 400, data: { message: '検索条件を確認してください。' } };
@@ -23,8 +24,9 @@ async function handleYahoo(env, preview, query, deps = {}) {
   const claimStarted = performance.now();
   try {
     const [action] = await state.claim(parsed, deps.client, nonce);
-    if (action === 'busy' || action === 'limited') {
-      return { status: 429, data: { message: 'Yahoo!の商品取得が集中しています。時間をおいてお試しください。' } };
+    if (action === 'daily-limit') return closed('DAILY_LIMIT', 429, '本日分の商品取得枠に達しました。');
+    if (['busy', 'client-limit', 'limited'].includes(action)) {
+      return closed(action === 'busy' ? 'BUSY' : 'CLIENT_LIMIT', 429, 'Yahoo!の商品取得が集中しています。時間をおいてお試しください。');
     }
     if (action !== 'send') return closed(action === 'stopped' ? 'PENDING' : stage);
     if (performance.now() - claimStarted > 10000) return closed(stage);
@@ -37,7 +39,7 @@ async function handleYahoo(env, preview, query, deps = {}) {
     if (stage === 'YAHOO_RESPONSE' && error?.message === 'YAHOO_HTTP_429') {
       await state.defer(nonce).catch(() => {});
     }
-    return closed(stage === 'YAHOO_RESPONSE' && /^YAHOO_(?:HTTP_[1-5][0-9]{2}|TRANSPORT|DETAIL_(?:BODY|XML|FIELDS|EMPTY))$/.test(error?.message) ? error.message : stage);
+    return closed(stage === 'YAHOO_RESPONSE' && /^YAHOO_(?:HTTP_[1-5][0-9]{2}|TRANSPORT|INVALID_RESPONSE|DETAIL_(?:BODY|XML|FIELDS|EMPTY))$/.test(error?.message) ? error.message : stage);
   }
 }
 

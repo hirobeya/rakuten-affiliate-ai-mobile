@@ -184,3 +184,45 @@ test('Cloudflare public gate is separate from the trial grant and requires match
   assert.equal((await request(makeHandler({ ...input, URENAVI_FREE_PUBLIC_ENABLED: 'false' }, deps))).code, 503);
   assert.equal((await request(makeHandler(input, deps), { query: { mode: 'capabilities' } })).data.rising, false);
 });
+
+test('QA distinguishes daily capacity, duplicate reservations and invalid HTTP 200 content', async () => {
+  for (const [action, expected, status] of [
+    ['daily-limit', 'DAILY_LIMIT', 429], ['client-limit', 'CLIENT_LIMIT', 429], ['stopped', 'PENDING', 503],
+    ['send', 'RAKUTEN_INVALID_RESPONSE', 503]
+  ]) {
+    const deps = {
+      preview,
+      createRakuten: () => createRakuten(env, async () => {
+        assert.equal(action, 'send');
+        return Response.json({ Items: 'invalid' });
+      }),
+      createState: () => ({ claim: () => [action], finish: () => assert.fail('must not settle failed content') })
+    };
+    const diagnostics = {};
+    const res = {
+      setHeader: (name, value) => { diagnostics[name] = value; },
+      status(code) { assert.equal(code, status); return this; },
+      json(data) { assert.deepEqual(Object.keys(data), ['message']); }
+    };
+    await makeHandler(env, deps)({ method: 'GET', query, clientIp: '192.0.2.1' }, res);
+    assert.equal(diagnostics['X-QA-Live-Stage'], expected);
+  }
+});
+
+test('Rakuten daily and exact detail fixtures retain review, commission and destination', async () => {
+  const item = { ...sample, reviewCount: 11, reviewAverage: 4.5 };
+  const provider = createRakuten(env, async url => {
+    if (url.pathname.includes('Ranking')) {
+      assert.equal(url.searchParams.has('period'), false);
+      return Response.json({ lastBuildDate: '2026-12-04T00:00:00Z', Items: [{ ...item, rank: 3 }] });
+    }
+    assert.equal(url.searchParams.get('itemCode'), sample.itemCode);
+    return Response.json({ Items: [item] });
+  });
+  assert.equal((await provider.get({ mode: 'ranking' })).products[0].rank, 3);
+  const { products: [detail] } = await provider.get({ mode: 'detail', code: sample.itemCode });
+  assert.equal(detail.reviews, 11);
+  assert.equal(detail.rating, 4.5);
+  assert.equal(detail.estimatedCommission, 240);
+  assert.equal(detail.affiliateUrl, affiliateUrl);
+});
