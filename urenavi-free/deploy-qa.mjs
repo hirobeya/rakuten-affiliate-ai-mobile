@@ -25,7 +25,6 @@ async function main() {
   const authorization = 'Basic ' + Buffer.from('urenavi:' + password).toString('base64');
   const yahooEnabled = env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED === 'true' &&
     env.URENAVI_FREE_YAHOO_ENABLED === 'true' && Boolean(env.URENAVI_FREE_YAHOO_APP_ID);
-  await inspectYahooReservation();
   let uploadedVersionId;
   const dir = mkdtempSync(join(tmpdir(), 'urenavi-qa-'));
   try {
@@ -102,8 +101,13 @@ async function main() {
   }
   requireCondition(ready, 'QA_ALIAS_PROPAGATION_TIMEOUT');
   console.log('QA_ALIAS_VERSION_OK ' + uploadedVersionId);
-  // Live checks are run explicitly after reviewing the reservation state.
-  console.log('QA_LIVE_DEFERRED read_only_deployment');
+  if (yahooEnabled) {
+    const delay = await verifyYahoo('detail', { code: 'hmv_17094110' }, authorization, uploadedVersionId);
+    if (delay !== null) {
+      await new Promise(resolve => setTimeout(resolve, delay ?? 2500));
+      await verifyYahoo('trend', {}, authorization, uploadedVersionId);
+    }
+  }
 }
 
 async function yahooRedisCommand(command) {
@@ -119,25 +123,61 @@ async function yahooRedisCommand(command) {
   return body.result;
 }
 
-async function inspectYahooReservation() {
+// Only these two isolated QA probes use these markers. The Worker owns the
+// provider reservation, spacing, use accounting and settlement.
+async function verifyYahoo(mode, params, authorization, versionId) {
+  const day = Math.floor(Date.now() / 86400000);
+  const usageKey = 'urenavi:free:v1:used:' + day;
+  const probeKey = 'urenavi:qa:191:yahoo:20261204:' + mode;
+  const prefix = 'QA_LIVE ';
   try {
-    const day = Math.floor(Date.now() / 86400000);
-    const incidentDay = Math.floor(Date.parse('2026-12-01T11:26:55Z') / 86400000);
-    const result = await yahooRedisCommand(['EVAL_RO', `
-return {redis.call('TTL', KEYS[1]), redis.call('EXISTS', KEYS[2]),
-  redis.call('GET', KEYS[3]) or 'missing', redis.call('GET', KEYS[4]) or 'missing'}
-`, 4, yahooPending, yahooArchive, 'urenavi:free:v1:used:' + day, 'urenavi:free:v1:used:' + incidentDay]);
-    const validCount = value => value === 'missing' || /^\d{1,3}$/.test(String(value));
-    if (!Array.isArray(result) || result.length !== 4 || !Number.isSafeInteger(result[0]) ||
-        ![0, 1].includes(result[1]) || !validCount(result[2]) || !validCount(result[3])) {
-      throw new Error('invalid-state');
+    const preflight = await yahooRedisCommand(['EVAL', `
+local ttl = redis.call('TTL', KEYS[1])
+local usage = redis.call('GET', KEYS[2]) or 'missing'
+local history = redis.call('EXISTS', KEYS[3], KEYS[4])
+if ttl ~= -2 or history ~= 2 then return {'blocked', ttl, usage, history} end
+local claimed = redis.call('SET', KEYS[5], 'started', 'NX')
+return {claimed and 'ready' or 'already_attempted', ttl, usage, history}
+`, 5, yahooPending, usageKey, yahooArchive, 'urenavi:qa:191:yahoo:unresolved:6ede9dec', probeKey]);
+    const [action, ttl, usage, archives] = preflight;
+    const validUsage = value => value === 'missing' || /^\d{1,3}$/.test(String(value));
+    requireCondition(['ready', 'blocked', 'already_attempted'].includes(action) &&
+      Number.isInteger(ttl) && validUsage(usage) && [0, 1, 2].includes(archives), 'QA_LIVE_PREFLIGHT_INVALID');
+    console.log(prefix + mode + ' preflight=' + action + ' pending_ttl=' + ttl +
+      ' shared_daily_reserved=' + usage + ' historical_archives=' + archives);
+    if (action !== 'ready') return;
+    const query = new URLSearchParams({ mode, ...params });
+    const response = await fetch(origin + '/api/yahoo?' + query, {
+      headers: { Authorization: authorization, 'X-QA-Expected-Version': versionId },
+      redirect: 'error', signal: AbortSignal.timeout(12000)
+    });
+    const status = response.headers.get('X-QA-Upstream-Status') || 'unknown';
+    const type = response.headers.get('X-QA-Upstream-Type') || 'unknown';
+    const stage = response.headers.get('X-QA-Live-Stage') || 'none';
+    const data = await response.json();
+    const products = Array.isArray(data.products) ? data.products : [];
+    const valid = response.ok && data.source === 'yahoo' && Number.isFinite(Date.parse(data.fetchedAt)) &&
+      (mode === 'detail' ? products.some(product => product.sourceCode === params.code) :
+        products.length > 0 && products.every(product => Number.isInteger(product.rank)));
+    console.log(prefix + mode + ' result=' + (valid ? 'ok' : 'failed') + ' qa_http=' + response.status +
+      ' upstream_http=' + (/^[1-5][0-9]{2}$/.test(status) ? status : 'unknown') +
+      ' upstream_type=' + (/^[a-z0-9.+-]{1,32}\/[a-z0-9.+-]{1,64}$/.test(type) ? type : 'unknown') +
+      ' stage=' + (/^[A-Z0-9_]{1,40}$/.test(stage) ? stage : 'unknown') +
+      ' products=' + products.length + ' purchase_links=' + products.filter(product => product.productUrl).length);
+    const [afterTtl, afterUsage] = await yahooRedisCommand(['EVAL_RO', `
+return {redis.call('TTL', KEYS[1]), redis.call('GET', KEYS[2]) or 'missing'}
+`, 2, yahooPending, usageKey]);
+    if (Number.isInteger(afterTtl) && validUsage(afterUsage)) {
+      console.log(prefix + mode + ' pending_ttl_after=' + afterTtl + ' shared_daily_reserved_after=' + afterUsage);
+      if (status !== '429' && response.status !== 429 && afterTtl > 0 && afterTtl <= 60) {
+        return (afterTtl + 2) * 1000;
+      }
+      if (afterTtl === -2 && response.status !== 429) return undefined;
     }
-    const [ttl, archived, today, incident] = result;
-    const pending = ttl === -2 ? 'absent' : ttl === -1 ? 'legacy' : 'leased';
-    console.log('QA_YAHOO_REDIS_STATE pending=' + pending + ' prior_archive=' + archived +
-      ' reserved_current_utc_day=' + today + ' reserved_incident_utc_day=' + incident);
+    return null;
   } catch {
-    console.log('QA_YAHOO_REDIS_STATE_UNAVAILABLE');
+    console.log(prefix + mode + ' stopped result=unconfirmed');
+    return null;
   }
 }
 

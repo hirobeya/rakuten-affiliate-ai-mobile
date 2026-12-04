@@ -123,13 +123,24 @@ export default {
       if (query.mode === 'capabilities') return Response.json({
         yahoo: yahoo.allowed(env, preview) && Boolean(yahooProvider.createYahoo(env))
       }, { headers: jsonHeaders });
+      const expectedVersion = request.headers.get('X-QA-Expected-Version');
+      if (expectedVersion !== null && (!preview.isIsolatedPreview || expectedVersion !== env.WORKER_VERSION?.id)) {
+        return Response.json({ stage: 'VERSION_MISMATCH' }, { status: 409, headers: jsonHeaders });
+      }
       const ip = request.headers.get('CF-Connecting-IP');
       const secret = env.URENAVI_FREE_EVENT_SECRET;
       const client = ip && isIP(ip) && typeof secret === 'string' && secret.length >= 32 ?
         createHmac('sha256', secret).update(ip).digest('hex') : null;
-      const result = await yahoo.handleYahoo(env, preview, query, { client });
-      const headers = preview.isIsolatedPreview && result.stage ?
-        { ...jsonHeaders, 'X-QA-Live-Stage': result.stage } : jsonHeaders;
+      const headers = new Headers(jsonHeaders);
+      const providerFetch = preview.isIsolatedPreview ? async (url, options) => {
+        const response = await fetch(url, options);
+        const mime = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+        headers.set('X-QA-Upstream-Status', String(response.status));
+        if (/^[a-z0-9.+-]{1,32}\/[a-z0-9.+-]{1,64}$/.test(mime ?? '')) headers.set('X-QA-Upstream-Type', mime);
+        return response;
+      } : undefined;
+      const result = await yahoo.handleYahoo(env, preview, query, { client, providerFetch });
+      if (preview.isIsolatedPreview && result.stage) headers.set('X-QA-Live-Stage', result.stage);
       return Response.json(result.data, { status: result.status, headers });
     }
     if (url.pathname !== '/api/catalog') {

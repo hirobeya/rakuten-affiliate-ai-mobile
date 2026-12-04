@@ -79,16 +79,16 @@ test('Yahoo official high-rating trend preserves source rank and update date', a
   assert.equal(result.products[1].sourceCode, hit.code);
 });
 
-test('Yahoo detail requests JSON without a callback and reads the requested item code', async () => {
+test('Yahoo detail requests JSONP and parses only the declared callback', async () => {
   const yahoo = createYahoo(env, async (url, options) => {
     assert.equal(url.searchParams.get('itemcode'), hit.code);
-    assert.equal(url.searchParams.has('callback'), false);
-    assert.equal(options.headers.Accept, 'application/json');
+    assert.equal(url.searchParams.get('callback'), 'urenaviItem');
+    assert.equal(options.headers.Accept, 'application/javascript, application/json');
     assert.equal(url.searchParams.get('responsegroup'), 'medium');
     const data = { ResultSet: { Result: { Hit: {
       Code: hit.code, Name: hit.name, Url: hit.url, Price: '1500', Store: { Name: '店' }
     } } } };
-    return Response.json(data);
+    return new Response('urenaviItem(' + JSON.stringify(data) + ');');
   });
   assert.equal((await yahoo.search({ mode: 'detail', code: hit.code })).products[0].sourceCode, hit.code);
 });
@@ -97,6 +97,8 @@ test('Yahoo detail diagnostics separate malformed payloads from invalid product 
   const query = { mode: 'detail', code: hit.code };
   const malformed = createYahoo(env, async () => new Response('urenaviItem(invalid)'));
   await assert.rejects(malformed.search(query), { message: 'YAHOO_DETAIL_JSON' });
+  const executable = createYahoo(env, async () => new Response('urenaviItem({}); alert(1);'));
+  await assert.rejects(executable.search(query), { message: 'YAHOO_DETAIL_JSON' });
   const markup = createYahoo(env, async () => new Response('<html></html>'));
   await assert.rejects(markup.search(query), { message: 'YAHOO_DETAIL_MARKUP' });
   const invalid = createYahoo(env, async () => Response.json({

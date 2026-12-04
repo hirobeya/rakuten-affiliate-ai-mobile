@@ -3,6 +3,8 @@
 const { createHash } = require('node:crypto');
 const { parseQuery, orderProducts } = require('./catalog');
 const origin = 'https://shopping.yahooapis.jp';
+const detailCallback = 'urenaviItem';
+const detailWrapper = /^urenaviItem\s*\(([\s\S]*)\)\s*;?$/;
 const paths = {
   search: '/ShoppingWebService/V3/itemSearch',
   trend: '/ShoppingWebService/V1/highRatingTrendRanking',
@@ -76,6 +78,7 @@ function createYahoo(env, send = fetch) {
       if (query.mode === 'detail') {
         url.searchParams.set('itemcode', query.code);
         url.searchParams.set('responsegroup', 'medium');
+        url.searchParams.set('callback', detailCallback);
       } else if (query.mode === 'trend') {
         url.searchParams.set('limit', '20');
       } else {
@@ -88,7 +91,7 @@ function createYahoo(env, send = fetch) {
       let response;
       try {
         response = await send(url, {
-          ...(query.mode === 'detail' ? { headers: { Accept: 'application/json' } } : {}),
+          ...(query.mode === 'detail' ? { headers: { Accept: 'application/javascript, application/json' } } : {}),
           redirect: 'manual', signal: AbortSignal.timeout(5000)
         });
       } catch {
@@ -107,7 +110,7 @@ function createYahoo(env, send = fetch) {
         if (body.startsWith('<')) throw new Error('YAHOO_DETAIL_MARKUP');
         let data;
         try {
-          data = JSON.parse(body);
+          data = JSON.parse(detailWrapper.exec(body)?.[1] ?? body);
         } catch {
           throw new Error('YAHOO_DETAIL_JSON');
         }
