@@ -1,7 +1,7 @@
 import { authenticate } from './personal/auth.mjs';
 import { fixtureCatalog, release } from './personal/providers.mjs';
 import { copyResult } from './personal/copy.mjs';
-import { ledger } from './personal/ledger.mjs';
+import { ledger, officialLink } from './personal/ledger.mjs';
 
 const privateHeaders = {
   'Cache-Control': 'no-store',
@@ -64,6 +64,10 @@ export function personalWorker({ auth = authenticate } = {}) {
         if (url.pathname === '/api/personal-copy' && request.method === 'POST') {
           const output = copyResult(body);
           return output ? json(output) : json({ message: '許可された入力と媒体を確認してください。' }, 400);
+        }
+        if (url.pathname === '/api/personal-link' && request.method === 'POST') {
+          const link = officialLink(body.source, body.target, body.affiliate);
+          return link ? json({ link }) : json({ message: '公式リンクの商品先を確認できません。' }, 400);
         }
         if (url.pathname === '/api/personal-ledger') {
           const result = await ledger(request, env, owner, body, url, { fixtureKeys: env.PERSONAL_FIXTURES === 'true' });

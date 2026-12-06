@@ -60,6 +60,19 @@ test('fixture uses both existing provider adapters and disabled runtime never ca
     assert.equal((await app.fetch(request(path), { PERSONAL_ORIGIN: origin, PERSONAL_LIVE: 'true' })).status, 503);
     assert.equal((await app.fetch(request(path), { PERSONAL_ORIGIN: origin, PERSONAL_FIXTURES: 'true' })).status, 200);
   }
+  const target = 'https://item.rakuten.co.jp/fixture/umbrella/';
+  const affiliate = 'https://hb.afl.rakuten.co.jp/hgc/demo/?pc=' + encodeURIComponent(target);
+  function verify(body, caller = origin) {
+    return app.fetch(request('/api/personal-link', { method: 'POST',
+      headers: { Origin: caller, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    { PERSONAL_ORIGIN: origin });
+  }
+  const linkInput = { source: 'rakuten', target, affiliate };
+  assert.deepEqual(await (await verify(linkInput)).json(), { link: affiliate });
+  assert.equal((await verify({ ...linkInput, target: target.replace('umbrella', 'other') })).status, 400);
+  assert.equal((await verify({ ...linkInput, affiliate: affiliate + '&m=https://example.com' })).status, 400);
+  assert.equal((await verify({ ...linkInput, source: 'yahoo' })).status, 400);
+  assert.equal((await verify(linkInput, 'https://example.com')).status, 403);
   const page = await app.fetch(request('/'), { PERSONAL_ORIGIN: origin, ASSETS: {
     fetch: async () => new Response(readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'))
   } });

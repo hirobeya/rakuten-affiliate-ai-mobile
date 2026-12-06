@@ -23,7 +23,7 @@ export function officialLink(source, item, supplied) {
   const product = secureUrl(item);
   const provided = secureUrl(supplied);
   if (!product || !provided) return null;
-  if (source === 'rakuten' && product.hostname === 'item.rakuten.co.jp') {
+  if (source === 'rakuten' && product.hostname === 'item.rakuten.co.jp' && /^\/[^/]+\/[^/]+\/?$/.test(product.pathname)) {
     return rakuten.affiliateLink(provided.href, product);
   }
   return null;
