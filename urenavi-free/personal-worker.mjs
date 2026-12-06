@@ -1,0 +1,106 @@
+import { authenticate } from './personal/auth.mjs';
+import { fixtureCatalog, release } from './personal/providers.mjs';
+import { copyResult } from './personal/copy.mjs';
+import { ledger } from './personal/ledger.mjs';
+
+const privateHeaders = {
+  'Cache-Control': 'no-store',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+};
+
+const json = (data, status = 200) => Response.json(data, { status, headers: privateHeaders });
+
+async function jsonBody(request) {
+  if (request.headers.get('content-type')?.split(';')[0] !== 'application/json' || !request.body) return null;
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let size = 0;
+  let value = '';
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > 16000) {
+        await reader.cancel();
+        return null;
+      }
+      value += decoder.decode(part.value, { stream: true });
+    }
+    const parsed = JSON.parse(value + decoder.decode());
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export function personalWorker({ auth = authenticate } = {}) {
+  return {
+    async fetch(request, env) {
+      const url = new URL(request.url);
+      if (url.protocol !== 'https:' || url.origin !== env.PERSONAL_ORIGIN ||
+          !/^urenavi-personal\.[a-z0-9-]+\.workers\.dev$/.test(url.hostname)) {
+        return json({}, 404);
+      }
+      const owner = await auth(request, env);
+      if (!owner) return json({ message: '本人認証が必要です。' }, 401);
+      let body;
+      if (request.method === 'POST') {
+        if (request.headers.get('Origin') !== url.origin) return json({}, 403);
+        body = await jsonBody(request);
+        if (!body) return json({}, 400);
+      }
+      try {
+        if (url.pathname === '/api/personal-status' && request.method === 'GET') {
+          return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release,
+            version: env.WORKER_VERSION?.id ?? null,
+            sha: env.WORKER_VERSION?.tag ?? null });
+        }
+        if (url.pathname === '/api/personal-copy' && request.method === 'POST') {
+          const output = copyResult(body);
+          return output ? json(output) : json({ message: '許可された入力と媒体を確認してください。' }, 400);
+        }
+        if (url.pathname === '/api/personal-ledger') {
+          const result = await ledger(request, env, owner, body, url, { fixtureKeys: env.PERSONAL_FIXTURES === 'true' });
+          return json(result.data, result.status);
+        }
+        if (url.pathname === '/api/catalog' || url.pathname === '/api/yahoo') {
+          if (request.method !== 'GET') return json({}, 405);
+          const fixture = env.PERSONAL_FIXTURES === 'true';
+          if (url.searchParams.get('mode') === 'capabilities') return json({ rakuten: fixture, yahoo: fixture, rising: false });
+          if (!fixture) return json({ message: '商品APIの実通信は停止中です。' }, 503);
+          const params = Object.fromEntries(url.searchParams);
+          if (Object.keys(params).length !== url.searchParams.size) return json({}, 400);
+          const data = await fixtureCatalog(url.pathname === '/api/catalog' ? 'rakuten' : 'yahoo', params);
+          return data ? json(data) : json({ message: '検索条件を確認してください。' }, 400);
+        }
+        if (!['GET', 'HEAD'].includes(request.method) ||
+            !['/', '/index.html', '/style.css', '/app.js', '/personal.js', '/personal.css'].includes(url.pathname)) return json({}, 404);
+        const asset = await env.ASSETS.fetch(request);
+        const headers = new Headers(asset.headers);
+        for (const [name, value] of Object.entries(privateHeaders)) headers.set(name, value);
+        if ((url.pathname === '/' || url.pathname === '/index.html') && asset.ok && request.method === 'GET') {
+          const page = (await asset.text())
+            .replace('無料・ログイン不要', '本人専用')
+            .replace('</head>', '<link rel="stylesheet" href="/personal.css"><script src="/personal.js" defer></script></head>')
+            .replace('<label for="keyword"', '<label>提供元 <select id="personal-provider"><option value="rakuten">楽天市場</option><option value="yahoo">Yahoo!</option></select></label><label for="keyword"')
+            .replace('<button type="button" id="favorites">', '<button type="button" data-mode="trend" data-provider="yahoo">Yahoo!高評価トレンド</button><button type="button" id="favorites">')
+            .replace('検索と購入導線の改善のため、表示した商品詳細と購入リンクのクリックを集計します。集計ではIPアドレスから生成した識別子を一時的に使用します。お気に入りはこの端末に保存されます。', 'お気に入りはこの端末に保存されます。')
+            .replace('</main>', '<section id="personal-section" class="themes" aria-label="投稿準備"></section></main>');
+          for (const name of ['Content-Length', 'Content-Encoding', 'ETag']) headers.delete(name);
+          return new Response(page, { status: asset.status, headers });
+        }
+        return new Response(asset.body, { status: asset.status, headers });
+      } catch {
+        return json({ message: '処理結果を確認できません。自動再送は行いません。' }, 503);
+      }
+    }
+  };
+}
+
+export default personalWorker();

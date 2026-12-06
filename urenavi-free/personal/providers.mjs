@@ -1,0 +1,67 @@
+import { createHash } from 'node:crypto';
+import rakuten from '../lib/rakuten.js';
+import yahoo from '../lib/yahoo.js';
+import catalog from '../lib/catalog.js';
+
+// G6 requires a separate release decision. No runtime flag opens real product traffic.
+export const release = Object.freeze({
+  rakuten: Object.freeze({ status: '不成立', live: false }),
+  yahoo: Object.freeze({ status: '条件付き成立', live: false })
+});
+
+const items = [
+  { key: 'umbrella', title: '折りたたみ傘', price: 2400 },
+  { key: 'organizer', title: '収納ボックス', price: 3200 },
+  { key: 'gloves', title: '防寒 手袋', price: 1800 }
+];
+
+async function rakutenFixture() {
+  return Response.json({ Items: items.map((item, index) => ({
+    itemCode: 'fixture:' + item.key, itemName: item.title, itemPrice: item.price,
+    itemUrl: 'https://item.rakuten.co.jp/fixture/' + item.key + '/',
+    shopName: '検証用', reviewCount: 130 - index, reviewAverage: 4.5, affiliateRate: 2,
+    rank: index + 1
+  })) });
+}
+
+function yahooFixture(url) {
+  const hits = items.map((item, index) => ({
+    code: 'fixture_' + item.key, name: item.title, price: item.price,
+    url: 'https://store.shopping.yahoo.co.jp/fixture/' + item.key + '.html',
+    review: { rate: 4.5, count: 130 - index }, seller: { name: '検証用' }
+  }));
+  if (url.searchParams.has('limit')) return Response.json({
+    high_rating_trend_ranking: { ranking_data: hits.map((hit, index) => ({
+      rank: index + 1, item_information: { ...hit, regular_price: hit.price }, review: hit.review, seller: hit.seller
+    })) }
+  });
+  if (url.searchParams.has('itemcode')) {
+    const item = hits.find(hit => hit.code === url.searchParams.get('itemcode'));
+    return new Response(item ? '<ResultSet><Result><Hit>'
+      + '<Name>' + item.name + '</Name><Code>' + item.code + '</Code><Price>' + item.price
+      + '</Price><Url>' + item.url + '</Url><Store><Name>検証用</Name></Store></Hit></Result></ResultSet>' : '', { status: item ? 200 : 404 });
+  }
+  return Response.json({ hits });
+}
+
+export async function fixtureCatalog(provider, params) {
+  const query = (provider === 'rakuten' ? catalog.parseQuery : yahoo.parseYahooQuery)(params);
+  if (!query) return null;
+  const id = 'fixture';
+  const api = provider === 'rakuten' ? rakuten.createRakuten({
+    URENAVI_FREE_RAKUTEN_APP_ID: id, URENAVI_FREE_RAKUTEN_ACCESS_KEY: id,
+    URENAVI_FREE_RAKUTEN_AFFILIATE_ID: id, URENAVI_FREE_RAKUTEN_ORIGIN: 'https://fixture.invalid',
+    URENAVI_FREE_APPROVED_AFFILIATE_HASH: createHash('sha256').update(id).digest('hex')
+  }, rakutenFixture) : yahoo.createYahoo({
+    URENAVI_FREE_YAHOO_TERMS_CONFIRMED: 'true', URENAVI_FREE_YAHOO_APP_ID: id
+  }, yahooFixture);
+  const data = provider === 'rakuten' ? await api.get(query) : await api.search(query);
+  const products = data.products.filter(p => (!query.minPrice || p.price >= Number(query.minPrice)) &&
+    (!query.maxPrice || p.price <= Number(query.maxPrice)));
+  return {
+    ...data, fixture: true,
+    products: catalog.orderProducts(products, query.mode).map(item => ({
+      ...item, productUrl: null, affiliateUrl: null
+    }))
+  };
+}

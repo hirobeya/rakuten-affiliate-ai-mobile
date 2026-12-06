@@ -1,0 +1,4 @@
+#personal-section form { display: grid; gap: .75rem; }
+#personal-section label { display: grid; gap: .25rem; }
+#personal-section textarea { width: 100%; min-height: 5rem; font: inherit; }
+#personal-section [role=status] { overflow-wrap: anywhere; }
