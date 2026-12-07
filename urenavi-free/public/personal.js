@@ -1,4 +1,4 @@
-'use strict';
+import { personalStorage } from './personal-state.mjs';
 
 (async () => {
   const section = find('personal-section');
@@ -8,27 +8,17 @@
   if (info.fixture) section.before(element('p', '隔離検証用の模擬商品です。価格・順位・リンクは実データではありません。', 'meta'));
   else section.before(element('p', '提供元の実通信は停止中です。', 'meta'));
 
-  const storageKey = 'urenavi-personal-draft:' + info.owner;
-  function storedDraft() {
-    try {
-      const draft = JSON.parse(localStorage.getItem(storageKey) || 'null');
-      if (draft?.expires > Date.now()) return draft;
-      localStorage.removeItem(storageKey);
-    } catch {}
-    return {};
+  const storage = personalStorage(localStorage, info.owner);
+  let draft;
+  try { draft = storage.loadDraft(); } catch {
+    section.append(element('p', '端末の保存状態を確認できません。投稿準備を停止しました。'));
+    return;
   }
-  try {
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const key = localStorage.key(i);
-      if (key?.startsWith('urenavi-personal-draft:') && key !== storageKey) localStorage.removeItem(key);
-    }
-  } catch {}
-  let draft = storedDraft();
   let approvedText = null;
   let revision = 0;
   let selectedSource = draft.source || 'rakuten';
   let itemKey = info.fixture ? draft.itemKey : undefined;
-  let reintroOf = null;
+  let reintroOf = itemKey ? draft.reintroOf ?? null : null;
   if (!draft.channel) draft.channel = 'room';
   const note = element('p', '');
   note.role = 'status';
@@ -69,40 +59,68 @@
   field('媒体', channel, draft.channel);
   const confirmed = document.createElement('input');
   confirmed.type = 'checkbox';
-  field('本人が事実を確認済み', confirmed);
+  field('本人が独自に確認した事実のみ', confirmed);
 
-  function persist(changes = {}) {
-    draft = { ...draft, title: title.value, fact: fact.value, edited: edited.value,
-      channel: channel.value, source: selectedSource, itemKey, expires: Date.now() + 86400000, ...changes };
+  function persist() {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(draft));
-      return true;
+      storage.saveDraft({ title: title.value, fact: fact.value, edited: edited.value,
+        channel: channel.value, source: selectedSource, itemKey, reintroOf });
     } catch {
-      note.textContent = '端末内に準備状態を保存できません。';
-      return false;
+      note.textContent = '端末内に下書きを保存できません。';
     }
   }
   async function request(path, data) {
-    const response = await fetch(path, data === undefined ? undefined : {
+    const options = { redirect: 'error', cache: 'no-store' };
+    if (data !== undefined) Object.assign(options, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
     });
+    const response = await fetch(path, options);
     return { ...await response.json(), status: response.status };
+  }
+  function copyInput(useEdited) {
+    return { input: 'B', provider: selectedSource, title: title.value, fact: fact.value, channel: channel.value,
+      confirmed: confirmed.checked, ...(useEdited ? { edited: edited.value } : {}) };
   }
   async function review(useEdited) {
     approvedText = null;
     const reviewing = ++revision;
+    const input = copyInput(useEdited);
     try {
-      const response = await request('/api/personal-copy', {
-        input: 'B', title: title.value, fact: fact.value, channel: channel.value,
-        confirmed: confirmed.checked, ...(useEdited ? { edited: edited.value } : {})
-      });
+      const response = await request('/api/personal-copy', input);
       if (reviewing !== revision) return;
       if (!useEdited && response.original) edited.value = response.original;
-      approvedText = response.text ?? null;
+      if (response.text && response.reviewKey) approvedText = { value: response.text, key: response.reviewKey, input: JSON.stringify(copyInput(true)) };
       persist();
       note.textContent = approvedText ? '確認済み。PR表記付きでコピーできます。' : 'コピーできる根拠付き文章がありません。事実や表現を確認してください。';
     } catch {
       note.textContent = '審査結果を確認できません。';
+    }
+  }
+  async function copyReviewed() {
+    const approval = approvedText;
+    const input = copyInput(true);
+    const reviewing = revision;
+    if (!approval || approval.input !== JSON.stringify(input)) {
+      note.textContent = '先に現在の文章と媒体を審査してください。';
+      return;
+    }
+    async function verifiedText() {
+      const result = await request('/api/personal-copy', { ...input, action: 'copy', reviewKey: approval.key });
+      if (result.status !== 200 || result.text !== approval.value || reviewing !== revision ||
+          JSON.stringify(copyInput(true)) !== approval.input || section.hidden) throw new Error('Approval changed');
+      return result.text;
+    }
+    try {
+      // Safari needs clipboard.write to start in the tap handler, before the network response.
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        const content = verifiedText().then(text => new Blob([text], { type: 'text/plain' }));
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': content })]);
+      } else {
+        await navigator.clipboard.writeText(await verifiedText());
+      }
+      note.textContent = 'コピーしました。';
+    } catch {
+      note.textContent = 'コピーできません。本人認証、審査結果、クリップボードの許可を確認してください。';
     }
   }
   let approvedLink = null;
@@ -186,7 +204,7 @@
         await renderLedger();
       }));
       if (post.state === 'posted' && post.item_key && info.fixture) row.append(button('再紹介する', () => {
-        if (draft.operationId) { note.textContent = '先に保存結果を照会してください。'; return; }
+        if (pendingBlocksChanges()) return;
         selectedSource = linkSource.value = post.source;
         productUrl.value = affiliateUrl.value = '';
         approvedLink = null;
@@ -216,54 +234,77 @@
     }));
     return data;
   }
-  async function savePreparation() {
-    if (!title.value.trim()) return;
+  let saving = false;
+  function pendingBlocksChanges() {
     try {
-      const data = await renderLedger();
-      if (!data) return;
-      if (draft.operationId) {
-        const saved = await request('/api/personal-ledger?operation=' + encodeURIComponent(draft.operationId));
-        if (saved.status !== 200) {
-          note.textContent = '前回の保存結果が未確認です。新しい登録は停止しています。';
-          return;
-        }
-        persist({ operationId: null });
-        note.textContent = '前回の保存を確認しました。';
+      if (!saving && !storage.pending()) return false;
+      note.textContent = '先に保存結果を照会してください。';
+    } catch {
+      note.textContent = '端末の操作記録を確認できません。';
+    }
+    return true;
+  }
+  function resolveReceipt(operation, response) {
+    if (!storage.finish(operation, response)) {
+      note.textContent = response.reason === 'ledger_epoch_changed' ?
+        '台帳が復元されたため、以前の保存結果を確認できていません。再登録は停止中です。' :
+        '保存結果が未確認です。同じ操作IDで照会できます。';
+      return false;
+    }
+    const reasons = {
+      invalid_input: '入力内容に不備があります。修正してから保存できます。',
+      invalid_reintro: '再紹介元を確認できません。投稿履歴から選び直してください。',
+      duplicate_initial: 'この商品と媒体の初回投稿は登録済みです。投稿履歴を確認してください。'
+    };
+    note.textContent = response.outcome === 'saved' ? '保存済みの投稿準備を確認しました。' : reasons[response.reason];
+    return true;
+  }
+  async function savePreparation() {
+    if (saving) return;
+    saving = true;
+    try {
+      const pending = storage.pending();
+      if (pending) {
+        const query = new URLSearchParams({ operation: pending.operationId });
+        if (pending.epoch) query.set('epoch', pending.epoch);
+        const receipt = await request('/api/personal-ledger?' + query);
+        if (resolveReceipt(pending, receipt)) await renderLedger();
         return;
       }
+      if (!title.value.trim()) return;
       if ((productUrl.value || affiliateUrl.value) && !approvedLink) {
         note.textContent = 'リンクを保存する場合は、先に商品先を照合してください。';
         return;
       }
-      const operationId = crypto.randomUUID();
-      if (!persist({ operationId })) return;
-      const out = await request('/api/personal-ledger', {
+      const savingRevision = revision;
+      const data = await renderLedger();
+      if (!data?.epoch || section.hidden || savingRevision !== revision) return;
+      if (!data.writes) { note.textContent = '台帳への書込みは停止中です。'; return; }
+      const operation = { operationId: crypto.randomUUID(), epoch: data.epoch };
+      if (!storage.begin(operation.operationId, operation.epoch)) {
+        note.textContent = '先に保存結果を照会してください。';
+        return;
+      }
+      const receipt = await request('/api/personal-ledger', {
         action: 'prepare', source: selectedSource, title: title.value, channel: channel.value,
-        operationId, epoch: data.epoch, itemKey, reintroOf, reintroConfirmed: reintroOf !== null,
+        ...operation, itemKey, reintroOf, reintroConfirmed: reintroOf !== null,
         ...(approvedLink ? { target: productUrl.value, affiliate: approvedLink } : {})
       });
-      if (out.status === 200 || out.status === 201) {
-        persist({ operationId: null });
-        note.textContent = '準備済みとして記録しました。';
-        await renderLedger();
-      } else note.textContent = '保存を確認できません。同じ操作IDで結果を照会します。';
+      if (resolveReceipt(operation, receipt)) await renderLedger();
     } catch {
-      note.textContent = '保存結果が未確認です。自動再送は行いません。';
+      note.textContent = '保存結果が未確認です。同じ操作IDで照会できます。';
+    } finally {
+      saving = false;
     }
   }
   form.append(button('初稿を作成', () => review(false)), button('編集後を審査', () => review(true)),
-    button('PR付き文章をコピー', async () => {
-      if (!approvedText) { note.textContent = '先に文章の審査を行ってください。'; return; }
-      try { await navigator.clipboard.writeText(approvedText); note.textContent = 'コピーしました。'; }
-      catch { note.textContent = 'クリップボードを利用できません。'; }
-    }), button('リンクを照合', matchLink), button('確認済みリンクをコピー', async () => {
+    button('PR付き文章をコピー', copyReviewed), button('リンクを照合', matchLink), button('確認済みリンクをコピー', async () => {
       if (!approvedLink) { note.textContent = '先にリンクを照合してください。'; return; }
       try { await navigator.clipboard.writeText(approvedLink); note.textContent = 'リンクをコピーしました。'; }
       catch { note.textContent = 'クリップボードを利用できません。'; }
     }), button('準備を保存・照会', savePreparation), button('端末の下書きを消去', () => {
-      if (draft.operationId) { note.textContent = '先に保存結果を照会してください。'; return; }
-      try { localStorage.removeItem(storageKey); } catch {}
-      draft = {};
+      if (pendingBlocksChanges()) return;
+      try { storage.clearDraft(); } catch { note.textContent = '端末の下書きを消去できません。'; return; }
       approvedText = approvedLink = null;
       form.reset();
       selectedSource = linkSource.value;
@@ -273,7 +314,7 @@
     }));
   section.append(element('h2', '投稿準備'), form, note, table, resultsForm);
   addEventListener('urenavi-personal-select', event => {
-    if (draft.operationId) { note.textContent = '先に保存結果を照会してください。'; return; }
+    if (pendingBlocksChanges()) return;
     selectedSource = linkSource.value = event.detail.source;
     productUrl.value = affiliateUrl.value = '';
     approvedLink = null;
@@ -286,6 +327,28 @@
     approvedText = null;
     persist();
     section.scrollIntoView();
+  });
+  function lockView() {
+    revision++;
+    approvedText = approvedLink = null;
+    section.hidden = true;
+  }
+  async function restoreView() {
+    if (document.hidden || !section.hidden) return;
+    const lockedRevision = revision;
+    try {
+      const current = await request('/api/personal-status');
+      if (current.owner !== info.owner || lockedRevision !== revision || document.hidden) return;
+      if (storage.pending()) note.textContent = '前回の登録は保存結果を照会できます。';
+      section.hidden = false;
+      await renderLedger();
+    } catch { section.hidden = true; }
+  }
+  addEventListener('pagehide', lockView);
+  addEventListener('pageshow', restoreView);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) lockView();
+    else void restoreView();
   });
   renderLedger().catch(() => { note.textContent = '台帳を読み込めません。'; });
 })().catch(() => {});

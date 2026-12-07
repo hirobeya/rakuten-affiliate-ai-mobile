@@ -30,55 +30,94 @@ export function officialLink(source, item, supplied) {
 }
 
 const operationRow = (db, owner, id) =>
-  query(db, 'SELECT post_id, fingerprint, state FROM posts WHERE owner_id = ? AND operation_id = ?', owner, id).first();
+  query(db, 'SELECT post_id, fingerprint, state, operation_epoch FROM posts WHERE owner_id = ? AND operation_id = ?', owner, id).first();
+
+const rejectionRow = (db, owner, id) =>
+  query(db, 'SELECT epoch, reason FROM operation_rejections WHERE owner_id = ? AND operation_id = ?', owner, id).first();
+
+const saved = (row, id, epoch, status = 200) =>
+  reply(status, { outcome: 'saved', operationId: id, postId: row.post_id, state: row.state, epoch });
+
+const rejected = (id, epoch, reason, status = 409) =>
+  reply(status, { outcome: 'rejected', operationId: id, epoch, reason });
+
+function recordRejection(db, owner, id, epoch, reason) {
+  return query(db, `INSERT INTO operation_rejections(owner_id, operation_id, epoch, reason)
+    SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM posts WHERE owner_id = ? AND operation_id = ?)
+    ON CONFLICT DO NOTHING`, owner, id, epoch, reason, owner, id);
+}
 
 async function savePost(db, owner, body, allowItemKey) {
-  const { operationId, source, channel } = body;
+  const { operationId, source, channel, epoch } = body;
+  if (!op(operationId)) return reply(400);
   const title = typeof body.title === 'string' ? body.title.trim() : '';
   const itemKey = allowItemKey ? body.itemKey ?? null : null;
-  if (!allowItemKey && (body.itemKey || body.reintroOf)) return reply(400);
   const reintro = body.reintroOf ?? null;
   const link = body.target || body.affiliate ? officialLink(source, body.target, body.affiliate) : null;
-  if (!op(operationId) || !providers.has(source) || !channels.has(channel) || !title || title.length > 120 ||
-      (itemKey !== null && (typeof itemKey !== 'string' || !/^[\w:/-]{1,170}$/.test(itemKey))) ||
-      (reintro !== null && (!op(reintro) || !itemKey || body.reintroConfirmed !== true)) ||
-      ((body.target || body.affiliate) && !link)) return reply(400);
-  const fingerprint = createHash('sha256').update(JSON.stringify([source, itemKey, title, channel, reintro, link])).digest('hex');
+  const invalid = (!allowItemKey && (body.itemKey || reintro)) || !providers.has(source) ||
+    !channels.has(channel) || !title || title.length > 120 ||
+    (itemKey !== null && (typeof itemKey !== 'string' || !/^[\w:/-]{1,170}$/.test(itemKey))) ||
+    (reintro !== null && (!op(reintro) || !itemKey || body.reintroConfirmed !== true)) ||
+    ((body.target || body.affiliate) && !link);
   const postId = crypto.randomUUID();
-  await query(db, `INSERT INTO posts
-    (post_id,owner_id,operation_id,fingerprint,source,item_key,title,channel,reintro_of,target_url)
-    SELECT ?,?,?,?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS (
-      SELECT 1 FROM posts WHERE post_id = ? AND owner_id = ? AND source = ?
-      AND item_key = ? AND channel = ? AND state = 'posted'
-    ) ON CONFLICT DO NOTHING`,
-  postId, owner, operationId, fingerprint, source, itemKey, title, channel, reintro, link,
-  reintro, reintro, owner, source, itemKey, channel).run();
+  const fingerprint = invalid ? null : createHash('sha256').update(JSON.stringify([source, itemKey, title, channel, reintro, link])).digest('hex');
+  const reason = invalid ? 'invalid_input' : reintro ? 'invalid_reintro' : 'duplicate_initial';
+  const failure = recordRejection(db, owner, operationId, epoch, reason);
+  if (invalid) {
+    await failure.run();
+  } else {
+    const insert = query(db, `INSERT INTO posts
+      (post_id,owner_id,operation_id,fingerprint,source,item_key,title,channel,reintro_of,target_url,operation_epoch)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?
+      WHERE NOT EXISTS (SELECT 1 FROM operation_rejections WHERE owner_id = ? AND operation_id = ?)
+      AND (? IS NULL OR EXISTS (
+        SELECT 1 FROM posts WHERE post_id = ? AND owner_id = ? AND source = ?
+        AND item_key = ? AND channel = ? AND state = 'posted'
+      )) ON CONFLICT DO NOTHING`,
+    postId, owner, operationId, fingerprint, source, itemKey, title, channel, reintro, link, epoch,
+    owner, operationId, reintro, reintro, owner, source, itemKey, channel);
+    await db.batch([insert, failure]);
+  }
   const row = await operationRow(db, owner, operationId);
-  if (!row || row.fingerprint !== fingerprint) return reply(409);
-  return reply(row.post_id === postId ? 201 : 200, { postId: row.post_id, state: row.state });
+  if (row) return row.fingerprint === fingerprint && (!row.operation_epoch || row.operation_epoch === epoch) ? saved(row, operationId, epoch, row.post_id === postId ? 201 : 200) :
+    reply(409, { outcome: 'unknown', reason: 'operation_conflict' });
+  const refusal = await rejectionRow(db, owner, operationId);
+  if (refusal?.epoch === epoch) return rejected(operationId, epoch, refusal.reason, refusal.reason === 'invalid_input' ? 400 : 409);
+  return reply(409, { outcome: 'unknown', reason: 'ledger_epoch_changed' });
 }
 
 export async function ledger(request, env, owner, body, url, { fixtureKeys = false } = {}) {
-  const db = env.PERSONAL_DB;
+  const binding = env.PERSONAL_DB;
   const epoch = env.PERSONAL_LEDGER_EPOCH;
-  if (!db || !op(epoch)) return reply(503);
+  if (!binding || !op(epoch)) return reply(503);
+  const db = binding.withSession?.('first-primary') ?? binding;
   if (request.method === 'GET') {
     const id = url.searchParams.get('operation');
     if (id !== null) {
       if (!op(id)) return reply(400);
+      const submittedEpoch = url.searchParams.get('epoch');
+      if (submittedEpoch !== null && !op(submittedEpoch)) return reply(400);
       const row = await operationRow(db, owner, id);
-      return row ? reply(200, { postId: row.post_id, state: row.state, epoch }) :
-        reply(404, { epoch, state: 'unconfirmed' });
+      if (row && (!submittedEpoch || !row.operation_epoch || row.operation_epoch === submittedEpoch)) {
+        return saved(row, id, row.operation_epoch ?? submittedEpoch ?? epoch);
+      }
+      const refusal = await rejectionRow(db, owner, id);
+      if (refusal && refusal.epoch === submittedEpoch) return rejected(id, submittedEpoch, refusal.reason, 200);
+      return reply(404, { epoch, outcome: 'unknown', state: 'unconfirmed',
+        reason: submittedEpoch && submittedEpoch !== epoch ? 'ledger_epoch_changed' : 'no_receipt' });
     }
     const posts = await query(db, `SELECT post_id,source,item_key,title,channel,state,reintro_of,fingerprint,
-      operation_id,target_url,post_url,created_at,submitted_at FROM posts WHERE owner_id = ?
+      operation_id,operation_epoch,target_url,post_url,created_at,submitted_at FROM posts WHERE owner_id = ?
       ORDER BY created_at DESC, post_id`, owner).all();
     const results = await query(db, `SELECT provider,report_period,confirmed_count,confirmed_amount,observed_at
       FROM results WHERE owner_id = ? ORDER BY report_period DESC`, owner).all();
-    return reply(200, { version: 1, owner, epoch, posts: posts.results, results: results.results });
+    const rejections = await query(db, 'SELECT operation_id,epoch,reason FROM operation_rejections WHERE owner_id = ?', owner).all();
+    return reply(200, { version: 2, owner, epoch, writes: env.PERSONAL_LEDGER_WRITES === 'true', posts: posts.results, results: results.results, rejections: rejections.results });
   }
   if (request.method !== 'POST') return reply(405);
-  if (!body || body.epoch !== epoch || env.PERSONAL_LEDGER_WRITES !== 'true') return reply(409);
+  if (!body || body.epoch !== epoch || env.PERSONAL_LEDGER_WRITES !== 'true') {
+    return reply(409, { outcome: 'unknown', reason: body?.epoch !== epoch ? 'ledger_epoch_changed' : 'writes_paused' });
+  }
   if (body.action === 'prepare') return savePost(db, owner, body, fixtureKeys && /^(?:fixture:[a-z]+|yahoo\/fixture_[a-z]+)$/.test(body.itemKey || ''));
   if (body.action === 'posted' && op(body.postId)) {
     const url = secureUrl(body.postUrl);

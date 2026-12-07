@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { authenticate } from './personal/auth.mjs';
-import { fixtureCatalog, release } from './personal/providers.mjs';
+import { fixtureCatalog, release, resolveCopySource } from './personal/providers.mjs';
 import { copyResult } from './personal/copy.mjs';
 import { ledger, officialLink } from './personal/ledger.mjs';
 
@@ -62,8 +63,16 @@ export function personalWorker({ auth = authenticate } = {}) {
             sha: env.WORKER_VERSION?.tag ?? null });
         }
         if (url.pathname === '/api/personal-copy' && request.method === 'POST') {
-          const output = copyResult(body);
-          return output ? json(output) : json({ message: '許可された入力と媒体を確認してください。' }, 400);
+          const source = resolveCopySource(body, env);
+          const output = copyResult(body, source);
+          const reviewKey = output?.text ? createHash('sha256').update(JSON.stringify([
+            owner, source.provider, source.origin, source.title, source.fact, body.channel, output.text
+          ])).digest('hex') : null;
+          if (body.action === 'copy') {
+            return reviewKey && body.reviewKey === reviewKey ? json({ text: output.text }) :
+              json({ message: '本文・媒体の審査結果を確認してください。' }, 409);
+          }
+          return output ? json({ ...output, reviewKey }) : json({ message: '許可された入力と媒体を確認してください。' }, 400);
         }
         if (url.pathname === '/api/personal-link' && request.method === 'POST') {
           const link = officialLink(body.source, body.target, body.affiliate);
@@ -84,14 +93,14 @@ export function personalWorker({ auth = authenticate } = {}) {
           return data ? json(data) : json({ message: '検索条件を確認してください。' }, 400);
         }
         if (!['GET', 'HEAD'].includes(request.method) ||
-            !['/', '/index.html', '/style.css', '/app.js', '/personal.js', '/personal.css'].includes(url.pathname)) return json({}, 404);
+            !['/', '/index.html', '/style.css', '/app.js', '/personal.js', '/personal-state.mjs', '/personal.css'].includes(url.pathname)) return json({}, 404);
         const asset = await env.ASSETS.fetch(request);
         const headers = new Headers(asset.headers);
         for (const [name, value] of Object.entries(privateHeaders)) headers.set(name, value);
         if ((url.pathname === '/' || url.pathname === '/index.html') && asset.ok && request.method === 'GET') {
           const page = (await asset.text())
             .replace('無料・ログイン不要', '本人専用')
-            .replace('</head>', '<link rel="stylesheet" href="/personal.css"><script src="/personal.js" defer></script></head>')
+            .replace('</head>', '<link rel="stylesheet" href="/personal.css"><script src="/personal.js" type="module"></script></head>')
             .replace('<label for="keyword"', '<label>提供元 <select id="personal-provider"><option value="rakuten">楽天市場</option><option value="yahoo">Yahoo!</option></select></label><label for="keyword"')
             .replace('<button type="button" id="favorites">', '<button type="button" data-mode="trend" data-provider="yahoo">Yahoo!高評価トレンド</button><button type="button" id="favorites">')
             .replace('検索と購入導線の改善のため、表示した商品詳細と購入リンクのクリックを集計します。集計ではIPアドレスから生成した識別子を一時的に使用します。お気に入りはこの端末に保存されます。', 'お気に入りはこの端末に保存されます。')

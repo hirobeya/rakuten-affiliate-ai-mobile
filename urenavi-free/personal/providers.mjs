@@ -9,6 +9,36 @@ export const release = Object.freeze({
   yahoo: Object.freeze({ status: '条件付き成立', live: false })
 });
 
+const operations = (analysis = false, generation = false, social = false) => Object.freeze({
+  analysis, generation, cache: false, storage: false, externalAi: false, social
+});
+const copyPermissions = Object.freeze({
+  affiliate_post: Object.freeze({
+    api: Object.freeze({ rakuten: operations(), yahoo: operations() }),
+    fixture: Object.freeze({ rakuten: operations(true, true, true), yahoo: operations(true, true) })
+  })
+});
+const copyFixture = Object.freeze({
+  title: '収納ボックス',
+  fact: '商品名: 収納ボックス\n商品説明\n5面から取り出せるので大きな荷物を取り出しやすい。'
+});
+
+export function resolveCopySource(body, env) {
+  const { provider, input, fixtureRef } = body;
+  const policy = copyPermissions.affiliate_post;
+  if (!Object.hasOwn(policy.api, provider)) return null;
+  if (input === 'B') {
+    const ownerFields = ['input', 'provider', 'title', 'fact', 'confirmed', 'channel', 'edited', 'action', 'reviewKey'];
+    if (Object.keys(body).some(key => !ownerFields.includes(key)) || body.confirmed !== true) return null;
+    return { input, provider, origin: 'owner', title: body.title, fact: body.fact };
+  }
+  if (input !== 'A' || body.title !== undefined || body.fact !== undefined || body.confirmed !== undefined) return null;
+  // The copy route accepts a server-owned fixture reference only. Real originals have no lookup path here.
+  if (env.PERSONAL_FIXTURES !== 'true' || fixtureRef !== provider + ':copy-organizer') return null;
+  return { input, provider, origin: 'fixture', ...copyFixture,
+    permissions: policy.fixture[provider] };
+}
+
 const items = [
   { key: 'umbrella', title: '折りたたみ傘', price: 2400 },
   { key: 'organizer', title: '収納ボックス', price: 3200 },
