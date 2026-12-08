@@ -18,18 +18,20 @@ const request = (path, init) => new Request(origin + path, init);
 test('GitHub OAuth proves the one owner before serving assets or API and binds sessions to the Worker', async () => {
   const env = { PERSONAL_ORIGIN: origin, PERSONAL_GITHUB_CLIENT_ID: 'Ov23literalfixture',
     PERSONAL_GITHUB_CLIENT_SECRET: 'fake-session-key-for-local-test-only' };
-  let exchangeError;
+  let exchangeError, transportFailure;
   let requests = 0, githubId = 53428262, githubScope = '', challenge;
   const oauthFetch = async (url, init) => {
     requests++;
     if (url === 'https://github.com/login/oauth/access_token') {
       assert.equal(init.body.get('redirect_uri'), origin + '/auth/github/callback');
       assert.equal(createHash('sha256').update(init.body.get('code_verifier')).digest('base64url'), challenge);
+      if (transportFailure === 'exchange') throw new Error('fixture failure');
       if (exchangeError) return Response.json({ error: exchangeError });
       return Response.json({ token_type: 'bearer', scope: githubScope, access_token: 'gho_fixture_not_a_real_token' });
     }
     assert.equal(url, 'https://api.github.com/user');
     assert.equal(init.headers.Authorization, 'Bearer gho_fixture_not_a_real_token');
+    if (transportFailure === 'identity') throw new Error('fixture failure');
     return Response.json({ id: githubId });
   };
   const app = personalWorker({ oauthFetch });
@@ -74,6 +76,14 @@ test('GitHub OAuth proves the one owner before serving assets or API and binds s
     const failed = await finish(rightState);
     assert.equal(failed.status, status);
     assert.equal(failed.headers.get('Content-Type'), 'application/json; charset=utf-8');
+    assert.match((await failed.json()).message, message);
+    assert.ok(!failed.headers.getSetCookie().some(value => value.startsWith('__Host-urenavi-session=')));
+  }
+  exchangeError = undefined;
+  for (const [stage, message] of [['exchange', /トークン交換/], ['identity', /本人情報取得/]]) {
+    transportFailure = stage;
+    const failed = await finish(rightState);
+    assert.equal(failed.status, 503);
     assert.match((await failed.json()).message, message);
     assert.ok(!failed.headers.getSetCookie().some(value => value.startsWith('__Host-urenavi-session=')));
   }

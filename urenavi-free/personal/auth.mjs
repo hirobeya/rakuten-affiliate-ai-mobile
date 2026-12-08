@@ -99,6 +99,7 @@ export async function githubLogin(request, env, privateHeaders, send = fetch, no
       url.searchParams.getAll('code').length !== 1 || !/^[A-Za-z0-9_-]{8,256}$/.test(code ?? '') || url.searchParams.has('error')) {
     return fail(400, 'ログインを確認できません。トップからやり直してください。');
   }
+  let failure = 'GitHubとのトークン交換で通信に失敗しました。';
   try {
     const exchange = await send('https://github.com/login/oauth/access_token', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
@@ -107,6 +108,7 @@ export async function githubLogin(request, env, privateHeaders, send = fetch, no
         code, redirect_uri: redirectUri, code_verifier: flow.verifier })
     });
     if (!exchange.ok) return fail(502, 'GitHubの認証を確認できません。');
+    failure = 'GitHubのトークン応答を読み取れませんでした。';
     const token = await exchange.json();
     if (token.error === 'incorrect_client_credentials') {
       return fail(503, 'GitHubがアプリの認証情報を拒否しました。個人専用WorkerのClient IDとClient Secretの組み合わせを確認してください。');
@@ -116,16 +118,19 @@ export async function githubLogin(request, env, privateHeaders, send = fetch, no
     }
     if (token.token_type !== 'bearer' || token.scope !== '' ||
         !/^[A-Za-z0-9_]{16,256}$/.test(token.access_token ?? '')) return fail(403, 'GitHubの認証を確認できません。');
+    failure = 'GitHubの本人情報取得で通信に失敗しました。';
     const identity = await send('https://api.github.com/user', {
       redirect: 'error', signal: AbortSignal.timeout(5000),
       headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + token.access_token, 'User-Agent': 'urenavi-personal' }
     });
     if (!identity.ok) return fail(502, 'GitHubの本人情報を確認できません。');
+    failure = 'GitHubの本人情報の応答を読み取れませんでした。';
     if ((await identity.json()).id !== ownerId) return fail(403, 'ウレナビを使えるのは登録済みの本人のみです。');
+    failure = 'ウレナビのログインセッションを作成できませんでした。';
     headers.append('Set-Cookie', cookie(sessionCookie,
       await seal(env, url.origin, sessionCookie, { owner, exp: now + sessionLifetime }), sessionLifetime));
     return redirect('/');
   } catch {
-    return fail(503, 'GitHubの本人確認に接続できません。');
+    return fail(503, failure);
   }
 }
