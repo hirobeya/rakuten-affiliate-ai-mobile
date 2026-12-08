@@ -10,5 +10,10 @@
     "binding": "ASSETS",
     "run_worker_first": true
   },
+  "d1_databases": [{
+    "binding": "PERSONAL_DB",
+    "database_name": "urenavi-personal-db",
+    "database_id": "a4dfc379-4b78-41ac-a8a4-a6891211fde5"
+  }],
   "version_metadata": { "binding": "WORKER_VERSION" }
 }
