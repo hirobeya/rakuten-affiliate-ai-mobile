@@ -18,10 +18,12 @@ const request = (path, init) => new Request(origin + path, init);
 test('GitHub OAuth proves the one owner before serving assets or API and binds sessions to the Worker', async () => {
   const env = { PERSONAL_ORIGIN: origin, PERSONAL_GITHUB_CLIENT_ID: 'Ov23literalfixture',
     PERSONAL_GITHUB_CLIENT_SECRET: 'fake-session-key-for-local-test-only' };
-  let exchangeError, transportFailure;
+  let exchangeError, transportFailure, upstreamRedirect;
   let requests = 0, githubId = 53428262, githubScope = '', challenge;
   const oauthFetch = async (url, init) => {
     requests++;
+    assert.equal(init.redirect, 'manual');
+    if (upstreamRedirect === url) return new Response(null, { status: 302, headers: { Location: 'https://example.invalid/' } });
     if (url === 'https://github.com/login/oauth/access_token') {
       assert.equal(init.body.get('redirect_uri'), origin + '/auth/github/callback');
       assert.equal(createHash('sha256').update(init.body.get('code_verifier')).digest('base64url'), challenge);
@@ -85,6 +87,15 @@ test('GitHub OAuth proves the one owner before serving assets or API and binds s
     const failed = await finish(rightState);
     assert.equal(failed.status, 503);
     assert.match((await failed.json()).message, message);
+    assert.ok(!failed.headers.getSetCookie().some(value => value.startsWith('__Host-urenavi-session=')));
+  }
+  transportFailure = undefined;
+  for (const endpoint of ['https://github.com/login/oauth/access_token', 'https://api.github.com/user']) {
+    upstreamRedirect = endpoint;
+    const before = requests;
+    const failed = await finish(rightState);
+    assert.equal(failed.status, 502);
+    assert.equal(requests - before, endpoint.includes('access_token') ? 1 : 2);
     assert.ok(!failed.headers.getSetCookie().some(value => value.startsWith('__Host-urenavi-session=')));
   }
   assert.equal((await access(session + 'A')).status, 401);

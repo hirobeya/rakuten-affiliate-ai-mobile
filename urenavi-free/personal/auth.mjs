@@ -102,7 +102,7 @@ export async function githubLogin(request, env, privateHeaders, send = fetch, no
   let failure = 'GitHubとのトークン交換で通信に失敗しました。';
   try {
     const exchange = await send('https://github.com/login/oauth/access_token', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5000),
       headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: env.PERSONAL_GITHUB_CLIENT_ID, client_secret: env.PERSONAL_GITHUB_CLIENT_SECRET,
         code, redirect_uri: redirectUri, code_verifier: flow.verifier })
@@ -120,7 +120,7 @@ export async function githubLogin(request, env, privateHeaders, send = fetch, no
         !/^[A-Za-z0-9_]{16,256}$/.test(token.access_token ?? '')) return fail(403, 'GitHubの認証を確認できません。');
     failure = 'GitHubの本人情報取得で通信に失敗しました。';
     const identity = await send('https://api.github.com/user', {
-      redirect: 'error', signal: AbortSignal.timeout(5000),
+      redirect: 'manual', signal: AbortSignal.timeout(5000),
       headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + token.access_token, 'User-Agent': 'urenavi-personal' }
     });
     if (!identity.ok) return fail(502, 'GitHubの本人情報を確認できません。');

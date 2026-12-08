@@ -3,7 +3,7 @@
   "main": "personal-worker.mjs",
   "compatibility_date": "2026-11-27",
   "compatibility_flags": ["nodejs_compat"],
-  "workers_dev": false,
+  "workers_dev": true,
   "preview_urls": false,
   "keep_vars": true,
   "vars": { "PERSONAL_ORIGIN": "https://urenavi-personal.hirobeya.workers.dev" },
