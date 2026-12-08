@@ -63,7 +63,10 @@ export async function authenticate(request, env, now = Math.floor(Date.now() / 1
 export async function githubLogin(request, env, privateHeaders, send = fetch, now = Math.floor(Date.now() / 1000)) {
   const url = new URL(request.url);
   const headers = new Headers(privateHeaders);
-  const fail = (status, message) => Response.json({ message }, { status, headers });
+  const fail = (status, message) => {
+    headers.set('Content-Type', 'application/json; charset=utf-8');
+    return Response.json({ message }, { status, headers });
+  };
   const redirect = location => {
     headers.set('Location', location);
     return new Response(null, { status: 303, headers });
@@ -105,6 +108,12 @@ export async function githubLogin(request, env, privateHeaders, send = fetch, no
     });
     if (!exchange.ok) return fail(502, 'GitHubの認証を確認できません。');
     const token = await exchange.json();
+    if (token.error === 'incorrect_client_credentials') {
+      return fail(503, 'GitHubがアプリの認証情報を拒否しました。個人専用WorkerのClient IDとClient Secretの組み合わせを確認してください。');
+    }
+    if (token.error === 'bad_verification_code') {
+      return fail(400, 'GitHubの認証コードが無効です。ウレナビのトップからログインし直してください。');
+    }
     if (token.token_type !== 'bearer' || token.scope !== '' ||
         !/^[A-Za-z0-9_]{16,256}$/.test(token.access_token ?? '')) return fail(403, 'GitHubの認証を確認できません。');
     const identity = await send('https://api.github.com/user', {

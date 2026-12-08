@@ -18,12 +18,14 @@ const request = (path, init) => new Request(origin + path, init);
 test('GitHub OAuth proves the one owner before serving assets or API and binds sessions to the Worker', async () => {
   const env = { PERSONAL_ORIGIN: origin, PERSONAL_GITHUB_CLIENT_ID: 'Ov23literalfixture',
     PERSONAL_GITHUB_CLIENT_SECRET: 'fake-session-key-for-local-test-only' };
+  let exchangeError;
   let requests = 0, githubId = 53428262, githubScope = '', challenge;
   const oauthFetch = async (url, init) => {
     requests++;
     if (url === 'https://github.com/login/oauth/access_token') {
       assert.equal(init.body.get('redirect_uri'), origin + '/auth/github/callback');
       assert.equal(createHash('sha256').update(init.body.get('code_verifier')).digest('base64url'), challenge);
+      if (exchangeError) return Response.json({ error: exchangeError });
       return Response.json({ token_type: 'bearer', scope: githubScope, access_token: 'gho_fixture_not_a_real_token' });
     }
     assert.equal(url, 'https://api.github.com/user');
@@ -64,6 +66,17 @@ test('GitHub OAuth proves the one owner before serving assets or API and binds s
   const session = header.split(';')[0];
   const access = (cookies, options = env) => app.fetch(request('/api/personal-status', { headers: { Cookie: cookies } }), options);
   assert.equal((await (await access(session)).json()).owner, 'github:53428262');
+  for (const [error, status, message] of [
+    ['incorrect_client_credentials', 503, /Client IDとClient Secret/],
+    ['bad_verification_code', 400, /認証コードが無効/]
+  ]) {
+    exchangeError = error;
+    const failed = await finish(rightState);
+    assert.equal(failed.status, status);
+    assert.equal(failed.headers.get('Content-Type'), 'application/json; charset=utf-8');
+    assert.match((await failed.json()).message, message);
+    assert.ok(!failed.headers.getSetCookie().some(value => value.startsWith('__Host-urenavi-session=')));
+  }
   assert.equal((await access(session + 'A')).status, 401);
   assert.equal((await access(session + '; ' + session)).status, 401);
   assert.equal((await access(session, { ...env, PERSONAL_GITHUB_CLIENT_SECRET: env.PERSONAL_GITHUB_CLIENT_SECRET + '-rotated' })).status, 401);
