@@ -344,6 +344,10 @@ import { personalStorage } from './personal-state.mjs';
       await renderLedger();
     } catch { section.hidden = true; }
   }
+  document.querySelector('form[action="/auth/logout"]')?.addEventListener('submit', () => {
+    try { storage.clearDraft(); } catch {}
+    lockView();
+  });
   addEventListener('pagehide', lockView);
   addEventListener('pageshow', restoreView);
   document.addEventListener('visibilitychange', () => {

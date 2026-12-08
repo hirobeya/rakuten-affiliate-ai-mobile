@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, sign, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { authenticate } from '../personal/auth.mjs';
@@ -15,40 +15,63 @@ const origin = 'https://urenavi-personal.test-team.workers.dev';
 const owner = 'fixture-owner';
 const request = (path, init) => new Request(origin + path, init);
 
-test('Access requires a signed and scoped token before any asset or API access', async () => {
-  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const env = { PERSONAL_ACCESS_ISSUER: 'https://test-team.cloudflareaccess.com',
-    PERSONAL_ACCESS_AUD: 'audience', PERSONAL_OWNER_SUB: owner };
-  const now = 1796600000000;
-  const claims = { iss: env.PERSONAL_ACCESS_ISSUER, sub: owner, aud: ['audience'], exp: now / 1000 + 60 };
-  const encode = data => Buffer.from(JSON.stringify(data)).toString('base64url');
-  function signed(body, kid = 'first') {
-    const input = encode({ alg: 'RS256', kid }) + '.' + encode(body);
-    return input + '.' + sign('RSA-SHA256', Buffer.from(input), privateKey).toString('base64url');
-  }
-  let count = 0;
-  const keys = async url => {
-    assert.equal(url, env.PERSONAL_ACCESS_ISSUER + '/cdn-cgi/access/certs');
-    count++;
-    return Response.json({ keys: ['first', 'second'].slice(0, count).map(kid =>
-      ({ ...publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' })) });
+test('GitHub OAuth proves the one owner before serving assets or API and binds sessions to the Worker', async () => {
+  const env = { PERSONAL_ORIGIN: origin, PERSONAL_GITHUB_CLIENT_ID: 'Ov23literalfixture',
+    PERSONAL_GITHUB_CLIENT_SECRET: 'fake-session-key-for-local-test-only' };
+  let requests = 0, githubId = 53428262, githubScope = '', challenge;
+  const oauthFetch = async (url, init) => {
+    requests++;
+    if (url === 'https://github.com/login/oauth/access_token') {
+      assert.equal(init.body.get('redirect_uri'), origin + '/auth/github/callback');
+      assert.equal(createHash('sha256').update(init.body.get('code_verifier')).digest('base64url'), challenge);
+      return Response.json({ token_type: 'bearer', scope: githubScope, access_token: 'gho_fixture_not_a_real_token' });
+    }
+    assert.equal(url, 'https://api.github.com/user');
+    assert.equal(init.headers.Authorization, 'Bearer gho_fixture_not_a_real_token');
+    return Response.json({ id: githubId });
   };
-  const check = (token, time = now) => authenticate(request('/', {
-    headers: { 'Cf-Access-Jwt-Assertion': token }
-  }), env, keys, time);
-  assert.equal(await check(signed(claims)), owner);
-  assert.equal(await check(signed({ ...claims, sub: 'other' })), null);
-  assert.equal(await check(signed({ ...claims, aud: ['wrong'] })), null);
-  assert.equal(await check(signed({ ...claims, exp: 0 })), null);
-  const token = signed(claims);
-  assert.equal(await check(token.slice(0, token.lastIndexOf('.') + 1) + 'ZmFrZQ'), null);
-  assert.equal(await check(signed(claims, 'second'), now + 16000), owner);
-  assert.equal(count, 2);
-  const app = personalWorker();
+  const app = personalWorker({ oauthFetch });
   for (const path of ['/', '/app.js', '/personal-state.mjs', '/api/catalog', '/api/personal-ledger']) {
-    assert.equal((await app.fetch(request(path), { PERSONAL_ORIGIN: origin })).status, 401);
+    assert.equal((await app.fetch(request(path, { headers: { 'Cf-Access-Jwt-Assertion': 'fake' } }), env)).status, 401);
   }
-  assert.equal((await app.fetch(new Request('https://other.test-team.workers.dev/app.js'), { PERSONAL_ORIGIN: origin })).status, 404);
+  assert.equal((await app.fetch(new Request('https://other.test-team.workers.dev/app.js'), env)).status, 404);
+  assert.equal((await app.fetch(request('/auth/github'), { PERSONAL_ORIGIN: origin })).status, 503);
+  const start = await app.fetch(request('/auth/github'), env);
+  const authorize = new URL(start.headers.get('Location'));
+  assert.equal(authorize.origin, 'https://github.com');
+  assert.equal(authorize.searchParams.get('code_challenge_method'), 'S256');
+  assert.equal(authorize.searchParams.get('scope'), '');
+  challenge = authorize.searchParams.get('code_challenge');
+  const flow = start.headers.getSetCookie()[0].split(';')[0];
+  const query = '/auth/github/callback?code=simulated_123&state=';
+  const rightState = authorize.searchParams.get('state');
+  const finish = (state, cookies = flow) => app.fetch(request(query + state, { headers: { Cookie: cookies } }), env);
+  assert.equal((await finish('wrong')).status, 400);
+  assert.equal((await finish(rightState, flow + 'A')).status, 400);
+  assert.equal(requests, 0);
+  githubId = 1234;
+  assert.equal((await finish(rightState)).status, 403);
+  githubId = 53428262;
+  githubScope = 'repo';
+  assert.equal((await finish(rightState)).status, 403);
+  assert.equal(requests, 3);
+  githubScope = '';
+  const done = await finish(rightState);
+  assert.equal(done.status, 303);
+  const header = done.headers.getSetCookie().find(value => value.startsWith('__Host-urenavi-session='));
+  assert.match(header, /Secure; HttpOnly; SameSite=Lax/);
+  assert.doesNotMatch(header, /gho_fixture/);
+  const session = header.split(';')[0];
+  const access = (cookies, options = env) => app.fetch(request('/api/personal-status', { headers: { Cookie: cookies } }), options);
+  assert.equal((await (await access(session)).json()).owner, 'github:53428262');
+  assert.equal((await access(session + 'A')).status, 401);
+  assert.equal((await access(session + '; ' + session)).status, 401);
+  assert.equal((await access(session, { ...env, PERSONAL_GITHUB_CLIENT_SECRET: env.PERSONAL_GITHUB_CLIENT_SECRET + '-rotated' })).status, 401);
+  assert.equal(await authenticate(request('/', { headers: { Cookie: session } }), env, Math.floor(Date.now() / 1000) + 3601), null);
+  assert.equal((await app.fetch(request('/auth/logout', { method: 'POST', headers: { Origin: 'https://example.com' } }), env)).status, 403);
+  const logout = await app.fetch(request('/auth/logout', { method: 'POST', headers: { Origin: origin, Cookie: session } }), env);
+  assert.equal(logout.status, 303);
+  assert.match(logout.headers.getSetCookie()[0], /^__Host-urenavi-session=;.*Max-Age=0/);
 });
 
 test('fixture uses both existing provider adapters and disabled runtime never calls a product API', async () => {

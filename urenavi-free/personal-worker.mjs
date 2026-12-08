@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { authenticate } from './personal/auth.mjs';
+import { authenticate, githubConfigured, githubLogin } from './personal/auth.mjs';
 import { fixtureCatalog, release, resolveCopySource } from './personal/providers.mjs';
 import { copyResult } from './personal/copy.mjs';
 import { ledger, officialLink } from './personal/ledger.mjs';
@@ -40,7 +40,7 @@ async function jsonBody(request) {
   }
 }
 
-export function personalWorker({ auth = authenticate } = {}) {
+export function personalWorker({ auth = authenticate, oauthFetch = fetch } = {}) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -48,8 +48,17 @@ export function personalWorker({ auth = authenticate } = {}) {
           !/^urenavi-personal\.[a-z0-9-]+\.workers\.dev$/.test(url.hostname)) {
         return json({}, 404);
       }
+      if (['/auth/github', '/auth/github/callback', '/auth/logout'].includes(url.pathname)) {
+        return githubLogin(request, env, privateHeaders, oauthFetch);
+      }
       const owner = await auth(request, env);
-      if (!owner) return json({ message: '本人認証が必要です。' }, 401);
+      if (!owner) {
+        if (request.method === 'GET' && url.pathname === '/' && githubConfigured(env)) {
+          return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ウレナビ</title><main><h1>ウレナビ</h1><p><a href="/auth/github">GitHubでログイン</a></p></main></html>',
+            { status: 401, headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
+        }
+        return json({ message: '本人認証が必要です。' }, 401);
+      }
       let body;
       if (request.method === 'POST') {
         if (request.headers.get('Origin') !== url.origin) return json({}, 403);
@@ -104,7 +113,7 @@ export function personalWorker({ auth = authenticate } = {}) {
             .replace('<label for="keyword"', '<label>提供元 <select id="personal-provider"><option value="rakuten">楽天市場</option><option value="yahoo">Yahoo!</option></select></label><label for="keyword"')
             .replace('<button type="button" id="favorites">', '<button type="button" data-mode="trend" data-provider="yahoo">Yahoo!高評価トレンド</button><button type="button" id="favorites">')
             .replace('検索と購入導線の改善のため、表示した商品詳細と購入リンクのクリックを集計します。集計ではIPアドレスから生成した識別子を一時的に使用します。お気に入りはこの端末に保存されます。', 'お気に入りはこの端末に保存されます。')
-            .replace('</main>', '<section id="personal-section" class="themes" aria-label="投稿準備"></section></main>');
+            .replace('</main>', '<section id="personal-section" class="themes" aria-label="投稿準備"></section><form action="/auth/logout" method="post"><button type="submit">ログアウト</button></form></main>');
           for (const name of ['Content-Length', 'Content-Encoding', 'ETag']) headers.delete(name);
           return new Response(page, { status: asset.status, headers });
         }

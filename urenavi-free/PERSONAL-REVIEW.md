@@ -38,3 +38,9 @@
 | B-3 | 未確定操作と保存済み投稿に送信世代を保持。再紹介元は下書きに保存。旧世代の確定結果だけを照会で回収し、旧世代の再登録を拒否。書き出しv1の読込みと、確定拒否・送信世代を保持するv2の復元を扱う。iPhone Safari実測は保留。 |
 
 ローカルD1模擬環境で2本のマイグレーション、同時登録と確定拒否、元IDでの照会を確認した。隔離クラウド配備はCloudflareの無料契約、専用Worker・Access・D1、個人環境のUpstashの確認後に行う。
+
+## 2026年12月8日 本人認証の変更
+
+Zero Trustの初期設定が支払い方法を求めるため、ヒロの承認で、本人認証のみGitHub OAuthへ切り替えた。専用WorkerとD1、データ分離、実商品APIとAIの停止は既存の構成を使用する。GitHubユーザーの不変IDで本人一名を確認。認可コードにはstate・PKCE S256を使用し、要求するGitHub権限は空欄。GitHubトークンは本人確認の一回に使用し保持しない。WorkerのHTTP専用Cookieは1時間で失効する。
+
+GitHub OAuthアプリのコールバックは `https://urenavi-personal.hirobeya.workers.dev/auth/github/callback`。専用Workerの `PERSONAL_GITHUB_CLIENT_ID` とシークレット `PERSONAL_GITHUB_CLIENT_SECRET` を設定する。設定と隔離配備済みバージョンを確認してから専用workers.devのみ有効化し、プレビューURLは無効を維持する。未認証時はログイン案内だけを返し、資産・API・台帳は401。実GitHubログインと別本人の拒否は配備後に確認する。

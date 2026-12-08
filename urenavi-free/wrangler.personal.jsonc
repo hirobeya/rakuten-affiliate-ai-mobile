@@ -5,6 +5,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
+  "keep_vars": true,
+  "vars": { "PERSONAL_ORIGIN": "https://urenavi-personal.hirobeya.workers.dev" },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
