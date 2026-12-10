@@ -134,7 +134,11 @@ test('fixture uses both existing provider adapters and disabled runtime never ca
   const page = await app.fetch(request('/'), { PERSONAL_ORIGIN: origin, ASSETS: {
     fetch: async () => new Response(readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'))
   } });
-  assert.match(await page.text(), /personal-section/);
+  const html = await page.text();
+  assert.match(html, /personal-section/);
+  assert.doesNotMatch(html, /id="personal-provider"/);
+  assert.match(html, /id="keyword"/);
+  assert.match(html, /利用できる通販サイトを自動検索します/);
   assert.equal(page.headers.get('cache-control'), 'no-store');
 });
 
