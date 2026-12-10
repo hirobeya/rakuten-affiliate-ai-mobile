@@ -110,7 +110,6 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch } = {})
           const page = (await asset.text())
             .replace('無料・ログイン不要', '本人専用')
             .replace('</head>', '<link rel="stylesheet" href="/personal.css"><script src="/personal.js" type="module"></script></head>')
-            .replace('<label for="keyword"', '<label>提供元 <select id="personal-provider"><option value="rakuten">楽天市場</option><option value="yahoo">Yahoo!</option></select></label><label for="keyword"')
             .replace('<button type="button" id="favorites">', '<button type="button" data-mode="trend" data-provider="yahoo">Yahoo!高評価トレンド</button><button type="button" id="favorites">')
             .replace('検索と購入導線の改善のため、表示した商品詳細と購入リンクのクリックを集計します。集計ではIPアドレスから生成した識別子を一時的に使用します。お気に入りはこの端末に保存されます。', 'お気に入りはこの端末に保存されます。')
             .replace('</main>', '<section id="personal-section" class="themes" aria-label="投稿準備"></section><form action="/auth/logout" method="post"><button type="submit">ログアウト</button></form></main>');
