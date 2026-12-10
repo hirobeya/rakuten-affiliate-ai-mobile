@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import rakuten from '../lib/rakuten.js';
 import yahoo from '../lib/yahoo.js';
 import catalog from '../lib/catalog.js';
+import { withReservation } from './reservation.mjs';
 
 // G6 requires a separate release decision. No runtime flag opens real product traffic.
 export const release = Object.freeze({
@@ -94,4 +95,22 @@ export async function fixtureCatalog(provider, params) {
       ...item, productUrl: null, affiliateUrl: null
     }))
   };
+}
+
+// Shared adapter path. The production release stays closed until G6 is approved.
+// The grant and command are supplied only by a trusted server-side caller, never HTTP input.
+export async function reservedCatalog(provider, params, env, grant, command, providerFetch, approved = release) {
+  if (!Object.hasOwn(release, provider) || approved[provider]?.live !== true || !grant || typeof command !== 'function') return { state: 'closed' };
+  const query = (provider === 'rakuten' ? catalog.parseQuery : yahoo.parseYahooQuery)(params);
+  if (!query || query.mode === 'rising') return { state: 'invalid' };
+  if (provider === 'rakuten' && env.URENAVI_FREE_RAKUTEN_ORIGIN !== env.PERSONAL_ORIGIN) return { state: 'closed' };
+  const api = provider === 'rakuten' ? rakuten.createRakuten(env, providerFetch) : yahoo.createYahoo(env, providerFetch);
+  if (!api) return { state: 'closed' };
+  const upstream = provider === 'rakuten' && ['popular', 'commission'].includes(query.mode) ? { ...query, mode: 'search' } : query;
+  return withReservation({ ...grant, operation: JSON.stringify([provider, upstream]), command, send: async () => {
+    const data = provider === 'rakuten' ? await api.get(upstream) : await api.search(upstream);
+    const products = data.products.filter(p => (!query.minPrice || p.price >= Number(query.minPrice)) &&
+      (!query.maxPrice || p.price <= Number(query.maxPrice)));
+    return { ...data, products: catalog.orderProducts(products, query.mode) };
+  } });
 }
