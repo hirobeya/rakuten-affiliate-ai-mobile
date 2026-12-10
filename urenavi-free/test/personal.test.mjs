@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { authenticate } from '../personal/auth.mjs';
 import { personalWorker } from '../personal-worker.mjs';
-import { fixtureCatalog, resolveCopySource } from '../personal/providers.mjs';
+import { fixtureCatalog, resolveCopySource, reservedCatalog } from '../personal/providers.mjs';
 import { copyResult } from '../personal/copy.mjs';
 import { ledger } from '../personal/ledger.mjs';
 import { withReservation } from '../personal/reservation.mjs';
@@ -354,4 +354,23 @@ test('pending operation outlives a draft and cannot move to a new epoch or anoth
   storage.setItem('urenavi-personal-draft:' + owner, JSON.stringify({ operationId: legacy, expires: now - 1 }));
   assert.deepEqual(current.loadDraft(), {});
   assert.deepEqual(current.pending(), { operationId: legacy, epoch: null });
+});
+
+
+test('reserved product adapter stays closed in production and requires successful reservation before simulated upstream', async () => {
+  const now = Date.now();
+  const grant = { unit: 'test-yahoo', start: Math.floor(now / 1000) - 1, end: Math.floor(now / 1000) + 60, remaining: 2, now };
+  const env = { URENAVI_FREE_YAHOO_TERMS_CONFIRMED: 'true', URENAVI_FREE_YAHOO_APP_ID: 'fixture' };
+  const params = { mode: 'search', keyword: '収納' };
+  let sends = 0;
+  const upstream = async () => { sends++; return Response.json({ hits: [] }); };
+  const policy = { yahoo: { live: true } };
+  assert.equal((await reservedCatalog('yahoo', params, env, grant, async () => 'send', upstream)).state, 'closed');
+  assert.equal((await reservedCatalog('yahoo', params, env, grant, async () => { throw new Error('unavailable'); }, upstream, policy)).state, 'closed');
+  assert.equal(sends, 0);
+  let calls = 0;
+  const result = await reservedCatalog('yahoo', params, env, grant, async () => ++calls === 1 ? 'send' : 1, upstream, policy);
+  assert.equal(result.state, 'completed');
+  assert.equal(sends, 1);
+  assert.equal(calls, 2);
 });
