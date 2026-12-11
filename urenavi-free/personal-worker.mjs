@@ -98,6 +98,26 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
         }
         return json({ message: '本人認証が必要です。' }, 401);
       }
+      // Owner-authorized G6 first live probe, independent of the fixture UI.
+      // One real request for this dedicated Client ID; no automatic retry or renewed window.
+      if (url.pathname === '/api/personal-yahoo-probe') {
+        if (request.method === 'GET') {
+          return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Yahoo!実商品確認</title><h1>Yahoo!実商品確認</h1><p>折りたたみ傘を1回検索します。</p><form method="post"><button>実商品を検索する</button></form></html>', { headers: { ...privateHeaders, 'Referrer-Policy': 'same-origin', 'Content-Type': 'text/html; charset=utf-8' } });
+        }
+        if (request.method !== 'POST') return json({}, 405);
+        if (request.headers.get('Origin') !== url.origin) return json({}, 403);
+        if (env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED !== 'true' || !env.URENAVI_FREE_YAHOO_APP_ID || !env.URENAVI_FREE_REDIS_TOKEN) return json({ state: 'configuration_required' }, 503);
+        const usage = await personalUsage(env, usageFetch);
+        if (usage.state !== 'observed' || usage.monthlyRequests >= usage.reportedLimit) return json({ state: 'usage_unconfirmed' }, 503);
+        try {
+          const unit = 'yahoo-personal-first-probe:' + createHash('sha256').update(env.URENAVI_FREE_YAHOO_APP_ID).digest('hex');
+          const grant = { unit, start: Date.UTC(2026, 11, 11) / 1000, end: Date.UTC(2026, 11, 12) / 1000, remaining: 1 };
+          const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, redisFetch);
+          const result = await reservedCatalog('yahoo', { mode: 'search', keyword: '折りたたみ傘' }, env, grant, command, providerFetch, { yahoo: { live: true } });
+          if (result.state !== 'completed') return json({ state: result.state }, 503);
+          return json({ state: 'completed', count: result.result.products.length, fetchedAt: result.result.fetchedAt, products: result.result.products.map(p => ({ title: p.title, price: p.price, productUrl: p.productUrl })) });
+        } catch { return json({ state: 'closed' }, 503); }
+      }
       if (url.pathname === '/api/personal-usage') {
         if (request.method !== 'GET') return json({}, 405);
         const result = await personalUsage(env, usageFetch);
