@@ -74,14 +74,19 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
         if (request.headers.get('Origin') !== url.origin) return json({}, 403);
         const yahooConfigured = Boolean(env.URENAVI_FREE_YAHOO_APP_ID);
         try {
-          const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, redisFetch);
+          let redisStatus;
+          const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, async (endpoint, options) => {
+            const response = await redisFetch(endpoint, options);
+            redisStatus = response.status;
+            return response;
+          });
           const date = new Date();
           const start = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000;
           const end = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1) / 1000;
           // A dedicated diagnostic quota and keyspace keep the actual provider reservations untouched.
           const result = await withReservation({ unit: 'redis-check:' + url.origin, start, end, remaining: 1,
             operation: 'reserve-and-settle', command, send: async () => true });
-          return json({ yahooConfigured, reservation: result.state }, result.state === 'completed' ? 200 : 503);
+          return json({ yahooConfigured, reservation: result.state, redisStatus }, result.state === 'completed' ? 200 : 503);
         } catch {
           return json({ yahooConfigured, reservation: 'closed' }, 503);
         }
