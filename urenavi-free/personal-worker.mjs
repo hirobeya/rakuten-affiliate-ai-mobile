@@ -53,7 +53,7 @@ export async function personalUsage(env, send = fetch) {
     if (target.protocol !== 'https:' || !/^[a-z0-9-]+\.upstash\.io$/.test(target.hostname) || target.pathname !== '/' || target.search || target.hash || target.username || target.password || target.port) return { state: 'configuration_required' };
     const headers = { Authorization: 'Basic ' + btoa(email + ':' + key), Accept: 'application/json' };
     const get = async path => {
-      const response = await send('https://api.upstash.com/v2/redis/' + path, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(5000) });
+      const response = await send('https://api.upstash.com/v2/redis/' + path, { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(5000) });
       upstreamStatus = response.status;
       if (!response.ok) throw new Error('Usage unavailable');
       return response.json();
