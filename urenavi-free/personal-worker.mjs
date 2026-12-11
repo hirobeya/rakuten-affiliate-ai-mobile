@@ -76,7 +76,15 @@ export async function personalUsage(env, send = fetch) {
 
 export function personalWorker({ auth = authenticate, oauthFetch = fetch,
   catalogPolicy = release, providerFetch = fetch, redisFetch = fetch, usageFetch = fetch } = {}) {
-  const approvedGrant = provider => {
+  const liveMode = env => env.PERSONAL_FIXTURES !== 'true' &&
+    env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED === 'true' &&
+    Boolean(env.URENAVI_FREE_YAHOO_APP_ID) && catalogPolicy === release;
+  const approvedGrant = (provider, env) => {
+    if (provider === 'yahoo' && liveMode(env)) {
+      const start = Math.floor(Date.now() / 60000) * 60;
+      return { unit: 'yahoo-personal-first-probe:' + createHash('sha256').update(env.URENAVI_FREE_YAHOO_APP_ID).digest('hex'),
+        start, end: start + 60, remaining: 30 };
+    }
     const entry = catalogPolicy[provider];
     return entry?.live === true && activeGrant(entry.grant) ? entry.grant : null;
   };
@@ -97,26 +105,6 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             { status: 401, headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
         }
         return json({ message: '本人認証が必要です。' }, 401);
-      }
-      // Owner-authorized G6 first live probe, independent of the fixture UI.
-      // One real request for this dedicated Client ID; no automatic retry or renewed window.
-      if (url.pathname === '/api/personal-yahoo-probe') {
-        if (request.method === 'GET') {
-          return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Yahoo!実商品確認</title><h1>Yahoo!実商品確認</h1><p>折りたたみ傘を1回検索します。</p><form method="post"><button>実商品を検索する</button></form></html>', { headers: { ...privateHeaders, 'Referrer-Policy': 'same-origin', 'Content-Type': 'text/html; charset=utf-8' } });
-        }
-        if (request.method !== 'POST') return json({}, 405);
-        if (request.headers.get('Origin') !== url.origin) return json({}, 403);
-        if (env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED !== 'true' || !env.URENAVI_FREE_YAHOO_APP_ID || !env.URENAVI_FREE_REDIS_TOKEN) return json({ state: 'configuration_required' }, 503);
-        const usage = await personalUsage(env, usageFetch);
-        if (usage.state !== 'observed' || usage.monthlyRequests >= usage.reportedLimit) return json({ state: 'usage_unconfirmed' }, 503);
-        try {
-          const unit = 'yahoo-personal-first-probe:' + createHash('sha256').update(env.URENAVI_FREE_YAHOO_APP_ID).digest('hex');
-          const grant = { unit, start: Date.UTC(2026, 11, 11) / 1000, end: Date.UTC(2026, 11, 12) / 1000, remaining: 1 };
-          const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, redisFetch);
-          const result = await reservedCatalog('yahoo', { mode: 'search', keyword: '折りたたみ傘' }, env, grant, command, providerFetch, { yahoo: { live: true } });
-          if (result.state !== 'completed') return json({ state: result.state }, 503);
-          return json({ state: 'completed', count: result.result.products.length, fetchedAt: result.result.fetchedAt, products: result.result.products.map(p => ({ title: p.title, price: p.price, productUrl: p.productUrl })) });
-        } catch { return json({ state: 'closed' }, 503); }
       }
       if (url.pathname === '/api/personal-usage') {
         if (request.method !== 'GET') return json({}, 405);
@@ -157,7 +145,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
       }
       try {
         if (url.pathname === '/api/personal-status' && request.method === 'GET') {
-          return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release,
+          return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: liveMode(env) ? { ...release, yahoo: { status: '実検索有効', live: true } } : release,
             version: env.WORKER_VERSION?.id ?? null,
             sha: env.WORKER_VERSION?.tag ?? null });
         }
@@ -188,8 +176,8 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           if (Object.keys(params).length !== url.searchParams.size) return json({}, 400);
           const hasRedis = Boolean(env.URENAVI_FREE_REDIS_URL && env.URENAVI_FREE_REDIS_TOKEN);
           if (params.mode === 'capabilities') return json({
-            rakuten: fixture || Boolean(hasRedis && approvedGrant('rakuten')),
-            yahoo: fixture || Boolean(hasRedis && approvedGrant('yahoo')),
+            rakuten: fixture || Boolean(hasRedis && approvedGrant('rakuten', env)),
+            yahoo: fixture || Boolean(hasRedis && approvedGrant('yahoo', env)),
             rising: false
           });
           const provider = url.pathname === '/api/catalog' ? 'rakuten' : 'yahoo';
@@ -197,7 +185,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             const data = await fixtureCatalog(provider, params);
             return data ? json(data) : json({ message: '検索条件を確認してください。' }, 400);
           }
-          const grant = approvedGrant(provider);
+          const grant = approvedGrant(provider, env);
           if (!grant || !hasRedis) return json({ message: '商品APIの実通信は停止中です。' }, 503);
           if (request.headers.get('Sec-Fetch-Site') !== 'same-origin') return json({}, 403);
           const usage = await personalUsage(env, usageFetch);
@@ -207,7 +195,8 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             return json({ message: '予約台帳の無料枠を確認できないため停止しました。' }, 503);
           }
           const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, redisFetch);
-          const result = await reservedCatalog(provider, params, env, grant, command, providerFetch, catalogPolicy);
+          const policy = liveMode(env) && provider === 'yahoo' ? { yahoo: { live: true } } : catalogPolicy;
+          const result = await reservedCatalog(provider, params, env, grant, command, providerFetch, policy);
           if (result.state === 'completed') return json(result.result);
           if (result.state === 'invalid') return json({ message: '検索条件を確認してください。' }, 400);
           return json({ message: result.state === 'unconfirmed'
