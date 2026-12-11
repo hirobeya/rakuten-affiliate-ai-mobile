@@ -46,27 +46,32 @@ export async function personalUsage(env, send = fetch) {
   const key = env.PERSONAL_UPSTASH_API_KEY;
   const email = env.PERSONAL_UPSTASH_EMAIL;
   if (typeof key !== 'string' || !key || typeof email !== 'string' || !/^[^\s:@]+@[^\s:@]+$/.test(email)) return { state: 'configuration_required' };
+  let stage = 'configuration';
+  let upstreamStatus;
   try {
     const target = new URL(env.URENAVI_FREE_REDIS_URL);
     if (target.protocol !== 'https:' || !/^[a-z0-9-]+\.upstash\.io$/.test(target.hostname) || target.pathname !== '/' || target.search || target.hash || target.username || target.password || target.port) return { state: 'configuration_required' };
     const headers = { Authorization: 'Basic ' + btoa(email + ':' + key), Accept: 'application/json' };
     const get = async path => {
       const response = await send('https://api.upstash.com/v2/redis/' + path, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(5000) });
+      upstreamStatus = response.status;
       if (!response.ok) throw new Error('Usage unavailable');
       return response.json();
     };
+    stage = 'database_list';
     const databases = await get('databases');
-    if (!Array.isArray(databases)) return { state: 'unconfirmed' };
+    if (!Array.isArray(databases)) return { state: 'unconfirmed', stage: 'database_list_schema' };
     const matches = databases.filter(db => db.endpoint === target.hostname || db.endpoint === target.hostname.slice(0, -'.upstash.io'.length));
-    if (matches.length !== 1) return { state: 'unconfirmed' };
+    if (matches.length !== 1) return { state: 'unconfirmed', stage: 'database_match' };
     const db = matches[0];
     if (typeof db.database_id !== 'string' || !/^[a-f0-9-]{36}$/i.test(db.database_id) || db.state !== 'active' || (db.type !== 'free' && db.database_type !== 'free') || (db.type !== undefined && db.type !== 'free') || (db.database_type !== undefined && db.database_type !== 'free') || db.auto_upgrade !== false) return { state: 'plan_unconfirmed' };
+    stage = 'database_stats';
     const stats = await get('stats/' + db.database_id);
     const used = stats?.total_monthly_requests;
     const limit = db.db_request_limit;
-    if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(limit) || limit <= 0) return { state: 'unconfirmed' };
+    if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(limit) || limit <= 0) return { state: 'unconfirmed', stage: 'usage_schema' };
     return { state: 'observed', monthlyRequests: used, reportedLimit: limit, observedAt: new Date().toISOString() };
-  } catch { return { state: 'unconfirmed' }; }
+  } catch { return { state: 'unconfirmed', stage, ...(Number.isInteger(upstreamStatus) ? { upstreamStatus } : {}) }; }
 }
 
 export function personalWorker({ auth = authenticate, oauthFetch = fetch,
