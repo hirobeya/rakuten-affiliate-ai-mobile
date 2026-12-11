@@ -113,13 +113,16 @@ test('personal search uses the reserved adapter and isolates closed providers', 
   const grant = { unit: 'fixture-yahoo', start: now - 1, end: now + 120, remaining: 5 };
   const env = { PERSONAL_ORIGIN: origin, URENAVI_FREE_YAHOO_TERMS_CONFIRMED: 'true',
     URENAVI_FREE_YAHOO_APP_ID: 'fixture', URENAVI_FREE_REDIS_URL: 'https://fixture.upstash.io',
-    URENAVI_FREE_REDIS_TOKEN: 'fixture' };
+    URENAVI_FREE_REDIS_TOKEN: 'fixture', PERSONAL_UPSTASH_EMAIL: 'fixture@example.invalid', PERSONAL_UPSTASH_API_KEY: 'fixture-key' };
   const events = [];
+  let usageCount = 601;
+  let usageUnavailable = false;
   let reserveResult = 'send';
   let upstreamStatus = 200;
   const app = personalWorker({
     auth: async () => owner,
     catalogPolicy: { rakuten: { live: false }, yahoo: { live: true, grant } },
+    usageFetch: async url => usageUnavailable ? new Response('', { status: 403 }) : Response.json(url.endsWith('/databases') ? [{ database_id: '96ad0856-03b1-4ee7-9666-e81abd0349e1', endpoint: 'fixture', type: 'free', state: 'active', auto_upgrade: false, db_request_limit: 500000 }] : { total_monthly_requests: usageCount }),
     redisFetch: async (_, options) => {
       assert.equal(options.redirect, 'manual');
       const args = JSON.parse(options.body);
@@ -144,6 +147,13 @@ test('personal search uses the reserved adapter and isolates closed providers', 
   assert.equal((await get(path, 'same-origin', { ...env, URENAVI_FREE_REDIS_TOKEN: '' })).status, 503);
   assert.equal((await get(path + '&keyword=靴')).status, 400);
   assert.deepEqual(events, []);
+  usageUnavailable = true;
+  assert.equal((await get(path)).status, 503);
+  usageUnavailable = false;
+  usageCount = 500000;
+  assert.equal((await get(path)).status, 503);
+  assert.deepEqual(events, []);
+  usageCount = 601;
   assert.equal((await (await get(path)).json()).products.length, 1);
   assert.deepEqual(events.splice(0), ['reserve', 'provider', 'settle']);
   reserveResult = 'paced';
