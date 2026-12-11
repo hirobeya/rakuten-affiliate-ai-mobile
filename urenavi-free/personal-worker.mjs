@@ -13,7 +13,7 @@ const privateHeaders = {
   'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 };
 
-const json = (data, status = 200) => Response.json(data, { status, headers: privateHeaders });
+const json = (data, status = 200) => Response.json(data, { status, headers: { ...privateHeaders, 'Content-Type': 'application/json; charset=utf-8' } });
 
 async function jsonBody(request) {
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json' || !request.body) return null;
