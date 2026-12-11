@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { authenticate } from '../personal/auth.mjs';
-import { personalWorker } from '../personal-worker.mjs';
+import { personalWorker, personalUsage } from '../personal-worker.mjs';
 import { fixtureCatalog, resolveCopySource, reservedCatalog } from '../personal/providers.mjs';
 import { copyResult } from '../personal/copy.mjs';
 import { ledger } from '../personal/ledger.mjs';
@@ -520,5 +520,34 @@ test('reserved product adapter stays closed in production and requires successfu
   const result = await reservedCatalog('yahoo', params, env, grant, async () => ++calls === 1 ? 'send' : 1, upstream, policy);
   assert.equal(result.state, 'completed');
   assert.equal(sends, 1);
+  assert.equal(calls, 2);
+});
+
+
+test('owner usage observation matches Redis endpoint and rejects uncertain or paid plans', async () => {
+  const env = { PERSONAL_ORIGIN: origin, PERSONAL_UPSTASH_EMAIL: 'fixture@example.invalid', PERSONAL_UPSTASH_API_KEY: 'fixture-key', URENAVI_FREE_REDIS_URL: 'https://fixture.upstash.io' };
+  const id = '96ad0856-03b1-4ee7-9666-e81abd0349e1';
+  const db = { database_id: id, endpoint: 'fixture', type: 'free', database_type: 'free', state: 'active', auto_upgrade: false, db_request_limit: 500000 };
+  let calls = 0;
+  const send = async (url, options) => {
+    calls++;
+    assert.equal(options.method, 'GET');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.Authorization, 'Basic ' + btoa('fixture@example.invalid:fixture-key'));
+    assert.ok(url.startsWith('https://api.upstash.com/v2/redis/'));
+    return Response.json(url.endsWith('/databases') ? [db] : { total_monthly_requests: 123 });
+  };
+  const observed = await personalUsage(env, send);
+  assert.equal(observed.state, 'observed');
+  assert.equal(observed.monthlyRequests, 123);
+  assert.equal(observed.reportedLimit, 500000);
+  assert.equal(calls, 2);
+  assert.equal((await personalUsage({ ...env, PERSONAL_UPSTASH_EMAIL: undefined }, send)).state, 'configuration_required');
+  assert.equal(calls, 2);
+  assert.equal((await personalUsage(env, async () => Response.json([{ ...db, type: 'payg' }]))).state, 'plan_unconfirmed');
+  assert.equal((await personalUsage(env, async () => Response.json([{ ...db, endpoint: 'other' }]))).state, 'unconfirmed');
+  assert.equal((await personalUsage(env, async () => new Response('', { status: 403 }))).state, 'unconfirmed');
+  const app = personalWorker({ auth: async () => null, usageFetch: send });
+  assert.equal((await app.fetch(request('/api/personal-usage'), env)).status, 401);
   assert.equal(calls, 2);
 });
