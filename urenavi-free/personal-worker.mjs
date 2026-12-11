@@ -41,8 +41,36 @@ async function jsonBody(request) {
   }
 }
 
+// Read-only account statistics; never return credentials or database metadata to the client.
+export async function personalUsage(env, send = fetch) {
+  const key = env.PERSONAL_UPSTASH_API_KEY;
+  const email = env.PERSONAL_UPSTASH_EMAIL;
+  if (typeof key !== 'string' || !key || typeof email !== 'string' || !/^[^\s:@]+@[^\s:@]+$/.test(email)) return { state: 'configuration_required' };
+  try {
+    const target = new URL(env.URENAVI_FREE_REDIS_URL);
+    if (target.protocol !== 'https:' || !/^[a-z0-9-]+\.upstash\.io$/.test(target.hostname) || target.pathname !== '/' || target.search || target.hash || target.username || target.password || target.port) return { state: 'configuration_required' };
+    const headers = { Authorization: 'Basic ' + btoa(email + ':' + key), Accept: 'application/json' };
+    const get = async path => {
+      const response = await send('https://api.upstash.com/v2/redis/' + path, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(5000) });
+      if (!response.ok) throw new Error('Usage unavailable');
+      return response.json();
+    };
+    const databases = await get('databases');
+    if (!Array.isArray(databases)) return { state: 'unconfirmed' };
+    const matches = databases.filter(db => db.endpoint === target.hostname || db.endpoint === target.hostname.slice(0, -'.upstash.io'.length));
+    if (matches.length !== 1) return { state: 'unconfirmed' };
+    const db = matches[0];
+    if (typeof db.database_id !== 'string' || !/^[a-f0-9-]{36}$/i.test(db.database_id) || db.state !== 'active' || (db.type !== 'free' && db.database_type !== 'free') || (db.type !== undefined && db.type !== 'free') || (db.database_type !== undefined && db.database_type !== 'free') || db.auto_upgrade !== false) return { state: 'plan_unconfirmed' };
+    const stats = await get('stats/' + db.database_id);
+    const used = stats?.total_monthly_requests;
+    const limit = db.db_request_limit;
+    if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(limit) || limit <= 0) return { state: 'unconfirmed' };
+    return { state: 'observed', monthlyRequests: used, reportedLimit: limit, observedAt: new Date().toISOString() };
+  } catch { return { state: 'unconfirmed' }; }
+}
+
 export function personalWorker({ auth = authenticate, oauthFetch = fetch,
-  catalogPolicy = release, providerFetch = fetch, redisFetch = fetch } = {}) {
+  catalogPolicy = release, providerFetch = fetch, redisFetch = fetch, usageFetch = fetch } = {}) {
   const approvedGrant = provider => {
     const entry = catalogPolicy[provider];
     return entry?.live === true && activeGrant(entry.grant) ? entry.grant : null;
@@ -64,6 +92,11 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             { status: 401, headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
         }
         return json({ message: '本人認証が必要です。' }, 401);
+      }
+      if (url.pathname === '/api/personal-usage') {
+        if (request.method !== 'GET') return json({}, 405);
+        const result = await personalUsage(env, usageFetch);
+        return json(result, result.state === 'observed' ? 200 : 503);
       }
       if (url.pathname === '/api/personal-redis-check') {
         if (request.method === 'GET') {
