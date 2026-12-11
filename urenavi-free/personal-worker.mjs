@@ -180,6 +180,12 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const grant = approvedGrant(provider);
           if (!grant || !hasRedis) return json({ message: '商品APIの実通信は停止中です。' }, 503);
           if (request.headers.get('Sec-Fetch-Site') !== 'same-origin') return json({}, 403);
+          const usage = await personalUsage(env, usageFetch);
+          // This observation is a necessary condition, not a reservation of shared capacity.
+          // Redis's own quota enforcement and the provider grant remain independent gates.
+          if (usage.state !== 'observed' || usage.monthlyRequests >= usage.reportedLimit) {
+            return json({ message: '予約台帳の無料枠を確認できないため停止しました。' }, 503);
+          }
           const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, redisFetch);
           const result = await reservedCatalog(provider, params, env, grant, command, providerFetch, catalogPolicy);
           if (result.state === 'completed') return json(result.result);
