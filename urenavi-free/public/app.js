@@ -183,7 +183,10 @@ function renderProduct(product, mode) {
   compare.setAttribute('aria-pressed', String(selected.has(product.code)));
   actions.append(button('商品情報', () => detail(product)), favorite, compare, buyLink(product));
   if (find('personal-section')) actions.append(button('投稿準備', () => dispatchEvent(
-    new CustomEvent('urenavi-personal-select', { detail: { source: product.source, title: product.title, itemKey: favoriteCodeFor(product) } })
+    new CustomEvent('urenavi-personal-select', { detail: {
+      source: product.source, title: product.title, itemKey: favoriteCodeFor(product),
+      productUrl: product.productUrl, copyFixtureRef: product.copyFixtureRef
+    } })
   )));
 
   card.append(actions);

@@ -19,6 +19,8 @@ const copyPermissions = Object.freeze({
     fixture: Object.freeze({ rakuten: operations(true, true, true), yahoo: operations(true, true) })
   })
 });
+const copyFixtureKeys = { rakuten: 'fixture:organizer', yahoo: 'fixture_organizer' };
+
 const copyFixture = Object.freeze({
   title: '収納ボックス',
   fact: '商品名: 収納ボックス\n商品説明\n5面から取り出せるので大きな荷物を取り出しやすい。'
@@ -92,7 +94,9 @@ export async function fixtureCatalog(provider, params) {
   return {
     ...data, fixture: true,
     products: catalog.orderProducts(products, query.mode).map(item => ({
-      ...item, productUrl: null, affiliateUrl: null
+      ...item, productUrl: null, affiliateUrl: null,
+      ...((provider === 'rakuten' ? item.code : item.sourceCode) === copyFixtureKeys[provider] ?
+        { copyFixtureRef: provider + ':copy-organizer' } : {})
     }))
   };
 }
@@ -107,7 +111,10 @@ export async function reservedCatalog(provider, params, env, grant, command, pro
   const api = provider === 'rakuten' ? rakuten.createRakuten(env, providerFetch) : yahoo.createYahoo(env, providerFetch);
   if (!api) return { state: 'closed' };
   const upstream = provider === 'rakuten' && ['popular', 'commission'].includes(query.mode) ? { ...query, mode: 'search' } : query;
-  return withReservation({ ...grant, operation: JSON.stringify([provider, upstream]), command, send: async () => {
+  // Yahoo! item search v3 allows 30 requests per minute per app ID.
+  const minimumIntervalSeconds = provider === 'yahoo' ? 2 : 0;
+  return withReservation({ ...grant, minimumIntervalSeconds,
+    operation: JSON.stringify([provider, upstream]), command, send: async () => {
     const data = provider === 'rakuten' ? await api.get(upstream) : await api.search(upstream);
     const products = data.products.filter(p => (!query.minPrice || p.price >= Number(query.minPrice)) &&
       (!query.maxPrice || p.price <= Number(query.maxPrice)));

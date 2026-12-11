@@ -6,7 +6,9 @@ import { personalStorage } from './personal-state.mjs';
   const info = await fetch('/api/personal-status').then(response => response.json()).catch(() => null);
   if (!info?.owner) return;
   if (info.fixture) section.before(element('p', '隔離検証用の模擬商品です。価格・順位・リンクは実データではありません。', 'meta'));
-  else section.before(element('p', '提供元の実通信は停止中です。', 'meta'));
+  else if (!Object.values(info.release ?? {}).some(provider => provider.live)) {
+    section.before(element('p', '提供元の実通信は停止中です。', 'meta'));
+  }
 
   const storage = personalStorage(localStorage, info.owner);
   let draft;
@@ -15,6 +17,7 @@ import { personalStorage } from './personal-state.mjs';
     return;
   }
   let approvedText = null;
+  let fixtureRef = null;
   let revision = 0;
   let selectedSource = draft.source || 'rakuten';
   let itemKey = info.fixture ? draft.itemKey : undefined;
@@ -61,7 +64,27 @@ import { personalStorage } from './personal-state.mjs';
   confirmed.type = 'checkbox';
   field('本人が独自に確認した事実のみ', confirmed);
 
+  const yahooHelp = element('a', 'Yahoo!公式のリンク発行手順');
+  yahooHelp.href = 'https://support.yahoo-net.jp/PccShopping/s/article/H000014544';
+  yahooHelp.target = '_blank';
+  yahooHelp.rel = 'noopener noreferrer';
+  yahooHelp.hidden = selectedSource !== 'yahoo';
+  affiliateUrl.closest('label').after(yahooHelp);
+
+  function setCopyFixture(ref) {
+    fixtureRef = ref;
+    title.readOnly = Boolean(ref);
+    fact.disabled = Boolean(ref);
+  }
+  confirmed.addEventListener('change', () => {
+    if (confirmed.checked && fixtureRef) {
+      setCopyFixture(null);
+      edited.value = '';
+    }
+  });
+
   function persist() {
+    if (fixtureRef) return;
     try {
       storage.saveDraft({ title: title.value, fact: fact.value, edited: edited.value,
         channel: channel.value, source: selectedSource, itemKey, reintroOf });
@@ -78,8 +101,9 @@ import { personalStorage } from './personal-state.mjs';
     return { ...await response.json(), status: response.status };
   }
   function copyInput(useEdited) {
-    return { input: 'B', provider: selectedSource, title: title.value, fact: fact.value, channel: channel.value,
-      confirmed: confirmed.checked, ...(useEdited ? { edited: edited.value } : {}) };
+    const details = { provider: selectedSource, channel: channel.value, ...(useEdited ? { edited: edited.value } : {}) };
+    return fixtureRef ? { input: 'A', fixtureRef, ...details } :
+      { input: 'B', title: title.value, fact: fact.value, confirmed: confirmed.checked, ...details };
   }
   async function review(useEdited) {
     approvedText = null;
@@ -88,10 +112,12 @@ import { personalStorage } from './personal-state.mjs';
     try {
       const response = await request('/api/personal-copy', input);
       if (reviewing !== revision) return;
-      if (!useEdited && response.original) edited.value = response.original;
+      if (!useEdited) edited.value = response.original ?? '';
       if (response.text && response.reviewKey) approvedText = { value: response.text, key: response.reviewKey, input: JSON.stringify(copyInput(true)) };
       persist();
-      note.textContent = approvedText ? '確認済み。PR表記付きでコピーできます。' : 'コピーできる根拠付き文章がありません。事実や表現を確認してください。';
+      note.textContent = approvedText ? '確認済み。PR表記付きでコピーできます。' :
+        fixtureRef && response.original ? '模擬初稿を表示しました。この提供元のSNS掲載許可がないためコピーは停止しています。' :
+          'コピーできる根拠付き文章がありません。事実や表現を確認してください。';
     } catch {
       note.textContent = '審査結果を確認できません。';
     }
@@ -126,6 +152,10 @@ import { personalStorage } from './personal-state.mjs';
   let approvedLink = null;
   linkSource.addEventListener('change', () => {
     selectedSource = linkSource.value;
+    yahooHelp.hidden = selectedSource !== 'yahoo';
+    if (fixtureRef) edited.value = '';
+    setCopyFixture(null);
+    productUrl.readOnly = false;
     itemKey = undefined;
     reintroOf = null;
     productUrl.value = affiliateUrl.value = '';
@@ -145,7 +175,7 @@ import { personalStorage } from './personal-state.mjs';
       if (reviewing !== revision) return;
       approvedLink = result.link ?? null;
       note.textContent = approvedLink ? '公式リンクの商品先が一致しました。' :
-        (selectedSource === 'yahoo' ? 'Yahoo!のリンク照合は未対応です。' : '公式リンクの商品先を確認できません。');
+        (selectedSource === 'yahoo' ? '本人のValueCommerce発行元と商品先を確認できません。照合できない短縮リンクは使用できません。' : '公式リンクの商品先を確認できません。');
     } catch { note.textContent = 'リンクの確認結果を取得できません。'; }
   }
   form.addEventListener('submit', event => event.preventDefault());
@@ -203,12 +233,15 @@ import { personalStorage } from './personal-state.mjs';
         note.textContent = out.status === 200 ? '投稿済みを記録しました。' : '台帳の保存状態を確認してください。';
         await renderLedger();
       }));
-      if (post.state === 'posted' && post.item_key && info.fixture) row.append(button('再紹介する', () => {
+      if (post.state === 'posted' && post.item_key && (info.fixture || post.item_key.startsWith('yahoo-link:'))) row.append(button('再紹介する', () => {
         if (pendingBlocksChanges()) return;
         selectedSource = linkSource.value = post.source;
+        yahooHelp.hidden = selectedSource !== 'yahoo';
+        setCopyFixture(null);
+        productUrl.readOnly = false;
         productUrl.value = affiliateUrl.value = '';
         approvedLink = null;
-        itemKey = post.item_key;
+        itemKey = post.item_key.startsWith('yahoo-link:') ? undefined : post.item_key;
         reintroOf = post.post_id;
         title.value = post.title;
         channel.value = post.channel;
@@ -272,7 +305,7 @@ import { personalStorage } from './personal-state.mjs';
         return;
       }
       if (!title.value.trim()) return;
-      if ((productUrl.value || affiliateUrl.value) && !approvedLink) {
+      if ((productUrl.value || affiliateUrl.value || (reintroOf && !itemKey)) && !approvedLink) {
         note.textContent = 'リンクを保存する場合は、先に商品先を照合してください。';
         return;
       }
@@ -308,6 +341,9 @@ import { personalStorage } from './personal-state.mjs';
       approvedText = approvedLink = null;
       form.reset();
       selectedSource = linkSource.value;
+      yahooHelp.hidden = selectedSource !== 'yahoo';
+      setCopyFixture(null);
+      productUrl.readOnly = false;
       itemKey = undefined;
       reintroOf = null;
       title.value = fact.value = edited.value = '';
@@ -316,7 +352,11 @@ import { personalStorage } from './personal-state.mjs';
   addEventListener('urenavi-personal-select', event => {
     if (pendingBlocksChanges()) return;
     selectedSource = linkSource.value = event.detail.source;
-    productUrl.value = affiliateUrl.value = '';
+    yahooHelp.hidden = selectedSource !== 'yahoo';
+    productUrl.value = event.detail.productUrl ?? '';
+    productUrl.readOnly = Boolean(productUrl.value);
+    affiliateUrl.value = '';
+    setCopyFixture(info.fixture ? event.detail.copyFixtureRef ?? null : null);
     approvedLink = null;
     itemKey = info.fixture ? event.detail.itemKey : undefined;
     reintroOf = null;

@@ -19,14 +19,32 @@ function secureUrl(input) {
 }
 
 // An unresolvable short URL may be noted outside the ledger, but never accepted as a matched link.
-export function officialLink(source, item, supplied) {
+function yahooProductPath(url) {
+  return url.hostname === 'store.shopping.yahoo.co.jp' &&
+    /^\/[\w-]+\/[\w.-]+\.html$/.test(url.pathname) ? url.origin + url.pathname : null;
+}
+
+export function officialLink(source, item, supplied, env = {}) {
   const product = secureUrl(item);
   const provided = secureUrl(supplied);
   if (!product || !provided) return null;
   if (source === 'rakuten' && product.hostname === 'item.rakuten.co.jp' && /^\/[^/]+\/[^/]+\/?$/.test(product.pathname)) {
     return rakuten.affiliateLink(provided.href, product);
   }
-  return null;
+  if (source !== 'yahoo' || provided.origin !== 'https://ck.jp.ap.valuecommerce.com' ||
+      provided.pathname !== '/servlet/referral' || provided.hash) return null;
+  const sid = env.PERSONAL_YAHOO_VALUECOMMERCE_SID;
+  const pid = env.PERSONAL_YAHOO_VALUECOMMERCE_PID;
+  if (typeof sid !== 'string' || !/^\d+$/.test(sid) ||
+      typeof pid !== 'string' || !/^\d+$/.test(pid)) return null;
+  const keys = ['sid', 'pid', 'vc_url'];
+  if (provided.searchParams.size !== keys.length ||
+      !keys.every(key => provided.searchParams.getAll(key).length === 1) ||
+      provided.searchParams.get('sid') !== sid || provided.searchParams.get('pid') !== pid) return null;
+  const destination = secureUrl(provided.searchParams.get('vc_url'));
+  const path = yahooProductPath(product);
+  return path && destination && !destination.search && !destination.hash &&
+    yahooProductPath(destination) === path ? provided.href : null;
 }
 
 const operationRow = (db, owner, id) =>
@@ -47,14 +65,15 @@ function recordRejection(db, owner, id, epoch, reason) {
     ON CONFLICT DO NOTHING`, owner, id, epoch, reason, owner, id);
 }
 
-async function savePost(db, owner, body, allowItemKey) {
+async function savePost(db, owner, body, fixtureKey, env) {
   const { operationId, source, channel, epoch } = body;
   if (!op(operationId)) return reply(400);
   const title = typeof body.title === 'string' ? body.title.trim() : '';
-  const itemKey = allowItemKey ? body.itemKey ?? null : null;
   const reintro = body.reintroOf ?? null;
-  const link = body.target || body.affiliate ? officialLink(source, body.target, body.affiliate) : null;
-  const invalid = (!allowItemKey && (body.itemKey || reintro)) || !providers.has(source) ||
+  const link = body.target || body.affiliate ? officialLink(source, body.target, body.affiliate, env) : null;
+  const itemKey = fixtureKey ? body.itemKey : source === 'yahoo' && link ?
+    'yahoo-link:' + createHash('sha256').update(yahooProductPath(secureUrl(body.target))).digest('hex') : null;
+  const invalid = (!fixtureKey && body.itemKey) || !providers.has(source) ||
     !channels.has(channel) || !title || title.length > 120 ||
     (itemKey !== null && (typeof itemKey !== 'string' || !/^[\w:/-]{1,170}$/.test(itemKey))) ||
     (reintro !== null && (!op(reintro) || !itemKey || body.reintroConfirmed !== true)) ||
@@ -118,7 +137,7 @@ export async function ledger(request, env, owner, body, url, { fixtureKeys = fal
   if (!body || body.epoch !== epoch || env.PERSONAL_LEDGER_WRITES !== 'true') {
     return reply(409, { outcome: 'unknown', reason: body?.epoch !== epoch ? 'ledger_epoch_changed' : 'writes_paused' });
   }
-  if (body.action === 'prepare') return savePost(db, owner, body, fixtureKeys && /^(?:fixture:[a-z]+|yahoo\/fixture_[a-z]+)$/.test(body.itemKey || ''));
+  if (body.action === 'prepare') return savePost(db, owner, body, fixtureKeys && /^(?:fixture:[a-z]+|yahoo\/fixture_[a-z]+)$/.test(body.itemKey || ''), env);
   if (body.action === 'posted' && op(body.postId)) {
     const url = secureUrl(body.postUrl);
     if (body.postUrl && !url) return reply(400);

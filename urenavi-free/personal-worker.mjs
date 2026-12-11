@@ -90,7 +90,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           return output ? json({ ...output, reviewKey }) : json({ message: '許可された入力と媒体を確認してください。' }, 400);
         }
         if (url.pathname === '/api/personal-link' && request.method === 'POST') {
-          const link = officialLink(body.source, body.target, body.affiliate);
+          const link = officialLink(body.source, body.target, body.affiliate, env);
           return link ? json({ link }) : json({ message: '公式リンクの商品先を確認できません。' }, 400);
         }
         if (url.pathname === '/api/personal-ledger') {

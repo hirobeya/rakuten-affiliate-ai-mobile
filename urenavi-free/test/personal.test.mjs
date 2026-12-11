@@ -122,7 +122,9 @@ test('personal search uses the reserved adapter and isolates closed providers', 
     catalogPolicy: { rakuten: { live: false }, yahoo: { live: true, grant } },
     redisFetch: async (_, options) => {
       assert.equal(options.redirect, 'manual');
-      const label = JSON.parse(options.body)[1].includes('EXPIREAT') ? 'reserve' : 'settle';
+      const args = JSON.parse(options.body);
+      const label = args[1].includes('EXPIREAT') ? 'reserve' : 'settle';
+      assert.equal(args.at(-1), 2);
       events.push(label);
       return Response.json({ result: label === 'reserve' ? reserveResult : 1 });
     },
@@ -144,6 +146,10 @@ test('personal search uses the reserved adapter and isolates closed providers', 
   assert.deepEqual(events, []);
   assert.equal((await (await get(path)).json()).products.length, 1);
   assert.deepEqual(events.splice(0), ['reserve', 'provider', 'settle']);
+  reserveResult = 'paced';
+  assert.equal((await get(path)).status, 503);
+  assert.deepEqual(events.splice(0), ['reserve']);
+  reserveResult = 'send';
   upstreamStatus = 429;
   assert.equal((await get(path)).status, 503);
   assert.deepEqual(events.splice(0), ['reserve', 'provider']);
@@ -279,6 +285,72 @@ function fixtureDb() {
     } };
   } };
 }
+
+test('selected fixture passes only the server reference for that provider to input A', async () => {
+  const env = { PERSONAL_ORIGIN: origin, PERSONAL_FIXTURES: 'true' };
+  const app = personalWorker({ auth: async () => owner });
+  function review(body, bindings = env) {
+    return app.fetch(request('/api/personal-copy', { method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), bindings);
+  }
+  for (const [provider, route] of [['rakuten', 'catalog'], ['yahoo', 'yahoo']]) {
+    const data = await (await app.fetch(request('/api/' + route + '?keyword=収納ボックス'), env)).json();
+    const source = data.products.find(product => product.title === '収納ボックス');
+    assert.equal(source.copyFixtureRef, provider + ':copy-organizer');
+    const body = { provider, fixtureRef: source.copyFixtureRef, input: 'A', channel: 'threads' };
+    const result = await (await review(body)).json();
+    assert.equal(result.input, 'A');
+    assert.equal(result.draftState, 'generated');
+    assert.equal(Boolean(result.text), provider === 'rakuten');
+    assert.equal((await review(body, { ...env, PERSONAL_FIXTURES: 'false' })).status, 400);
+    const different = provider === 'rakuten' ? 'yahoo' : 'rakuten';
+    assert.equal((await review({ ...body, provider: different })).status, 400);
+  }
+});
+
+test('Yahoo link verification is shared with the ledger and keys duplicates to the product', async () => {
+  const epoch = randomUUID();
+  const env = { PERSONAL_ORIGIN: origin, PERSONAL_DB: fixtureDb(), PERSONAL_LEDGER_EPOCH: epoch,
+    PERSONAL_LEDGER_WRITES: 'true', PERSONAL_YAHOO_VALUECOMMERCE_SID: '12345', PERSONAL_YAHOO_VALUECOMMERCE_PID: '98765' };
+  const app = personalWorker({ auth: async () => owner });
+  const target = 'https://store.shopping.yahoo.co.jp/test/test-item.html';
+  const affiliate = 'https://ck.jp.ap.valuecommerce.com/servlet/referral?sid=12345&pid=98765&vc_url=' +
+    encodeURIComponent(target);
+  const body = { source: 'yahoo', target, affiliate };
+  async function post(route, payload, bindings = env) {
+    return app.fetch(request(route, { method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }), bindings);
+  }
+  const match = '/api/personal-link';
+  const endpoint = '/api/personal-ledger';
+  assert.equal((await post(match, body)).status, 200);
+  assert.equal((await post(match, body, { ...env, PERSONAL_YAHOO_VALUECOMMERCE_SID: '' })).status, 400);
+  for (const invalid of [affiliate.replace('pid=98765', 'pid=98766'), affiliate + '&sid=12345',
+    affiliate + '%3Fredirect%3Dhttps%3A%2F%2Fexample.com',
+    affiliate.replace('test-item', 'other-item'), 'https://example.com/short', target]) {
+    assert.equal((await post(match, { ...body, affiliate: invalid })).status, 400);
+  }
+  const prepare = { ...body, action: 'prepare', epoch, title: '模擬商品',
+    channel: 'threads', operationId: randomUUID() };
+  const first = await post(endpoint, prepare);
+  assert.equal(first.status, 201);
+  const saved = await first.json();
+  const receipt = await app.fetch(request(endpoint + '?' + new URLSearchParams({ operation: prepare.operationId, epoch })), env);
+  assert.equal((await receipt.json()).postId, saved.postId);
+  const repeated = await post(endpoint, { ...prepare, operationId: randomUUID(), target: target + '?sc_i=demo' });
+  assert.equal((await repeated.json()).reason, 'duplicate_initial');
+  assert.equal((await post(endpoint, { action: 'posted', epoch, postId: saved.postId })).status, 200);
+  const reintro = { ...prepare, reintroOf: saved.postId, reintroConfirmed: true };
+  assert.equal((await post(endpoint, { ...reintro, operationId: randomUUID() })).status, 201);
+  const otherTarget = target.replace('test-item', 'other-item');
+  const otherLink = affiliate.replace('test-item', 'other-item');
+  assert.equal((await post(endpoint, { ...reintro, target: otherTarget, affiliate: otherLink,
+    operationId: randomUUID() })).status, 409);
+  assert.equal((await post(endpoint, { action: 'results', epoch, provider: 'yahoo', period: '2026-12', count: 1, amount: 250 })).status, 200);
+  const history = await (await app.fetch(request(endpoint), env)).json();
+  assert.equal(history.posts.length, 2);
+  assert.equal(history.results[0].confirmed_amount, 250);
+});
 
 test('SQLite replays only the same operation, prevents initial duplicates and safely rejects a stale restored ID', async () => {
   const db = fixtureDb();
