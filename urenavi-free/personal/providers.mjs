@@ -3,6 +3,7 @@ import rakuten from '../lib/rakuten.js';
 import yahoo from '../lib/yahoo.js';
 import catalog from '../lib/catalog.js';
 import { withReservation } from './reservation.mjs';
+import { yahooReferrals } from './ledger.mjs';
 
 // G6 requires a separate release decision. No runtime flag opens real product traffic.
 export const release = Object.freeze({
@@ -108,7 +109,7 @@ export async function reservedCatalog(provider, params, env, grant, command, pro
   const query = (provider === 'rakuten' ? catalog.parseQuery : yahoo.parseYahooQuery)(params);
   if (!query || query.mode === 'rising') return { state: 'invalid' };
   if (provider === 'rakuten' && env.URENAVI_FREE_RAKUTEN_ORIGIN !== env.PERSONAL_ORIGIN) return { state: 'closed' };
-  const api = provider === 'rakuten' ? rakuten.createRakuten(env, providerFetch) : yahoo.createYahoo(env, providerFetch);
+  const api = provider === 'rakuten' ? rakuten.createRakuten(env, providerFetch) : yahoo.createYahoo(env, providerFetch, yahooReferrals(env));
   if (!api) return { state: 'closed' };
   const upstream = provider === 'rakuten' && ['popular', 'commission'].includes(query.mode) ? { ...query, mode: 'search' } : query;
   // Yahoo! item search v3 allows 30 requests per minute per app ID.

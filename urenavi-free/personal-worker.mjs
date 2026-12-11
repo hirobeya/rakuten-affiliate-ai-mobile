@@ -3,7 +3,7 @@ import { authenticate, githubConfigured, githubLogin } from './personal/auth.mjs
 import { fixtureCatalog, release, reservedCatalog, resolveCopySource } from './personal/providers.mjs';
 import { copyResult } from './personal/copy.mjs';
 import { activeGrant, redisCommand, withReservation } from './personal/reservation.mjs';
-import { ledger, officialLink } from './personal/ledger.mjs';
+import { ledger, officialLink, yahooReferralSettings } from './personal/ledger.mjs';
 
 const privateHeaders = {
   'Cache-Control': 'no-store',
@@ -146,6 +146,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
       try {
         if (url.pathname === '/api/personal-status' && request.method === 'GET') {
           return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: liveMode(env) ? { ...release, yahoo: { status: '実検索有効', live: true } } : release,
+            yahooLink: Boolean(yahooReferralSettings(env)),
             version: env.WORKER_VERSION?.id ?? null,
             sha: env.WORKER_VERSION?.tag ?? null });
         }
@@ -166,7 +167,9 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           return link ? json({ link }) : json({ message: '公式リンクの商品先を確認できません。' }, 400);
         }
         if (url.pathname === '/api/personal-ledger') {
-          const result = await ledger(request, env, owner, body, url, { fixtureKeys: env.PERSONAL_FIXTURES === 'true' });
+          const fixture = env.PERSONAL_FIXTURES === 'true';
+          const ledgerOwner = fixture ? owner + ':fixture' : owner;
+          const result = await ledger(request, env, ledgerOwner, body, url, { fixtureKeys: fixture });
           return json(result.data, result.status);
         }
         if (url.pathname === '/api/catalog' || url.pathname === '/api/yahoo') {
@@ -211,6 +214,8 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
         if ((url.pathname === '/' || url.pathname === '/index.html') && asset.ok && request.method === 'GET') {
           const page = (await asset.text())
             .replace('無料・ログイン不要', '本人専用')
+            .replace('<body>', '<body data-personal-view="search" data-personal-fixture="' + (env.PERSONAL_FIXTURES === 'true') + '">')
+            .replace('</header>', '</header><nav id="personal-nav" class="wrap" aria-label="ウレナビの操作" hidden></nav>')
             .replace('</head>', '<link rel="stylesheet" href="/personal.css"><script src="/personal.js" type="module"></script></head>')
             .replace('<button type="button" id="favorites">', '<button type="button" data-mode="trend" data-provider="yahoo">Yahoo!高評価トレンド</button><button type="button" id="favorites">')
             .replace('検索と購入導線の改善のため、表示した商品詳細と購入リンクのクリックを集計します。集計ではIPアドレスから生成した識別子を一時的に使用します。お気に入りはこの端末に保存されます。', 'お気に入りはこの端末に保存されます。')

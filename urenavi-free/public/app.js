@@ -6,7 +6,9 @@ const status = find('status');
 const panel = find('panel');
 const selected = new Map();
 const favoriteProducts = new Map();
-const favoriteKey = find('personal-section') ? 'urenavi-personal-fixture-favorites-v1' : 'urenavi-free-favorites-v1';
+const personalMode = document.body.dataset.personalFixture;
+const favoriteKey = personalMode === 'true' ? 'urenavi-personal-fixtures-v2' :
+  personalMode === 'false' ? 'urenavi-personal-fixture-favorites-v1' : 'urenavi-free-favorites-v1';
 const codePattern = /^(?:[\w-]{1,64}:[\w-]{1,80}|yahoo\/[\w-]{1,160})$/;
 const formatter = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', timeZone: 'Asia/Tokyo' });
 const yen = value => value.toLocaleString('ja-JP') + '円';
@@ -30,7 +32,8 @@ function button(label, action) {
 function savedCodes() {
   try {
     const value = JSON.parse(localStorage.getItem(favoriteKey) || '[]');
-    return Array.isArray(value) ? value.filter(code => typeof code === 'string' && codePattern.test(code)).slice(0, 30) : [];
+    return Array.isArray(value) ? value.filter(code => typeof code === 'string' && codePattern.test(code) &&
+      (personalMode !== 'false' || !/^(?:fixture:|yahoo\/fixture_)/.test(code))).slice(0, 30) : [];
   } catch {
     return [];
   }
@@ -185,7 +188,7 @@ function renderProduct(product, mode) {
   if (find('personal-section')) actions.append(button('投稿準備', () => dispatchEvent(
     new CustomEvent('urenavi-personal-select', { detail: {
       source: product.source, title: product.title, itemKey: favoriteCodeFor(product),
-      productUrl: product.productUrl, copyFixtureRef: product.copyFixtureRef
+      productUrl: product.productUrl, affiliateUrl: product.affiliateUrl, copyFixtureRef: product.copyFixtureRef
     } })
   )));
 

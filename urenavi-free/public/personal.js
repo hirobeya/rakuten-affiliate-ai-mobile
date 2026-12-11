@@ -10,7 +10,7 @@ import { personalStorage } from './personal-state.mjs';
     section.before(element('p', '提供元の実通信は停止中です。', 'meta'));
   }
 
-  const storage = personalStorage(localStorage, info.owner);
+  const storage = personalStorage(localStorage, info.fixture ? info.owner + ':fixture' : info.owner);
   let draft;
   try { draft = storage.loadDraft(); } catch {
     section.append(element('p', '端末の保存状態を確認できません。投稿準備を停止しました。'));
@@ -26,18 +26,23 @@ import { personalStorage } from './personal-state.mjs';
   const note = element('p', '');
   note.role = 'status';
   const form = document.createElement('form');
-  function field(label, control, initial) {
+  const evidence = element('details');
+  evidence.append(element('summary', '本人確認メモで紹介文を作る'));
+  evidence.append(element('p', '商品ページで確認した特徴を短く入力してください。商品APIの情報を使う自動生成は利用できません。', 'meta'));
+  const linkDetails = element('details');
+  linkDetails.append(element('summary', '発行済みリンクを照合する'));
+  function field(label, control, initial, container = form) {
     const wrapper = element('label', label);
     if (initial !== undefined) control.value = initial;
     wrapper.append(control);
-    form.append(wrapper);
+    container.append(wrapper);
     return control;
   }
   const title = field('商品名', document.createElement('input'), draft.title);
   title.maxLength = 120;
-  const fact = field('本人が確認した商品事実', document.createElement('textarea'), draft.fact);
+  const fact = field('本人が確認した商品事実', document.createElement('textarea'), draft.fact, evidence);
   fact.maxLength = 600;
-  const edited = field('本人編集', document.createElement('textarea'), draft.edited);
+  const edited = field('本人編集', document.createElement('textarea'), draft.edited, evidence);
   edited.maxLength = 600;
   const linkSource = document.createElement('select');
   for (const [value, label] of [['rakuten', '楽天市場'], ['yahoo', 'Yahoo!']]) {
@@ -46,8 +51,8 @@ import { personalStorage } from './personal-state.mjs';
     linkSource.append(option);
   }
   field('商品の提供元', linkSource, selectedSource);
-  const productUrl = field('商品の公式ページURL', document.createElement('input'));
-  const affiliateUrl = field('公式発行のアフィリエイトURL', document.createElement('input'));
+  const productUrl = field('商品の公式ページURL', document.createElement('input'), undefined, linkDetails);
+  const affiliateUrl = field('公式発行のアフィリエイトURL', document.createElement('input'), undefined, linkDetails);
   for (const input of [productUrl, affiliateUrl]) {
     input.type = 'url';
     input.maxLength = 2048;
@@ -62,19 +67,42 @@ import { personalStorage } from './personal-state.mjs';
   field('媒体', channel, draft.channel);
   const confirmed = document.createElement('input');
   confirmed.type = 'checkbox';
-  field('本人が独自に確認した事実のみ', confirmed);
+  field('本人が独自に確認した事実のみ', confirmed, undefined, evidence);
+  const officialProduct = element('a', '公式商品ページを開く');
+  officialProduct.target = '_blank';
+  officialProduct.rel = 'noopener noreferrer';
+  const linkUnavailable = element('p', 'Yahoo!のリンク照合は、本人の提携情報が設定されてから利用できます。', 'meta');
+  function updateProductLinks() {
+    yahooHelp.hidden = selectedSource !== 'yahoo';
+    linkUnavailable.hidden = selectedSource !== 'yahoo' || info.yahooLink;
+    linkDetails.hidden = !linkUnavailable.hidden;
+    officialProduct.hidden = true;
+    officialProduct.removeAttribute('href');
+    try {
+      const url = new URL(productUrl.value);
+      const host = selectedSource === 'rakuten' ? ['item.rakuten.co.jp'] :
+        ['store.shopping.yahoo.co.jp', 'shopping.yahoo.co.jp', 'lohaco.yahoo.co.jp'];
+      if (url.protocol === 'https:' && host.includes(url.hostname) && !url.username && !url.password && !url.port) {
+        officialProduct.href = url.href;
+        officialProduct.hidden = false;
+      }
+    } catch {}
+  }
 
   const yahooHelp = element('a', 'Yahoo!公式のリンク発行手順');
   yahooHelp.href = 'https://support.yahoo-net.jp/PccShopping/s/article/H000014544';
   yahooHelp.target = '_blank';
   yahooHelp.rel = 'noopener noreferrer';
   yahooHelp.hidden = selectedSource !== 'yahoo';
-  affiliateUrl.closest('label').after(yahooHelp);
+  form.append(officialProduct, yahooHelp, linkUnavailable, linkDetails, evidence);
+  updateProductLinks();
 
   function setCopyFixture(ref) {
     fixtureRef = ref;
     title.readOnly = Boolean(ref);
     fact.disabled = Boolean(ref);
+    evidence.open = Boolean(ref);
+    evidence.querySelector('summary').textContent = ref ? '模擬商品から紹介文を作る' : '本人確認メモで紹介文を作る';
   }
   confirmed.addEventListener('change', () => {
     if (confirmed.checked && fixtureRef) {
@@ -159,10 +187,17 @@ import { personalStorage } from './personal-state.mjs';
     itemKey = undefined;
     reintroOf = null;
     productUrl.value = affiliateUrl.value = '';
+    updateProductLinks();
   });
-  for (const name of ['input', 'change']) form.addEventListener(name, () => {
+  for (const name of ['input', 'change']) form.addEventListener(name, event => {
     revision++;
-    approvedText = approvedLink = null;
+    if (event.target === productUrl || event.target === affiliateUrl) {
+      approvedLink = null;
+      if (event.target === productUrl) updateProductLinks();
+    } else {
+      approvedText = null;
+      if (event.target === linkSource) approvedLink = null;
+    }
     persist();
   });
   async function matchLink() {
@@ -180,6 +215,33 @@ import { personalStorage } from './personal-state.mjs';
   }
   form.addEventListener('submit', event => event.preventDefault());
   const table = element('div');
+  const earnings = element('div');
+  const historyNote = element('p');
+  const earningsNote = element('p');
+  historyNote.role = earningsNote.role = 'status';
+  const tools = [
+    ['search', '商品を探す', find('keyword')],
+    ['prepare', '投稿準備', element('h2', '投稿準備')],
+    ['history', '投稿履歴', element('h2', '投稿履歴')],
+    ['earnings', '収益管理', element('h2', '収益管理')]
+  ];
+  const navigation = find('personal-nav');
+  const navButtons = new Map();
+  function showView(view, focus = false) {
+    document.body.dataset.personalView = view;
+    for (const [key, button] of navButtons) button.setAttribute('aria-pressed', String(view === key));
+    if (!focus) return;
+    const target = tools.find(([key]) => key === view)[2];
+    // Focus the search area without opening the iPhone keyboard.
+    (view === 'search' ? navButtons.get(view) : target).focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+  for (const [view, label, target] of tools) {
+    if (view !== 'search') target.tabIndex = -1;
+    const entry = button(label, () => showView(view, true));
+    navButtons.set(view, entry);
+    navigation.append(entry);
+  }
   const resultsForm = document.createElement('form');
   const period = document.createElement('input');
   period.type = 'month';
@@ -209,10 +271,10 @@ import { personalStorage } from './personal-state.mjs';
         action: 'results', epoch: data.epoch, provider: resultsProvider.value, period: period.value,
         count: Number(count.value), amount: Number(amount.value)
       });
-      note.textContent = saved.status === 200 ? '確定実績を記録しました。' : '確定実績の保存を確認できません。';
+      earningsNote.textContent = saved.status === 200 ? '確定実績を記録しました。' : '確定実績の保存を確認できません。';
       await renderLedger();
     } catch {
-      note.textContent = '保存結果が未確認です。自動再送は行いません。';
+      earningsNote.textContent = '保存結果が未確認です。自動再送は行いません。';
     } finally {
       resultsBusy = false;
     }
@@ -221,19 +283,29 @@ import { personalStorage } from './personal-state.mjs';
   async function renderLedger() {
     const data = await request('/api/personal-ledger');
     table.replaceChildren();
+    earnings.replaceChildren();
     if (data.status !== 200) {
       table.append(element('p', '専用台帳は現在利用できません。'));
+      earnings.append(element('p', '専用台帳は現在利用できません。'));
       return null;
     }
-    table.append(element('h3', '投稿履歴'));
+    if (!data.posts.length) table.append(element('p', '投稿履歴はまだありません。'));
     for (const post of data.posts) {
       const row = element('p', post.title + ' ｜ ' + post.channel + ' ｜ ' + (post.state === 'posted' ? '投稿済み' : '準備済み'));
-      if (post.state === 'prepared') row.append(button('投稿済みにする', async () => {
-        const out = await request('/api/personal-ledger', { action: 'posted', postId: post.post_id, epoch: data.epoch });
-        note.textContent = out.status === 200 ? '投稿済みを記録しました。' : '台帳の保存状態を確認してください。';
-        await renderLedger();
-      }));
-      if (post.state === 'posted' && post.item_key && (info.fixture || post.item_key.startsWith('yahoo-link:'))) row.append(button('再紹介する', () => {
+      if (post.state === 'prepared') {
+        const posted = button('投稿済みにする', async () => {
+          posted.disabled = true;
+          try {
+            const out = await request('/api/personal-ledger', { action: 'posted', postId: post.post_id, epoch: data.epoch });
+            historyNote.textContent = out.status === 200 ? '投稿済みを記録しました。' : '台帳の保存状態を確認してください。';
+          } catch {
+            historyNote.textContent = '結果が未確認です。履歴を開き直して状態を確認してください。';
+          }
+          await renderLedger();
+        });
+        row.append(posted);
+      }
+      if (post.state === 'posted' && post.item_key && (info.fixture || (info.yahooLink && post.target_url && post.item_key.startsWith('yahoo-link:')))) row.append(button('再紹介する', () => {
         if (pendingBlocksChanges()) return;
         selectedSource = linkSource.value = post.source;
         yahooHelp.hidden = selectedSource !== 'yahoo';
@@ -251,11 +323,20 @@ import { personalStorage } from './personal-state.mjs';
         approvedText = null;
         note.textContent = '再紹介として準備しています。';
         persist();
+        if (post.source === 'yahoo' && post.target_url) {
+          affiliateUrl.value = post.target_url;
+          productUrl.value = new URL(post.target_url).searchParams.get('vc_url') ?? '';
+          productUrl.readOnly = Boolean(productUrl.value);
+          linkDetails.open = true;
+          void matchLink();
+        }
+        updateProductLinks();
+        showView('prepare', true);
       }));
       table.append(row);
     }
-    table.append(element('h3', '確定報酬'));
-    for (const entry of data.results) table.append(element('p', entry.report_period + ' ｜ ' + entry.provider +
+    if (!data.results.length) earnings.append(element('p', '確定報酬の記録はまだありません。'));
+    for (const entry of data.results) earnings.append(element('p', entry.report_period + ' ｜ ' + entry.provider +
       ' ｜ ' + entry.confirmed_count + '件 ｜ ' + yen(entry.confirmed_amount)));
     table.append(button('本人の台帳を書き出す', () => {
       const file = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -287,7 +368,8 @@ import { personalStorage } from './personal-state.mjs';
     const reasons = {
       invalid_input: '入力内容に不備があります。修正してから保存できます。',
       invalid_reintro: '再紹介元を確認できません。投稿履歴から選び直してください。',
-      duplicate_initial: 'この商品と媒体の初回投稿は登録済みです。投稿履歴を確認してください。'
+      duplicate_initial: 'この商品と媒体の初回投稿は登録済みです。投稿履歴を確認してください。',
+      fixture_archived: '過去の模擬検証記録は実運用の履歴から隔離しました。'
     };
     note.textContent = response.outcome === 'saved' ? '保存済みの投稿準備を確認しました。' : reasons[response.reason];
     return true;
@@ -305,7 +387,7 @@ import { personalStorage } from './personal-state.mjs';
         return;
       }
       if (!title.value.trim()) return;
-      if ((productUrl.value || affiliateUrl.value || (reintroOf && !itemKey)) && !approvedLink) {
+      if ((affiliateUrl.value || (reintroOf && !itemKey)) && !approvedLink) {
         note.textContent = 'リンクを保存する場合は、先に商品先を照合してください。';
         return;
       }
@@ -321,7 +403,8 @@ import { personalStorage } from './personal-state.mjs';
       const receipt = await request('/api/personal-ledger', {
         action: 'prepare', source: selectedSource, title: title.value, channel: channel.value,
         ...operation, itemKey, reintroOf, reintroConfirmed: reintroOf !== null,
-        ...(approvedLink ? { target: productUrl.value, affiliate: approvedLink } : {})
+        ...(approvedLink ? { target: productUrl.value, affiliate: approvedLink } :
+          selectedSource === 'yahoo' && !officialProduct.hidden ? { target: productUrl.value } : {})
       });
       if (resolveReceipt(operation, receipt)) await renderLedger();
     } catch {
@@ -330,12 +413,14 @@ import { personalStorage } from './personal-state.mjs';
       saving = false;
     }
   }
-  form.append(button('初稿を作成', () => review(false)), button('編集後を審査', () => review(true)),
-    button('PR付き文章をコピー', copyReviewed), button('リンクを照合', matchLink), button('確認済みリンクをコピー', async () => {
+  evidence.append(button('初稿を作成', () => review(false)), button('編集後を審査', () => review(true)),
+    button('PR付き文章をコピー', copyReviewed));
+  linkDetails.append(button('リンクを照合', matchLink), button('確認済みリンクをコピー', async () => {
       if (!approvedLink) { note.textContent = '先にリンクを照合してください。'; return; }
       try { await navigator.clipboard.writeText(approvedLink); note.textContent = 'リンクをコピーしました。'; }
       catch { note.textContent = 'クリップボードを利用できません。'; }
-    }), button('準備を保存・照会', savePreparation), button('端末の下書きを消去', () => {
+    }));
+  form.append(button('準備を保存・照会', savePreparation), button('端末の下書きを消去', () => {
       if (pendingBlocksChanges()) return;
       try { storage.clearDraft(); } catch { note.textContent = '端末の下書きを消去できません。'; return; }
       approvedText = approvedLink = null;
@@ -347,15 +432,25 @@ import { personalStorage } from './personal-state.mjs';
       itemKey = undefined;
       reintroOf = null;
       title.value = fact.value = edited.value = '';
+      updateProductLinks();
     }));
-  section.append(element('h2', '投稿準備'), form, note, table, resultsForm);
+  for (const [view, , heading] of tools.slice(1)) {
+    const panel = element('section');
+    panel.dataset.personalPanel = view;
+    panel.append(heading, ...(view === 'prepare' ? [form, note] :
+      view === 'history' ? [historyNote, table] : [earningsNote, earnings, resultsForm]));
+    section.append(panel);
+  }
+  navigation.hidden = false;
+  showView('search');
   addEventListener('urenavi-personal-select', event => {
     if (pendingBlocksChanges()) return;
     selectedSource = linkSource.value = event.detail.source;
     yahooHelp.hidden = selectedSource !== 'yahoo';
     productUrl.value = event.detail.productUrl ?? '';
     productUrl.readOnly = Boolean(productUrl.value);
-    affiliateUrl.value = '';
+    affiliateUrl.value = event.detail.affiliateUrl && (selectedSource !== 'yahoo' || info.yahooLink) ?
+      event.detail.affiliateUrl : '';
     setCopyFixture(info.fixture ? event.detail.copyFixtureRef ?? null : null);
     approvedLink = null;
     itemKey = info.fixture ? event.detail.itemKey : undefined;
@@ -366,7 +461,10 @@ import { personalStorage } from './personal-state.mjs';
     confirmed.checked = false;
     approvedText = null;
     persist();
-    section.scrollIntoView();
+    updateProductLinks();
+    linkDetails.open = Boolean(affiliateUrl.value);
+    if (affiliateUrl.value) void matchLink();
+    showView('prepare', true);
   });
   function lockView() {
     revision++;
