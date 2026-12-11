@@ -146,8 +146,8 @@ export async function ledger(request, env, owner, body, url, { fixtureKeys = fal
       if (submittedEpoch !== null && !op(submittedEpoch)) return reply(400);
       const row = await operationRow(db, owner, id);
       if (row && !fixtureKeys && (row.post_id === legacyFixturePost ||
-        /^(?:fixture:|yahoo\/fixture_)/.test(row.item_key ?? '')) && submittedEpoch) {
-        return rejected(id, submittedEpoch, 'fixture_archived', 200);
+        /^(?:fixture:|yahoo\/fixture_)/.test(row.item_key ?? ''))) {
+        return rejected(id, submittedEpoch ?? row.operation_epoch ?? epoch, 'fixture_archived', 200);
       }
       if (row && (!submittedEpoch || !row.operation_epoch || row.operation_epoch === submittedEpoch)) {
         return saved(row, id, row.operation_epoch ?? submittedEpoch ?? epoch);

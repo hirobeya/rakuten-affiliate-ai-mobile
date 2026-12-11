@@ -18,6 +18,7 @@ import { personalStorage } from './personal-state.mjs';
   }
   let approvedText = null;
   let fixtureRef = null;
+  let catalogTitle = null;
   let revision = 0;
   let selectedSource = draft.source || 'rakuten';
   let itemKey = info.fixture ? draft.itemKey : undefined;
@@ -67,7 +68,7 @@ import { personalStorage } from './personal-state.mjs';
   field('媒体', channel, draft.channel);
   const confirmed = document.createElement('input');
   confirmed.type = 'checkbox';
-  field('本人が独自に確認した事実のみ', confirmed, undefined, evidence);
+  field('商品名と事実を公式ページ等で独自に確認した', confirmed, undefined, evidence);
   const officialProduct = element('a', '公式商品ページを開く');
   officialProduct.target = '_blank';
   officialProduct.rel = 'noopener noreferrer';
@@ -114,7 +115,8 @@ import { personalStorage } from './personal-state.mjs';
   function persist() {
     if (fixtureRef) return;
     try {
-      storage.saveDraft({ title: title.value, fact: fact.value, edited: edited.value,
+      storage.saveDraft({ title: catalogTitle === title.value && !confirmed.checked ? undefined : title.value,
+        fact: fact.value, edited: edited.value,
         channel: channel.value, source: selectedSource, itemKey, reintroOf });
     } catch {
       note.textContent = '端末内に下書きを保存できません。';
@@ -315,6 +317,7 @@ import { personalStorage } from './personal-state.mjs';
         approvedLink = null;
         itemKey = post.item_key.startsWith('yahoo-link:') ? undefined : post.item_key;
         reintroOf = post.post_id;
+        catalogTitle = null;
         title.value = post.title;
         channel.value = post.channel;
         fact.value = edited.value = '';
@@ -401,7 +404,9 @@ import { personalStorage } from './personal-state.mjs';
         return;
       }
       const receipt = await request('/api/personal-ledger', {
-        action: 'prepare', source: selectedSource, title: title.value, channel: channel.value,
+        action: 'prepare', source: selectedSource,
+        title: catalogTitle === title.value && !confirmed.checked ? '提供元の商品' : title.value,
+        channel: channel.value,
         ...operation, itemKey, reintroOf, reintroConfirmed: reintroOf !== null,
         ...(approvedLink ? { target: productUrl.value, affiliate: approvedLink } :
           selectedSource === 'yahoo' && !officialProduct.hidden ? { target: productUrl.value } : {})
@@ -431,6 +436,7 @@ import { personalStorage } from './personal-state.mjs';
       productUrl.readOnly = false;
       itemKey = undefined;
       reintroOf = null;
+      catalogTitle = null;
       title.value = fact.value = edited.value = '';
       updateProductLinks();
     }));
@@ -457,6 +463,7 @@ import { personalStorage } from './personal-state.mjs';
     reintroOf = null;
     revision++;
     title.value = event.detail.title;
+    catalogTitle = info.fixture ? null : title.value;
     fact.value = edited.value = '';
     confirmed.checked = false;
     approvedText = null;
