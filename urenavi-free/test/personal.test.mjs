@@ -158,6 +158,36 @@ test('personal search uses the reserved adapter and isolates closed providers', 
   assert.deepEqual(events, ['reserve']);
 });
 
+test('owner Redis diagnostics use isolated reservation keys and never call Yahoo', async () => {
+  const env = { PERSONAL_ORIGIN: origin, URENAVI_FREE_YAHOO_APP_ID: 'fixture',
+    URENAVI_FREE_REDIS_URL: 'https://fixture.upstash.io', URENAVI_FREE_REDIS_TOKEN: 'fixture' };
+  let authorized = false;
+  let calls = 0;
+  let scope;
+  const app = personalWorker({
+    auth: async () => authorized ? owner : null,
+    providerFetch: () => assert.fail('Diagnostic must never call a provider'),
+    redisFetch: async (_, options) => {
+      const args = JSON.parse(options.body);
+      assert.equal(args[0], 'EVAL');
+      scope ??= args[3];
+      assert.equal(args[3], scope);
+      calls++;
+      return Response.json({ result: calls === 1 ? 'send' : calls === 2 ? 1 : 'stopped' });
+    }
+  });
+  const run = options => app.fetch(request('/api/personal-redis-check', options), env);
+  const form = { method: 'POST', headers: { Origin: origin } };
+  assert.equal((await run(form)).status, 401);
+  authorized = true;
+  assert.equal((await run()).status, 200);
+  assert.equal((await run({ method: 'POST', headers: { Origin: 'https://example.com' } })).status, 403);
+  assert.equal(calls, 0);
+  assert.deepEqual(await (await run(form)).json(), { yahooConfigured: true, reservation: 'completed' });
+  assert.deepEqual(await (await run(form)).json(), { yahooConfigured: true, reservation: 'closed' });
+  assert.equal(calls, 3);
+});
+
 test('fixture uses both existing provider adapters and disabled runtime never calls a product API', async () => {
   assert.equal((await fixtureCatalog('rakuten', { mode: 'ranking' })).products.length, 3);
   assert.equal((await fixtureCatalog('yahoo', { mode: 'trend' })).products.length, 3);

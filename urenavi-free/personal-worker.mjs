@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { authenticate, githubConfigured, githubLogin } from './personal/auth.mjs';
 import { fixtureCatalog, release, reservedCatalog, resolveCopySource } from './personal/providers.mjs';
 import { copyResult } from './personal/copy.mjs';
-import { activeGrant, redisCommand } from './personal/reservation.mjs';
+import { activeGrant, redisCommand, withReservation } from './personal/reservation.mjs';
 import { ledger, officialLink } from './personal/ledger.mjs';
 
 const privateHeaders = {
@@ -64,6 +64,27 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             { status: 401, headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
         }
         return json({ message: '本人認証が必要です。' }, 401);
+      }
+      if (url.pathname === '/api/personal-redis-check') {
+        if (request.method === 'GET') {
+          return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><title>予約台帳の確認</title><form method="post"><button>予約台帳を確認</button></form></html>',
+            { headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
+        }
+        if (request.method !== 'POST') return json({}, 405);
+        if (request.headers.get('Origin') !== url.origin) return json({}, 403);
+        const yahooConfigured = Boolean(env.URENAVI_FREE_YAHOO_APP_ID);
+        try {
+          const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, redisFetch);
+          const date = new Date();
+          const start = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000;
+          const end = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1) / 1000;
+          // A dedicated diagnostic quota and keyspace keep the actual provider reservations untouched.
+          const result = await withReservation({ unit: 'redis-check:' + url.origin, start, end, remaining: 1,
+            operation: 'reserve-and-settle', command, send: async () => true });
+          return json({ yahooConfigured, reservation: result.state }, result.state === 'completed' ? 200 : 503);
+        } catch {
+          return json({ yahooConfigured, reservation: 'closed' }, 503);
+        }
       }
       let body;
       if (request.method === 'POST') {
