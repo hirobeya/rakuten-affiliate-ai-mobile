@@ -108,6 +108,50 @@ test('GitHub OAuth proves the one owner before serving assets or API and binds s
   assert.match(logout.headers.getSetCookie()[0], /^__Host-urenavi-session=;.*Max-Age=0/);
 });
 
+test('personal search uses the reserved adapter and isolates closed providers', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const grant = { unit: 'fixture-yahoo', start: now - 1, end: now + 120, remaining: 5 };
+  const env = { PERSONAL_ORIGIN: origin, URENAVI_FREE_YAHOO_TERMS_CONFIRMED: 'true',
+    URENAVI_FREE_YAHOO_APP_ID: 'fixture', URENAVI_FREE_REDIS_URL: 'https://fixture.upstash.io',
+    URENAVI_FREE_REDIS_TOKEN: 'fixture' };
+  const events = [];
+  let reserveResult = 'send';
+  let upstreamStatus = 200;
+  const app = personalWorker({
+    auth: async () => owner,
+    catalogPolicy: { rakuten: { live: false }, yahoo: { live: true, grant } },
+    redisFetch: async (_, options) => {
+      assert.equal(options.redirect, 'manual');
+      const label = JSON.parse(options.body)[1].includes('EXPIREAT') ? 'reserve' : 'settle';
+      events.push(label);
+      return Response.json({ result: label === 'reserve' ? reserveResult : 1 });
+    },
+    providerFetch: async (_, options) => {
+      assert.equal(options.redirect, 'manual');
+      events.push('provider');
+      return Response.json({ hits: [{ code: 'shop_umbrella', name: '傘', price: 900,
+        url: 'https://store.shopping.yahoo.co.jp/shop/umbrella.html' }] }, { status: upstreamStatus });
+    }
+  });
+  const get = (path, site = 'same-origin', bindings = env) =>
+    app.fetch(request(path, { headers: { 'Sec-Fetch-Site': site } }), bindings);
+  const path = '/api/yahoo?mode=search&keyword=傘';
+  assert.deepEqual(await (await get('/api/catalog?mode=capabilities')).json(), { rakuten: false, yahoo: true, rising: false });
+  assert.equal((await get('/api/catalog?keyword=傘')).status, 503);
+  assert.equal((await get(path, 'cross-site')).status, 403);
+  assert.equal((await get(path, 'same-origin', { ...env, URENAVI_FREE_REDIS_TOKEN: '' })).status, 503);
+  assert.equal((await get(path + '&keyword=靴')).status, 400);
+  assert.deepEqual(events, []);
+  assert.equal((await (await get(path)).json()).products.length, 1);
+  assert.deepEqual(events.splice(0), ['reserve', 'provider', 'settle']);
+  upstreamStatus = 429;
+  assert.equal((await get(path)).status, 503);
+  assert.deepEqual(events.splice(0), ['reserve', 'provider']);
+  reserveResult = 'stopped';
+  assert.equal((await get(path)).status, 503);
+  assert.deepEqual(events, ['reserve']);
+});
+
 test('fixture uses both existing provider adapters and disabled runtime never calls a product API', async () => {
   assert.equal((await fixtureCatalog('rakuten', { mode: 'ranking' })).products.length, 3);
   assert.equal((await fixtureCatalog('yahoo', { mode: 'trend' })).products.length, 3);

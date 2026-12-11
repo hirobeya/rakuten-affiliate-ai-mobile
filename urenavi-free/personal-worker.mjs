@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { authenticate, githubConfigured, githubLogin } from './personal/auth.mjs';
-import { fixtureCatalog, release, resolveCopySource } from './personal/providers.mjs';
+import { fixtureCatalog, release, reservedCatalog, resolveCopySource } from './personal/providers.mjs';
 import { copyResult } from './personal/copy.mjs';
+import { activeGrant, redisCommand } from './personal/reservation.mjs';
 import { ledger, officialLink } from './personal/ledger.mjs';
 
 const privateHeaders = {
@@ -40,7 +41,12 @@ async function jsonBody(request) {
   }
 }
 
-export function personalWorker({ auth = authenticate, oauthFetch = fetch } = {}) {
+export function personalWorker({ auth = authenticate, oauthFetch = fetch,
+  catalogPolicy = release, providerFetch = fetch, redisFetch = fetch } = {}) {
+  const approvedGrant = provider => {
+    const entry = catalogPolicy[provider];
+    return entry?.live === true && activeGrant(entry.grant) ? entry.grant : null;
+  };
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -94,12 +100,29 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch } = {})
         if (url.pathname === '/api/catalog' || url.pathname === '/api/yahoo') {
           if (request.method !== 'GET') return json({}, 405);
           const fixture = env.PERSONAL_FIXTURES === 'true';
-          if (url.searchParams.get('mode') === 'capabilities') return json({ rakuten: fixture, yahoo: fixture, rising: false });
-          if (!fixture) return json({ message: '商品APIの実通信は停止中です。' }, 503);
           const params = Object.fromEntries(url.searchParams);
           if (Object.keys(params).length !== url.searchParams.size) return json({}, 400);
-          const data = await fixtureCatalog(url.pathname === '/api/catalog' ? 'rakuten' : 'yahoo', params);
-          return data ? json(data) : json({ message: '検索条件を確認してください。' }, 400);
+          const hasRedis = Boolean(env.URENAVI_FREE_REDIS_URL && env.URENAVI_FREE_REDIS_TOKEN);
+          if (params.mode === 'capabilities') return json({
+            rakuten: fixture || Boolean(hasRedis && approvedGrant('rakuten')),
+            yahoo: fixture || Boolean(hasRedis && approvedGrant('yahoo')),
+            rising: false
+          });
+          const provider = url.pathname === '/api/catalog' ? 'rakuten' : 'yahoo';
+          if (fixture) {
+            const data = await fixtureCatalog(provider, params);
+            return data ? json(data) : json({ message: '検索条件を確認してください。' }, 400);
+          }
+          const grant = approvedGrant(provider);
+          if (!grant || !hasRedis) return json({ message: '商品APIの実通信は停止中です。' }, 503);
+          if (request.headers.get('Sec-Fetch-Site') !== 'same-origin') return json({}, 403);
+          const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, redisFetch);
+          const result = await reservedCatalog(provider, params, env, grant, command, providerFetch, catalogPolicy);
+          if (result.state === 'completed') return json(result.result);
+          if (result.state === 'invalid') return json({ message: '検索条件を確認してください。' }, 400);
+          return json({ message: result.state === 'unconfirmed'
+            ? '通信結果を確認できないため停止しました。自動再送は行いません。'
+            : '通信を予約できませんでした。' }, 503);
         }
         if (!['GET', 'HEAD'].includes(request.method) ||
             !['/', '/index.html', '/style.css', '/app.js', '/personal.js', '/personal-state.mjs', '/personal.css'].includes(url.pathname)) return json({}, 404);

@@ -29,7 +29,7 @@ export function redisCommand(rawUrl, token, send = fetch) {
       endpoint.hash || endpoint.port || !token) throw new Error('Invalid isolated Redis configuration');
   return async (script, keys, args) => {
     const response = await send(endpoint, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(2500),
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(2500),
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify(['EVAL', script, keys.length, ...keys, ...args])
     });
@@ -40,11 +40,15 @@ export function redisCommand(rawUrl, token, send = fetch) {
   };
 }
 
+export function activeGrant({ unit, start, end, remaining } = {}, now = Date.now()) {
+  const time = Math.floor(now / 1000);
+  return typeof unit === 'string' && Boolean(unit) &&
+    [start, end, remaining].every(Number.isSafeInteger) && start <= time && end > time && remaining > 0;
+}
+
 // Each grant is scoped to the measured quota unit and remaining allowance for the current window.
 export async function withReservation({ unit, start, end, remaining, operation, command, send, now = Date.now() }) {
-  const time = Math.floor(now / 1000);
-  if (typeof unit !== 'string' || !unit || typeof operation !== 'string' || !operation ||
-      ![start, end, remaining].every(Number.isSafeInteger) || start > time || end <= time || remaining < 1) {
+  if (!activeGrant({ unit, start, end, remaining }, now) || typeof operation !== 'string' || !operation) {
     return { state: 'closed' };
   }
   const scope = 'urenavi:personal:v1:' + hash(unit);
