@@ -532,7 +532,7 @@ test('owner usage observation matches Redis endpoint and rejects uncertain or pa
   const send = async (url, options) => {
     calls++;
     assert.equal(options.method, 'GET');
-    assert.equal(options.redirect, 'error');
+    assert.equal(options.redirect, 'manual');
     assert.equal(options.headers.Authorization, 'Basic ' + btoa('fixture@example.invalid:fixture-key'));
     assert.ok(url.startsWith('https://api.upstash.com/v2/redis/'));
     return Response.json(url.endsWith('/databases') ? [db] : { total_monthly_requests: 123 });
