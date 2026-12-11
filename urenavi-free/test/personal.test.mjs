@@ -180,7 +180,9 @@ test('owner Redis diagnostics use isolated reservation keys and never call Yahoo
   const form = { method: 'POST', headers: { Origin: origin } };
   assert.equal((await run(form)).status, 401);
   authorized = true;
-  assert.equal((await run()).status, 200);
+  const page = await run();
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('Referrer-Policy'), 'same-origin');
   assert.equal((await run({ method: 'POST', headers: { Origin: 'https://example.com' } })).status, 403);
   assert.equal(calls, 0);
   assert.deepEqual(await (await run(form)).json(), { yahooConfigured: true, reservation: 'completed' });

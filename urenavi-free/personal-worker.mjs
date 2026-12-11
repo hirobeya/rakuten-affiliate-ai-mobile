@@ -68,7 +68,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
       if (url.pathname === '/api/personal-redis-check') {
         if (request.method === 'GET') {
           return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><title>予約台帳の確認</title><form method="post"><button>予約台帳を確認</button></form></html>',
-            { headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
+            { headers: { ...privateHeaders, 'Referrer-Policy': 'same-origin', 'Content-Type': 'text/html; charset=utf-8' } });
         }
         if (request.method !== 'POST') return json({}, 405);
         if (request.headers.get('Origin') !== url.origin) return json({}, 403);
