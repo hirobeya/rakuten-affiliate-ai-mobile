@@ -72,10 +72,10 @@ import { personalStorage } from './personal-state.mjs';
   const officialProduct = element('a', '公式商品ページを開く');
   officialProduct.target = '_blank';
   officialProduct.rel = 'noopener noreferrer';
-  const linkUnavailable = element('p', 'Yahoo!のリンク照合は、本人の提携情報が設定されてから利用できます。', 'meta');
+  const linkUnavailable = element('p', 'Yahoo!のリンク照合は、登録済みInstagramの提携設定後に利用できます。', 'meta');
   function updateProductLinks() {
     yahooHelp.hidden = selectedSource !== 'yahoo';
-    linkUnavailable.hidden = selectedSource !== 'yahoo' || info.yahooLink;
+    linkUnavailable.hidden = selectedSource !== 'yahoo' || (info.yahooLink && channel.value === info.approvedMedium);
     linkDetails.hidden = !linkUnavailable.hidden;
     officialProduct.hidden = true;
     officialProduct.removeAttribute('href');
@@ -267,7 +267,11 @@ import { personalStorage } from './personal-state.mjs';
       if (event.target === linkSource || event.target === channel) approvedLink = null;
     }
     syncCombined();
-    if (name === 'change' && event.target === channel && productUrl.readOnly) void generateCard();
+    if (name === 'change' && event.target === channel) {
+      updateProductLinks();
+      if (productUrl.readOnly) void generateCard();
+      if (affiliateUrl.value && !linkDetails.hidden) void matchLink();
+    }
     persist();
   });
   async function matchLink() {
@@ -461,7 +465,7 @@ import { personalStorage } from './personal-state.mjs';
         return;
       }
       if (!title.value.trim()) return;
-      if ((affiliateUrl.value || (reintroOf && !itemKey)) && !approvedLink) {
+      if (((!linkDetails.hidden && affiliateUrl.value) || (reintroOf && !itemKey)) && !approvedLink) {
         note.textContent = 'リンクを保存する場合は、先に商品先を照合してください。';
         return;
       }

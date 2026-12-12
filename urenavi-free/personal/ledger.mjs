@@ -53,7 +53,7 @@ export function officialLink(source, item, supplied, env = {}) {
 
 export function yahooReferralSettings(env) {
   if (env.PERSONAL_YAHOO_VALUECOMMERCE_APPROVED !== 'true' ||
-      !['threads','instagram'].includes(env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL)) return null;
+      env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL !== 'instagram') return null;
   const sid = env.PERSONAL_YAHOO_VALUECOMMERCE_SID;
   const pid = env.PERSONAL_YAHOO_VALUECOMMERCE_PID;
   return typeof sid === 'string' && /^\d+$/.test(sid) &&

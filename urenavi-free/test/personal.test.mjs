@@ -359,12 +359,12 @@ test('selected fixture passes only the server reference for that provider to inp
 test('Yahoo link verification is shared with the ledger and keys duplicates to the product', async () => {
   const epoch = randomUUID();
   const env = { PERSONAL_ORIGIN: origin, PERSONAL_DB: fixtureDb(), PERSONAL_LEDGER_EPOCH: epoch,
-    PERSONAL_LEDGER_WRITES: 'true', PERSONAL_YAHOO_VALUECOMMERCE_APPROVED:'true', PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL:'threads', PERSONAL_YAHOO_VALUECOMMERCE_SID: '12345', PERSONAL_YAHOO_VALUECOMMERCE_PID: '98765' };
+    PERSONAL_LEDGER_WRITES: 'true', PERSONAL_YAHOO_VALUECOMMERCE_APPROVED:'true', PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL:'instagram', PERSONAL_YAHOO_VALUECOMMERCE_SID: '12345', PERSONAL_YAHOO_VALUECOMMERCE_PID: '98765' };
   const app = personalWorker({ auth: async () => owner });
   const target = 'https://store.shopping.yahoo.co.jp/test/test-item.html';
   const affiliate = 'https://ck.jp.ap.valuecommerce.com/servlet/referral?sid=12345&pid=98765&vc_url=' +
     encodeURIComponent(target);
-  const body = { source: 'yahoo', channel:'threads', target, affiliate };
+  const body = { source: 'yahoo', channel:'instagram', target, affiliate };
   async function post(route, payload, bindings = env) {
     return app.fetch(request(route, { method: 'POST',
       headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }), bindings);
@@ -379,8 +379,8 @@ test('Yahoo link verification is shared with the ledger and keys duplicates to t
     assert.equal((await post(match, { ...body, affiliate: invalid })).status, 400);
   }
   const prepare = { ...body, action: 'prepare', epoch, title: '模擬商品',
-    channel: 'threads', operationId: randomUUID() };
-  assert.equal((await post(match, {...body, channel:'instagram'})).status,400);
+    channel: 'instagram', operationId: randomUUID() };
+  assert.equal((await post(match, {...body, channel:'threads'})).status,400);
   assert.equal((await post(match, body, {...env, PERSONAL_YAHOO_VALUECOMMERCE_APPROVED:'false'})).status,400);
   const first = await post(endpoint, prepare);
   assert.equal(first.status, 201);
@@ -419,6 +419,7 @@ test('Yahoo search requests and accepts ValueCommerce referrals only for approve
   assert.equal((await run(env, target)).result.products[0].affiliateUrl, null);
   assert.equal(sent.searchParams.has('affiliate_id'), false);
   const approved = { ...env, PERSONAL_YAHOO_VALUECOMMERCE_APPROVED: 'true', PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL:'instagram' };
+  assert.equal(yahooReferrals({...approved, PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL:"threads"}), null);
   assert.equal((await run(approved, url)).result.products[0].affiliateUrl, url);
   assert.equal(sent.searchParams.get('affiliate_type'), 'vc');
   assert.equal(sent.searchParams.get('affiliate_id'), yahooReferrals(approved).id);
