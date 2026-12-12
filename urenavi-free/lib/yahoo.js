@@ -121,7 +121,14 @@ function normalizeDetail(body, code) {
   return [item];
 }
 
-function createYahoo(env, send = fetch) {
+function normalizeSearchHit(hit, referrals) {
+  const referral = referrals?.resolve(hit?.url);
+  if (!referral) return normalize(hit);
+  const product = normalize({ ...hit, url: referral.target });
+  return product && { ...product, affiliateUrl: referral.link };
+}
+
+function createYahoo(env, send = fetch, referrals = null) {
   if (env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED !== 'true' || !env.URENAVI_FREE_YAHOO_APP_ID) return null;
   return {
     async search(query) {
@@ -134,6 +141,10 @@ function createYahoo(env, send = fetch) {
       } else if (query.mode === 'trend') {
         url.searchParams.set('limit', '20');
       } else {
+        if (referrals) {
+          url.searchParams.set('affiliate_type', 'vc');
+          url.searchParams.set('affiliate_id', referrals.id);
+        }
         url.searchParams.set('query', query.keyword);
         url.searchParams.set('results', '20');
         if (query.minPrice) url.searchParams.set('price_from', query.minPrice);
@@ -166,7 +177,7 @@ function createYahoo(env, send = fetch) {
       const entries = query.mode === 'trend' ? trend?.ranking_data : data?.hits;
       if (!Array.isArray(entries)) throw new Error('YAHOO_INVALID_RESPONSE');
       const valid = entries.slice(0, 20).map(entry => ({
-        entry, product: (query.mode === 'trend' ? normalizeTrend : normalize)(entry)
+        entry, product: query.mode === 'trend' ? normalizeTrend(entry) : normalizeSearchHit(entry, referrals)
       })).filter(item => item.product);
       if (entries.length && !valid.length) throw new Error('YAHOO_INVALID_RESPONSE');
       const products = valid.filter(({ entry }) => query.mode === 'trend' || matchesYahooProduct(entry, query.keyword)).map(({ product }) => product);

@@ -1,0 +1,23 @@
+#personal-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem; margin-block: .65rem; }
+#personal-nav button { min-width: 0; padding-inline: .2rem; line-height: 1.2; }
+#personal-nav[hidden], #personal-section[hidden], #personal-section [hidden] { display: none !important; }
+body[data-personal-view="search"] #personal-section,
+body[data-personal-view]:not([data-personal-view="search"]) :is(.sticky-search, #compare-bar, main > section:not(#personal-section)) {
+  display: none !important;
+}
+body:not([data-personal-view="prepare"]) [data-personal-panel="prepare"],
+body:not([data-personal-view="history"]) [data-personal-panel="history"],
+body:not([data-personal-view="earnings"]) [data-personal-panel="earnings"] { display: none; }
+#personal-section { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+#personal-section :is(form, label, details, [data-personal-panel]) { min-width: 0; max-width: 100%; }
+#personal-section :is(form, label) { display: grid; grid-template-columns: minmax(0, 1fr); gap: .55rem; }
+#personal-section form { gap: .8rem; }
+#personal-section :is(input:not([type="checkbox"]), select, textarea) {
+  display: block; width: 100%; min-width: 0; max-width: 100%; font-size: 16px; box-sizing: border-box;
+}
+#personal-section input[type="month"] { appearance: none; -webkit-appearance: none; }
+#personal-section textarea { min-height: 5rem; resize: vertical; font-family: inherit; }
+#personal-section details { padding: .7rem; border: 1px solid var(--line); border-radius: .65rem; }
+#personal-section summary { cursor: pointer; font-weight: 600; }
+#personal-section details :is(label, button), #personal-section p button { margin-block-start: .5rem; }
+#personal-section button { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

@@ -1,0 +1,239 @@
+import { editorialProducts } from './personal/editorial.mjs';
+import { createHash } from 'node:crypto';
+import { authenticate, githubConfigured, githubLogin } from './personal/auth.mjs';
+import { fixtureCatalog, release, reservedCatalog, resolveCopySource } from './personal/providers.mjs';
+import { copyResult } from './personal/copy.mjs';
+import { activeGrant, redisCommand, withReservation } from './personal/reservation.mjs';
+import { ledger, officialLink, yahooReferralSettings } from './personal/ledger.mjs';
+
+const privateHeaders = {
+  'Cache-Control': 'no-store',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://item-shopping.c.yimg.jp; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+};
+
+const json = (data, status = 200) => Response.json(data, { status, headers: { ...privateHeaders, 'Content-Type': 'application/json; charset=utf-8' } });
+
+async function jsonBody(request) {
+  if (request.headers.get('content-type')?.split(';')[0] !== 'application/json' || !request.body) return null;
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let size = 0;
+  let value = '';
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > 16000) {
+        await reader.cancel();
+        return null;
+      }
+      value += decoder.decode(part.value, { stream: true });
+    }
+    const parsed = JSON.parse(value + decoder.decode());
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+// Read-only account statistics; never return credentials or database metadata to the client.
+export async function personalUsage(env, send = fetch) {
+  const key = env.PERSONAL_UPSTASH_API_KEY;
+  const email = env.PERSONAL_UPSTASH_EMAIL;
+  if (typeof key !== 'string' || !key || typeof email !== 'string' || !/^[^\s:@]+@[^\s:@]+$/.test(email)) return { state: 'configuration_required' };
+  let stage = 'configuration';
+  let upstreamStatus;
+  try {
+    const target = new URL(env.URENAVI_FREE_REDIS_URL);
+    if (target.protocol !== 'https:' || !/^[a-z0-9-]+\.upstash\.io$/.test(target.hostname) || target.pathname !== '/' || target.search || target.hash || target.username || target.password || target.port) return { state: 'configuration_required' };
+    const headers = { Authorization: 'Basic ' + btoa(email + ':' + key), Accept: 'application/json' };
+    const get = async path => {
+      const response = await send('https://api.upstash.com/v2/redis/' + path, { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      upstreamStatus = response.status;
+      if (!response.ok) throw new Error('Usage unavailable');
+      return response.json();
+    };
+    stage = 'database_list';
+    const databases = await get('databases');
+    if (!Array.isArray(databases)) return { state: 'unconfirmed', stage: 'database_list_schema' };
+    const matches = databases.filter(db => db.endpoint === target.hostname || db.endpoint === target.hostname.slice(0, -'.upstash.io'.length));
+    if (matches.length !== 1) return { state: 'unconfirmed', stage: 'database_match' };
+    const db = matches[0];
+    if (typeof db.database_id !== 'string' || !/^[a-f0-9-]{36}$/i.test(db.database_id) || db.state !== 'active' || (db.type !== 'free' && db.database_type !== 'free') || (db.type !== undefined && db.type !== 'free') || (db.database_type !== undefined && db.database_type !== 'free') || db.auto_upgrade !== false) return { state: 'plan_unconfirmed' };
+    stage = 'database_stats';
+    const stats = await get('stats/' + db.database_id);
+    const used = stats?.total_monthly_requests;
+    const limit = db.db_request_limit;
+    if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(limit) || limit <= 0) return { state: 'unconfirmed', stage: 'usage_schema' };
+    return { state: 'observed', monthlyRequests: used, reportedLimit: limit, observedAt: new Date().toISOString() };
+  } catch { return { state: 'unconfirmed', stage, ...(Number.isInteger(upstreamStatus) ? { upstreamStatus } : {}) }; }
+}
+
+export function personalWorker({ auth = authenticate, oauthFetch = fetch,
+  catalogPolicy = release, providerFetch = fetch, redisFetch = fetch, usageFetch = fetch } = {}) {
+  const liveMode = env => env.PERSONAL_FIXTURES !== 'true' &&
+    env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED === 'true' &&
+    Boolean(env.URENAVI_FREE_YAHOO_APP_ID) && catalogPolicy === release;
+  const approvedGrant = (provider, env) => {
+    if (provider === 'yahoo' && liveMode(env)) {
+      const start = Math.floor(Date.now() / 60000) * 60;
+      return { unit: 'yahoo-personal-first-probe:' + createHash('sha256').update(env.URENAVI_FREE_YAHOO_APP_ID).digest('hex'),
+        start, end: start + 60, remaining: 30 };
+    }
+    const entry = catalogPolicy[provider];
+    return entry?.live === true && activeGrant(entry.grant) ? entry.grant : null;
+  };
+  return {
+    async fetch(request, env) {
+      const url = new URL(request.url);
+      if (url.protocol !== 'https:' || url.origin !== env.PERSONAL_ORIGIN ||
+          !/^urenavi-personal\.[a-z0-9-]+\.workers\.dev$/.test(url.hostname)) {
+        return json({}, 404);
+      }
+      if (['/auth/github', '/auth/github/callback', '/auth/logout'].includes(url.pathname)) {
+        return githubLogin(request, env, privateHeaders, oauthFetch);
+      }
+      const owner = await auth(request, env);
+      if (!owner) {
+        if (request.method === 'GET' && url.pathname === '/' && githubConfigured(env)) {
+          return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ウレナビ</title><main><h1>ウレナビ</h1><p><a href="/auth/github">GitHubでログイン</a></p></main></html>',
+            { status: 401, headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
+        }
+        return json({ message: '本人認証が必要です。' }, 401);
+      }
+      if (url.pathname === '/api/personal-usage') {
+        if (request.method !== 'GET') return json({}, 405);
+        const result = await personalUsage(env, usageFetch);
+        return json(result, result.state === 'observed' ? 200 : 503);
+      }
+      if (url.pathname === '/api/personal-redis-check') {
+        if (request.method === 'GET') {
+          return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><title>予約台帳の確認</title><form method="post"><button>予約台帳を確認</button></form></html>',
+            { headers: { ...privateHeaders, 'Referrer-Policy': 'same-origin', 'Content-Type': 'text/html; charset=utf-8' } });
+        }
+        if (request.method !== 'POST') return json({}, 405);
+        if (request.headers.get('Origin') !== url.origin) return json({}, 403);
+        const yahooConfigured = Boolean(env.URENAVI_FREE_YAHOO_APP_ID);
+        try {
+          let redisStatus;
+          const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, async (endpoint, options) => {
+            const response = await redisFetch(endpoint, options);
+            redisStatus = response.status;
+            return response;
+          });
+          const date = new Date();
+          const start = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000;
+          const end = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1) / 1000;
+          // A dedicated diagnostic quota and keyspace keep the actual provider reservations untouched.
+          const result = await withReservation({ unit: 'redis-check:' + url.origin, start, end, remaining: 1,
+            operation: 'reserve-and-settle', command, send: async () => true });
+          return json({ yahooConfigured, reservation: result.state, redisStatus }, result.state === 'completed' ? 200 : 503);
+        } catch {
+          return json({ yahooConfigured, reservation: 'closed' }, 503);
+        }
+      }
+      let body;
+      if (request.method === 'POST') {
+        if (request.headers.get('Origin') !== url.origin) return json({}, 403);
+        body = await jsonBody(request);
+        if (!body) return json({}, 400);
+      }
+      try {
+        if (url.pathname === '/api/personal-status' && request.method === 'GET') {
+          return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: liveMode(env) ? { ...release, yahoo: { status: '実検索有効', live: true } } : release,
+            editorial: env.PERSONAL_FIXTURES === 'false' ? editorialProducts() : [],
+            yahooLink: Boolean(yahooReferralSettings(env)),
+            approvedMedium: yahooReferralSettings(env)
+              ? env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL : null,
+            version: env.WORKER_VERSION?.id ?? null,
+            sha: env.WORKER_VERSION?.tag ?? null });
+        }
+        if (url.pathname === '/api/personal-copy' && request.method === 'POST') {
+          const source = resolveCopySource(body, env);
+          const output = copyResult(body, source);
+          const reviewKey = output?.text ? createHash('sha256').update(JSON.stringify([
+            owner, source.provider, source.origin, source.target, source.title, source.fact, body.channel, output.text
+          ])).digest('hex') : null;
+          if (body.action === 'copy') {
+            return reviewKey && body.reviewKey === reviewKey ? json({ text: output.text }) :
+              json({ message: '本文・媒体の審査結果を確認してください。' }, 409);
+          }
+          return output ? json({ ...output, reviewKey }) : json({ message: '許可された入力と媒体を確認してください。' }, 400);
+        }
+        if (url.pathname === '/api/personal-link' && request.method === 'POST') {
+          if (body.source === 'yahoo' && body.channel !== env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL) return json({}, 400);
+          const link = officialLink(body.source, body.target, body.affiliate, env);
+          return link ? json({ link }) : json({ message: '公式リンクの商品先を確認できません。' }, 400);
+        }
+        if (url.pathname === '/api/personal-ledger') {
+          const fixture = env.PERSONAL_FIXTURES === 'true';
+          const ledgerOwner = fixture ? owner + ':fixture' : owner;
+          const result = await ledger(request, env, ledgerOwner, body, url, { fixtureKeys: fixture });
+          return json(result.data, result.status);
+        }
+        if (url.pathname === '/api/catalog' || url.pathname === '/api/yahoo') {
+          if (request.method !== 'GET') return json({}, 405);
+          const fixture = env.PERSONAL_FIXTURES === 'true';
+          const params = Object.fromEntries(url.searchParams);
+          if (Object.keys(params).length !== url.searchParams.size) return json({}, 400);
+          const hasRedis = Boolean(env.URENAVI_FREE_REDIS_URL && env.URENAVI_FREE_REDIS_TOKEN);
+          if (params.mode === 'capabilities') return json({
+            rakuten: fixture || Boolean(hasRedis && approvedGrant('rakuten', env)),
+            yahoo: fixture || Boolean(hasRedis && approvedGrant('yahoo', env)),
+            rising: false
+          });
+          const provider = url.pathname === '/api/catalog' ? 'rakuten' : 'yahoo';
+          if (fixture) {
+            const data = await fixtureCatalog(provider, params);
+            return data ? json(data) : json({ message: '検索条件を確認してください。' }, 400);
+          }
+          const grant = approvedGrant(provider, env);
+          if (!grant || !hasRedis) return json({ message: '商品APIの実通信は停止中です。' }, 503);
+          if (request.headers.get('Sec-Fetch-Site') !== 'same-origin') return json({}, 403);
+          const usage = await personalUsage(env, usageFetch);
+          // This observation is a necessary condition, not a reservation of shared capacity.
+          // Redis's own quota enforcement and the provider grant remain independent gates.
+          if (usage.state !== 'observed' || usage.monthlyRequests >= usage.reportedLimit) {
+            return json({ message: '予約台帳の無料枠を確認できないため停止しました。' }, 503);
+          }
+          const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, redisFetch);
+          const policy = liveMode(env) && provider === 'yahoo' ? { yahoo: { live: true } } : catalogPolicy;
+          const result = await reservedCatalog(provider, params, env, grant, command, providerFetch, policy);
+          if (result.state === 'completed') return json(result.result);
+          if (result.state === 'invalid') return json({ message: '検索条件を確認してください。' }, 400);
+          return json({ message: result.state === 'unconfirmed'
+            ? '通信結果を確認できないため停止しました。自動再送は行いません。'
+            : '通信を予約できませんでした。' }, 503);
+        }
+        if (!['GET', 'HEAD'].includes(request.method) ||
+            !['/', '/index.html', '/style.css', '/app.js', '/personal.js', '/personal-state.mjs', '/personal.css'].includes(url.pathname)) return json({}, 404);
+        const asset = await env.ASSETS.fetch(request);
+        const headers = new Headers(asset.headers);
+        for (const [name, value] of Object.entries(privateHeaders)) headers.set(name, value);
+        if ((url.pathname === '/' || url.pathname === '/index.html') && asset.ok && request.method === 'GET') {
+          const page = (await asset.text())
+            .replace('無料・ログイン不要', '本人専用')
+            .replace('<body>', '<body data-personal-view="search" data-personal-fixture="' + (env.PERSONAL_FIXTURES === 'true') + '">')
+            .replace('</header>', '</header><nav id="personal-nav" class="wrap" aria-label="ウレナビの操作" hidden></nav>')
+            .replace('</head>', '<link rel="stylesheet" href="/personal.css"><script src="/personal.js" type="module"></script></head>')
+            .replace('<button type="button" id="favorites">', '<button type="button" data-mode="trend" data-provider="yahoo">Yahoo!高評価トレンド</button><button type="button" id="favorites">')
+            .replace('検索と購入導線の改善のため、表示した商品詳細と購入リンクのクリックを集計します。集計ではIPアドレスから生成した識別子を一時的に使用します。お気に入りはこの端末に保存されます。', 'お気に入りはこの端末に保存されます。')
+            .replace('</main>', '<section id="personal-section" class="themes" aria-label="投稿準備"></section><form action="/auth/logout" method="post"><button type="submit">ログアウト</button></form></main>');
+          for (const name of ['Content-Length', 'Content-Encoding', 'ETag']) headers.delete(name);
+          return new Response(page, { status: asset.status, headers });
+        }
+        return new Response(asset.body, { status: asset.status, headers });
+      } catch {
+        return json({ message: '処理結果を確認できません。自動再送は行いません。' }, 503);
+      }
+    }
+  };
+}
+
+export default personalWorker();

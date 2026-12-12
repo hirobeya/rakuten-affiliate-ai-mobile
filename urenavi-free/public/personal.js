@@ -1,0 +1,585 @@
+import { personalStorage } from './personal-state.mjs';
+
+(async () => {
+  const section = find('personal-section');
+  if (!section) return;
+  const info = await fetch('/api/personal-status').then(response => response.json()).catch(() => null);
+  if (!info?.owner) return;
+  if (info.fixture) section.before(element('p', '隔離検証用の模擬商品です。価格・順位・リンクは実データではありません。', 'meta'));
+  else if (!Object.values(info.release ?? {}).some(provider => provider.live)) {
+    section.before(element('p', '提供元の実通信は停止中です。', 'meta'));
+  }
+
+  const storage = personalStorage(localStorage, info.fixture ? info.owner + ':fixture' : info.owner);
+  let draft;
+  try { draft = storage.loadDraft(); } catch {
+    section.append(element('p', '端末の保存状態を確認できません。投稿準備を停止しました。'));
+    return;
+  }
+  let approvedText = null;
+  let fixtureRef = null;
+  let catalogTitle = null;
+  let revision = 0;
+  let selectedSource = draft.source || 'rakuten';
+  let itemKey = info.fixture ? draft.itemKey : undefined;
+  let reintroOf = itemKey ? draft.reintroOf ?? null : null;
+  if (!draft.channel) draft.channel = 'room';
+  const note = element('p', '');
+  note.role = 'status';
+  const form = document.createElement('form');
+  const evidence = element('details');
+  evidence.append(element('summary', '本人確認メモで紹介文を作る'));
+  evidence.append(element('p', '商品ページで確認した特徴を短く入力してください。商品APIの情報を使う自動生成は利用できません。', 'meta'));
+  const linkDetails = element('details');
+  linkDetails.append(element('summary', '発行済みリンクを照合する'));
+  function field(label, control, initial, container = form) {
+    const wrapper = element('label', label);
+    if (initial !== undefined) control.value = initial;
+    wrapper.append(control);
+    container.append(wrapper);
+    return control;
+  }
+  const title = field('商品名', document.createElement('input'), draft.title);
+  title.maxLength = 120;
+  const fact = field('本人が確認した商品事実', document.createElement('textarea'), draft.fact, evidence);
+  fact.maxLength = 600;
+  const edited = field('本人編集', document.createElement('textarea'), draft.edited, evidence);
+  edited.maxLength = 600;
+  const linkSource = document.createElement('select');
+  for (const [value, label] of [['rakuten', '楽天市場'], ['yahoo', 'Yahoo!']]) {
+    const option = element('option', label);
+    option.value = value;
+    linkSource.append(option);
+  }
+  field('商品の提供元', linkSource, selectedSource);
+  const productUrl = field('商品の公式ページURL', document.createElement('input'), undefined, linkDetails);
+  const affiliateUrl = field('公式発行のアフィリエイトURL', document.createElement('input'), undefined, linkDetails);
+  for (const input of [productUrl, affiliateUrl]) {
+    input.type = 'url';
+    input.maxLength = 2048;
+    input.autocomplete = 'off';
+  }
+  const channel = document.createElement('select');
+  for (const [value, label] of [['room', '楽天ROOM'], ['threads', 'Threads'], ['instagram', 'Instagram']]) {
+    const option = element('option', label);
+    option.value = value;
+    channel.append(option);
+  }
+  field('媒体', channel, draft.channel);
+  const confirmed = document.createElement('input');
+  confirmed.type = 'checkbox';
+  field('商品名と事実を公式ページ等で独自に確認した', confirmed, undefined, evidence);
+  const officialProduct = element('a', '公式商品ページを開く');
+  officialProduct.target = '_blank';
+  officialProduct.rel = 'noopener noreferrer';
+  const linkUnavailable = element('p', 'Yahoo!のリンク照合は、登録済みInstagramの提携設定後に利用できます。', 'meta');
+  function updateProductLinks() {
+    yahooHelp.hidden = selectedSource !== 'yahoo';
+    linkUnavailable.hidden = selectedSource !== 'yahoo' || (info.yahooLink && channel.value === info.approvedMedium);
+    linkDetails.hidden = !linkUnavailable.hidden;
+    officialProduct.hidden = true;
+    officialProduct.removeAttribute('href');
+    try {
+      const url = new URL(productUrl.value);
+      const host = selectedSource === 'rakuten' ? ['item.rakuten.co.jp'] :
+        ['store.shopping.yahoo.co.jp', 'shopping.yahoo.co.jp', 'lohaco.yahoo.co.jp'];
+      if (url.protocol === 'https:' && host.includes(url.hostname) && !url.username && !url.password && !url.port) {
+        officialProduct.href = url.href;
+        officialProduct.hidden = false;
+      }
+    } catch {}
+  }
+
+  const yahooHelp = element('a', 'Yahoo!公式のリンク発行手順');
+  yahooHelp.href = 'https://support.yahoo-net.jp/PccShopping/s/article/H000014544';
+  yahooHelp.target = '_blank';
+  yahooHelp.rel = 'noopener noreferrer';
+  yahooHelp.hidden = selectedSource !== 'yahoo';
+  form.append(officialProduct, yahooHelp, linkUnavailable, linkDetails, evidence);
+  updateProductLinks();
+
+  const library = new Map((info.editorial ?? []).map(row => [row.target, row.title]));
+  const chooser = document.createElement('select');
+  chooser.append(new Option('メーカー仕様から選ぶ（検索通信なし）', ''));
+  for (const [url, name] of library) chooser.append(new Option(name + ' ｜ ' + new URL(url).pathname.split('/')[1], url));
+  chooser.hidden = !library.size;
+  form.prepend(chooser);
+  chooser.setAttribute('aria-label', '紹介文対応商品');
+  chooser.addEventListener('change', () => {
+    const url = chooser.value;
+    chooser.value = '';
+    if (library.has(url)) dispatchEvent(new CustomEvent('urenavi-personal-select', {
+      detail: {source:'yahoo', productUrl:url, title:library.get(url)}
+    }));
+  });
+  const card = element('div');
+  card.hidden = true;
+  const preview = element('p');
+  preview.style.whiteSpace = 'pre-line';
+  const maker = element('a', 'メーカー仕様を確認');
+  maker.target = '_blank';
+  maker.rel = 'noopener noreferrer';
+  const combined = button('PR文と照合済みリンクをコピー', () => copyReviewed(true));
+  card.append(element('strong', 'メーカー仕様に基づく紹介文'), preview, maker,
+    button('PR文をコピー', () => copyReviewed()), combined);
+  evidence.before(card);
+  let editorialTarget = null;
+  function resetCard() {
+    editorialTarget = null;
+    card.hidden = true;
+    preview.textContent = '';
+    approvedText = null;
+  }
+  function syncCombined() {
+    combined.hidden = !(approvedLink && editorialTarget && info.approvedMedium === channel.value);
+  }
+  async function generateCard() {
+    resetCard();
+    const target = productUrl.value;
+    if (selectedSource !== 'yahoo' || !library.has(target) || channel.value === 'room') return;
+    const token = revision;
+    try {
+      const input = {input:'C', provider:'yahoo', target, channel:channel.value};
+      const result = await request('/api/personal-copy', input);
+      if (token !== revision || target !== productUrl.value) return;
+      if (!result.text || !result.reviewKey || result.title !== library.get(target)) throw new Error();
+      editorialTarget = target;
+      preview.textContent = result.text;
+      maker.href = result.maker;
+      approvedText = {value:result.text, key:result.reviewKey, input:JSON.stringify({...input,edited:result.original})};
+      card.hidden = false;
+      syncCombined();
+    } catch {
+      if (token === revision) note.textContent = 'メーカー仕様と紹介文の審査結果を確認できません。';
+    }
+  }
+  function setCopyFixture(ref) {
+    resetCard();
+    fixtureRef = ref;
+    title.readOnly = Boolean(ref);
+    fact.disabled = Boolean(ref);
+    evidence.open = Boolean(ref);
+    evidence.querySelector('summary').textContent = ref ? '模擬商品から紹介文を作る' : '本人確認メモで紹介文を作る';
+  }
+  confirmed.addEventListener('change', () => {
+    if (confirmed.checked && fixtureRef) {
+      setCopyFixture(null);
+      edited.value = '';
+    }
+  });
+
+  function persist() {
+    if (fixtureRef) return;
+    try {
+      storage.saveDraft({ title: catalogTitle === title.value && !confirmed.checked ? undefined : title.value,
+        fact: fact.value, edited: edited.value,
+        channel: channel.value, source: selectedSource, itemKey, reintroOf });
+    } catch {
+      note.textContent = '端末内に下書きを保存できません。';
+    }
+  }
+  async function request(path, data) {
+    const options = { redirect: 'error', cache: 'no-store' };
+    if (data !== undefined) Object.assign(options, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+    });
+    const response = await fetch(path, options);
+    return { ...await response.json(), status: response.status };
+  }
+  function copyInput(useEdited) {
+    const details = { provider: selectedSource, channel: channel.value, ...(useEdited ? { edited: edited.value } : {}) };
+    return fixtureRef ? { input: 'A', fixtureRef, ...details } :
+      { input: 'B', title: title.value, fact: fact.value, confirmed: confirmed.checked, ...details };
+  }
+  async function review(useEdited) {
+    resetCard();
+    const reviewing = ++revision;
+    const input = copyInput(useEdited);
+    try {
+      const response = await request('/api/personal-copy', input);
+      if (reviewing !== revision) return;
+      if (!useEdited) edited.value = response.original ?? '';
+      if (response.text && response.reviewKey) approvedText = { value: response.text, key: response.reviewKey, input: JSON.stringify(copyInput(true)) };
+      persist();
+      note.textContent = approvedText ? '確認済み。PR表記付きでコピーできます。' :
+        fixtureRef && response.original ? '模擬初稿を表示しました。この提供元のSNS掲載許可がないためコピーは停止しています。' :
+          'コピーできる根拠付き文章がありません。事実や表現を確認してください。';
+    } catch {
+      note.textContent = '審査結果を確認できません。';
+    }
+  }
+  async function copyReviewed(withLink = false) {
+    const link = withLink === true ? approvedLink : null;
+    if (withLink === true && (!link || !editorialTarget || info.approvedMedium !== channel.value)) return;
+    const approval = approvedText;
+    const input = editorialTarget && approval ? JSON.parse(approval.input) : copyInput(true);
+    const reviewing = revision;
+    if (!approval || approval.input !== JSON.stringify(input)) {
+      note.textContent = '先に現在の文章と媒体を審査してください。';
+      return;
+    }
+    async function verifiedText() {
+      const result = await request('/api/personal-copy', { ...input, action: 'copy', reviewKey: approval.key });
+      if (result.status !== 200 || result.text !== approval.value || reviewing !== revision ||
+          approvedText !== approval || (editorialTarget ? productUrl.value !== input.target || channel.value !== input.channel :
+          JSON.stringify(copyInput(true)) !== approval.input) || section.hidden) throw new Error('Approval changed');
+      if (link) {
+        const checked = await request('/api/personal-link', {channel:channel.value,source:selectedSource,target:input.target,affiliate:link});
+        if (checked.link !== link || revision !== reviewing || section.hidden || approvedLink !== link) throw new Error();
+        return result.text + '\n' + link;
+      }
+      return result.text;
+    }
+    try {
+      // Safari needs clipboard.write to start in the tap handler, before the network response.
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        const content = verifiedText().then(text => new Blob([text], { type: 'text/plain' }));
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': content })]);
+      } else {
+        await navigator.clipboard.writeText(await verifiedText());
+      }
+      note.textContent = 'コピーしました。';
+    } catch {
+      note.textContent = 'コピーできません。本人認証、審査結果、クリップボードの許可を確認してください。';
+    }
+  }
+  let approvedLink = null;
+  linkSource.addEventListener('change', () => {
+    selectedSource = linkSource.value;
+    yahooHelp.hidden = selectedSource !== 'yahoo';
+    if (fixtureRef) edited.value = '';
+    setCopyFixture(null);
+    productUrl.readOnly = false;
+    itemKey = undefined;
+    reintroOf = null;
+    productUrl.value = affiliateUrl.value = '';
+    updateProductLinks();
+  });
+  for (const name of ['input', 'change']) form.addEventListener(name, event => {
+    if (event.target === chooser) return;
+    revision++;
+    if (event.target !== affiliateUrl) resetCard();
+    if (event.target === productUrl || event.target === affiliateUrl) {
+      approvedLink = null;
+      if (event.target === productUrl) updateProductLinks();
+    } else {
+      approvedText = null;
+      if (event.target === linkSource || event.target === channel) approvedLink = null;
+    }
+    syncCombined();
+    if (name === 'change' && event.target === channel) {
+      updateProductLinks();
+      if (productUrl.readOnly) void generateCard();
+      if (affiliateUrl.value && !linkDetails.hidden) void matchLink();
+    }
+    persist();
+  });
+  async function matchLink() {
+    approvedLink = null;
+    syncCombined();
+    const reviewing = revision;
+    try {
+      const result = await request('/api/personal-link', {
+        source: selectedSource, channel:channel.value, target: productUrl.value, affiliate: affiliateUrl.value
+      });
+      if (reviewing !== revision) return;
+      approvedLink = result.link ?? null;
+      syncCombined();
+      note.textContent = approvedLink ? '公式リンクの商品先が一致しました。' :
+        (selectedSource === 'yahoo' ? '本人のValueCommerce発行元と商品先を確認できません。照合できない短縮リンクは使用できません。' : '公式リンクの商品先を確認できません。');
+    } catch { note.textContent = 'リンクの確認結果を取得できません。'; }
+  }
+  form.addEventListener('submit', event => event.preventDefault());
+  const table = element('div');
+  const earnings = element('div');
+  const historyNote = element('p');
+  const earningsNote = element('p');
+  historyNote.role = earningsNote.role = 'status';
+  const tools = [
+    ['search', '商品を探す', find('keyword')],
+    ['prepare', '投稿準備', element('h2', '投稿準備')],
+    ['history', '投稿履歴', element('h2', '投稿履歴')],
+    ['earnings', '収益管理', element('h2', '収益管理')]
+  ];
+  const navigation = find('personal-nav');
+  const navButtons = new Map();
+  function showView(view, focus = false) {
+    document.body.dataset.personalView = view;
+    for (const [key, button] of navButtons) button.setAttribute('aria-pressed', String(view === key));
+    if (!focus) return;
+    const target = tools.find(([key]) => key === view)[2];
+    // Focus the search area without opening the iPhone keyboard.
+    (view === 'search' ? navButtons.get(view) : target).focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+  for (const [view, label, target] of tools) {
+    if (view !== 'search') target.tabIndex = -1;
+    const entry = button(label, () => showView(view, true));
+    navButtons.set(view, entry);
+    navigation.append(entry);
+  }
+  const resultsForm = document.createElement('form');
+  const period = document.createElement('input');
+  period.type = 'month';
+  const resultsProvider = channel.cloneNode();
+  for (const [value, label] of [['rakuten', '楽天市場'], ['yahoo', 'Yahoo!']]) {
+    const option = element('option', label);
+    option.value = value;
+    resultsProvider.append(option);
+  }
+  const count = document.createElement('input');
+  const amount = document.createElement('input');
+  for (const input of [count, amount]) { input.type = 'number'; input.min = '0'; input.required = true; }
+  period.required = true;
+  for (const [label, input] of [['提供元', resultsProvider], ['対象月', period], ['確定件数', count], ['確定報酬額', amount]]) {
+    const wrapper = element('label', label);
+    wrapper.append(input);
+    resultsForm.append(wrapper);
+  }
+  let resultsBusy = false;
+  resultsForm.append(button('確定実績を記録', async () => {
+    if (resultsBusy || !resultsForm.reportValidity()) return;
+    resultsBusy = true;
+    try {
+      const data = await renderLedger();
+      if (!data) return;
+      const saved = await request('/api/personal-ledger', {
+        action: 'results', epoch: data.epoch, provider: resultsProvider.value, period: period.value,
+        count: Number(count.value), amount: Number(amount.value)
+      });
+      earningsNote.textContent = saved.status === 200 ? '確定実績を記録しました。' : '確定実績の保存を確認できません。';
+      await renderLedger();
+    } catch {
+      earningsNote.textContent = '保存結果が未確認です。自動再送は行いません。';
+    } finally {
+      resultsBusy = false;
+    }
+  }));
+  resultsForm.addEventListener('submit', event => event.preventDefault());
+  async function renderLedger() {
+    const data = await request('/api/personal-ledger');
+    table.replaceChildren();
+    earnings.replaceChildren();
+    if (data.status !== 200) {
+      table.append(element('p', '専用台帳は現在利用できません。'));
+      earnings.append(element('p', '専用台帳は現在利用できません。'));
+      return null;
+    }
+    if (!data.posts.length) table.append(element('p', '投稿履歴はまだありません。'));
+    for (const post of data.posts) {
+      const row = element('p', post.title + ' ｜ ' + post.channel + ' ｜ ' + (post.state === 'posted' ? '投稿済み' : '準備済み'));
+      if (post.state === 'prepared') {
+        const posted = button('投稿済みにする', async () => {
+          posted.disabled = true;
+          try {
+            const out = await request('/api/personal-ledger', { action: 'posted', postId: post.post_id, epoch: data.epoch });
+            historyNote.textContent = out.status === 200 ? '投稿済みを記録しました。' : '台帳の保存状態を確認してください。';
+          } catch {
+            historyNote.textContent = '結果が未確認です。履歴を開き直して状態を確認してください。';
+          }
+          await renderLedger();
+        });
+        row.append(posted);
+      }
+      if (post.state === 'posted' && post.item_key && (info.fixture || (info.yahooLink && post.target_url && post.item_key.startsWith('yahoo-link:')))) row.append(button('再紹介する', () => {
+        if (pendingBlocksChanges()) return;
+        selectedSource = linkSource.value = post.source;
+        yahooHelp.hidden = selectedSource !== 'yahoo';
+        setCopyFixture(null);
+        productUrl.readOnly = false;
+        productUrl.value = affiliateUrl.value = '';
+        approvedLink = null;
+        itemKey = post.item_key.startsWith('yahoo-link:') ? undefined : post.item_key;
+        reintroOf = post.post_id;
+        catalogTitle = null;
+        title.value = post.title;
+        channel.value = post.channel;
+        fact.value = edited.value = '';
+        confirmed.checked = false;
+        revision++;
+        approvedText = null;
+        note.textContent = '再紹介として準備しています。';
+        persist();
+        if (post.source === 'yahoo' && post.target_url) {
+          affiliateUrl.value = post.target_url;
+          productUrl.value = new URL(post.target_url).searchParams.get('vc_url') ?? '';
+          productUrl.readOnly = Boolean(productUrl.value);
+          linkDetails.open = true;
+          void matchLink();
+        }
+        updateProductLinks();
+        void generateCard();
+        showView('prepare', true);
+      }));
+      table.append(row);
+    }
+    if (!data.results.length) earnings.append(element('p', '確定報酬の記録はまだありません。'));
+    for (const entry of data.results) earnings.append(element('p', entry.report_period + ' ｜ ' + entry.provider +
+      ' ｜ ' + entry.confirmed_count + '件 ｜ ' + yen(entry.confirmed_amount)));
+    table.append(button('本人の台帳を書き出す', () => {
+      const file = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const link = element('a');
+      link.href = URL.createObjectURL(file);
+      link.download = 'urenavi-personal-ledger.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }));
+    return data;
+  }
+  let saving = false;
+  function pendingBlocksChanges() {
+    try {
+      if (!saving && !storage.pending()) return false;
+      note.textContent = '先に保存結果を照会してください。';
+    } catch {
+      note.textContent = '端末の操作記録を確認できません。';
+    }
+    return true;
+  }
+  function resolveReceipt(operation, response) {
+    if (!storage.finish(operation, response)) {
+      note.textContent = response.reason === 'ledger_epoch_changed' ?
+        '台帳が復元されたため、以前の保存結果を確認できていません。再登録は停止中です。' :
+        '保存結果が未確認です。同じ操作IDで照会できます。';
+      return false;
+    }
+    const reasons = {
+      invalid_input: '入力内容に不備があります。修正してから保存できます。',
+      invalid_reintro: '再紹介元を確認できません。投稿履歴から選び直してください。',
+      duplicate_initial: 'この商品と媒体の初回投稿は登録済みです。投稿履歴を確認してください。',
+      fixture_archived: '過去の模擬検証記録は実運用の履歴から隔離しました。'
+    };
+    note.textContent = response.outcome === 'saved' ? '保存済みの投稿準備を確認しました。' : reasons[response.reason];
+    return true;
+  }
+  async function savePreparation() {
+    if (saving) return;
+    saving = true;
+    try {
+      const pending = storage.pending();
+      if (pending) {
+        const query = new URLSearchParams({ operation: pending.operationId });
+        if (pending.epoch) query.set('epoch', pending.epoch);
+        const receipt = await request('/api/personal-ledger?' + query);
+        if (resolveReceipt(pending, receipt)) await renderLedger();
+        return;
+      }
+      if (!title.value.trim()) return;
+      if (((!linkDetails.hidden && affiliateUrl.value) || (reintroOf && !itemKey)) && !approvedLink) {
+        note.textContent = 'リンクを保存する場合は、先に商品先を照合してください。';
+        return;
+      }
+      const savingRevision = revision;
+      const data = await renderLedger();
+      if (!data?.epoch || section.hidden || savingRevision !== revision) return;
+      if (!data.writes) { note.textContent = '台帳への書込みは停止中です。'; return; }
+      const operation = { operationId: crypto.randomUUID(), epoch: data.epoch };
+      if (!storage.begin(operation.operationId, operation.epoch)) {
+        note.textContent = '先に保存結果を照会してください。';
+        return;
+      }
+      const receipt = await request('/api/personal-ledger', {
+        action: 'prepare', source: selectedSource,
+        title: catalogTitle === title.value && !confirmed.checked ? '提供元の商品' : title.value,
+        channel: channel.value,
+        ...operation, itemKey, reintroOf, reintroConfirmed: reintroOf !== null,
+        ...(approvedLink ? { target: productUrl.value, affiliate: approvedLink } :
+          selectedSource === 'yahoo' && !officialProduct.hidden ? { target: productUrl.value } : {})
+      });
+      if (resolveReceipt(operation, receipt)) await renderLedger();
+    } catch {
+      note.textContent = '保存結果が未確認です。同じ操作IDで照会できます。';
+    } finally {
+      saving = false;
+    }
+  }
+  evidence.append(button('初稿を作成', () => review(false)), button('編集後を審査', () => review(true)),
+    button('PR付き文章をコピー', copyReviewed));
+  linkDetails.append(button('リンクを照合', matchLink), button('確認済みリンクをコピー', async () => {
+      if (!approvedLink) { note.textContent = '先にリンクを照合してください。'; return; }
+      try { await navigator.clipboard.writeText(approvedLink); note.textContent = 'リンクをコピーしました。'; }
+      catch { note.textContent = 'クリップボードを利用できません。'; }
+    }));
+  form.append(button('準備を保存・照会', savePreparation), button('端末の下書きを消去', () => {
+      if (pendingBlocksChanges()) return;
+      try { storage.clearDraft(); } catch { note.textContent = '端末の下書きを消去できません。'; return; }
+      approvedText = approvedLink = null;
+      revision++;
+      form.reset();
+      selectedSource = linkSource.value;
+      yahooHelp.hidden = selectedSource !== 'yahoo';
+      setCopyFixture(null);
+      productUrl.readOnly = false;
+      itemKey = undefined;
+      reintroOf = null;
+      catalogTitle = null;
+      title.value = fact.value = edited.value = '';
+      updateProductLinks();
+    }));
+  for (const [view, , heading] of tools.slice(1)) {
+    const panel = element('section');
+    panel.dataset.personalPanel = view;
+    panel.append(heading, ...(view === 'prepare' ? [form, note] :
+      view === 'history' ? [historyNote, table] : [earningsNote, earnings, resultsForm]));
+    section.append(panel);
+  }
+  navigation.hidden = false;
+  showView('search');
+  addEventListener('urenavi-personal-select', event => {
+    if (pendingBlocksChanges()) return;
+    selectedSource = linkSource.value = event.detail.source;
+    yahooHelp.hidden = selectedSource !== 'yahoo';
+    productUrl.value = event.detail.productUrl ?? '';
+    productUrl.readOnly = Boolean(productUrl.value);
+    affiliateUrl.value = event.detail.affiliateUrl && (selectedSource !== 'yahoo' || info.yahooLink) ?
+      event.detail.affiliateUrl : '';
+    setCopyFixture(info.fixture ? event.detail.copyFixtureRef ?? null : null);
+    approvedLink = null;
+    itemKey = info.fixture ? event.detail.itemKey : undefined;
+    reintroOf = null;
+    revision++;
+    note.textContent = '';
+    if (selectedSource === 'yahoo') channel.value = info.approvedMedium || (channel.value === 'room' ? 'instagram' : channel.value);
+    title.value = library.get(productUrl.value) ?? event.detail.title;
+    catalogTitle = info.fixture || library.has(productUrl.value) ? null : title.value;
+    fact.value = edited.value = '';
+    confirmed.checked = false;
+    approvedText = null;
+    persist();
+    updateProductLinks();
+    linkDetails.open = Boolean(affiliateUrl.value);
+    if (affiliateUrl.value) void matchLink();
+    void generateCard();
+    if (selectedSource === 'yahoo' && !library.has(productUrl.value)) note.textContent = 'この商品には独自の仕様資料がありません。本人確認メモを利用できます。';
+    showView('prepare', true);
+  });
+  function lockView() {
+    revision++;
+    approvedText = approvedLink = null;
+    resetCard();
+    section.hidden = true;
+  }
+  async function restoreView() {
+    if (document.hidden || !section.hidden) return;
+    const lockedRevision = revision;
+    try {
+      const current = await request('/api/personal-status');
+      if (current.owner !== info.owner || lockedRevision !== revision || document.hidden) return;
+      if (storage.pending()) note.textContent = '前回の登録は保存結果を照会できます。';
+      section.hidden = false;
+      if (productUrl.readOnly && !fact.value && !edited.value) void generateCard();
+      await renderLedger();
+    } catch { section.hidden = true; }
+  }
+  document.querySelector('form[action="/auth/logout"]')?.addEventListener('submit', () => {
+    try { storage.clearDraft(); } catch {}
+    lockView();
+  });
+  addEventListener('pagehide', lockView);
+  addEventListener('pageshow', restoreView);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) lockView();
+    else void restoreView();
+  });
+  renderLedger().catch(() => { note.textContent = '台帳を読み込めません。'; });
+})().catch(() => {});
