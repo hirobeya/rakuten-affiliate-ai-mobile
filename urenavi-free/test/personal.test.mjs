@@ -631,7 +631,7 @@ test('Independent product notes bind copy to exact listing, channel and reviewed
   const post = async (body, fixture = 'false') => app.fetch(request('/api/personal-copy', {
     method:'POST', headers:{Origin:origin,'Content-Type':'application/json'}, body:JSON.stringify(body)
   }), {PERSONAL_ORIGIN:origin, PERSONAL_FIXTURES:fixture});
-  for (const [path, ml] of [['apworld/jnl-s350',350],['joylight/m7269614',500],['joylight/m7269620',600],
+  for (const [path, ml] of [['apworld/jnl-s350',350],['irodorikukan/jnl504',500],['joylight/m7269614',500],['joylight/m7269620',600],
     ['w-w-m/jnl-s750',750],['livingut/481144',1000]]) {
     const body = {input:'C', provider:'yahoo', channel:'instagram', target:'https://store.shopping.yahoo.co.jp/'+path+'.html'};
     const draft = await (await post(body)).json();
