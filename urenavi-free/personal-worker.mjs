@@ -1,3 +1,4 @@
+import { editorialProducts } from './personal/editorial.mjs';
 import { createHash } from 'node:crypto';
 import { authenticate, githubConfigured, githubLogin } from './personal/auth.mjs';
 import { fixtureCatalog, release, reservedCatalog, resolveCopySource } from './personal/providers.mjs';
@@ -146,7 +147,10 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
       try {
         if (url.pathname === '/api/personal-status' && request.method === 'GET') {
           return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: liveMode(env) ? { ...release, yahoo: { status: '実検索有効', live: true } } : release,
+            editorial: env.PERSONAL_FIXTURES === 'false' ? editorialProducts() : [],
             yahooLink: Boolean(yahooReferralSettings(env)),
+            approvedMedium: yahooReferralSettings(env)
+              ? env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL : null,
             version: env.WORKER_VERSION?.id ?? null,
             sha: env.WORKER_VERSION?.tag ?? null });
         }
@@ -154,7 +158,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const source = resolveCopySource(body, env);
           const output = copyResult(body, source);
           const reviewKey = output?.text ? createHash('sha256').update(JSON.stringify([
-            owner, source.provider, source.origin, source.title, source.fact, body.channel, output.text
+            owner, source.provider, source.origin, source.target, source.title, source.fact, body.channel, output.text
           ])).digest('hex') : null;
           if (body.action === 'copy') {
             return reviewKey && body.reviewKey === reviewKey ? json({ text: output.text }) :
@@ -163,6 +167,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           return output ? json({ ...output, reviewKey }) : json({ message: '許可された入力と媒体を確認してください。' }, 400);
         }
         if (url.pathname === '/api/personal-link' && request.method === 'POST') {
+          if (body.source === 'yahoo' && body.channel !== env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL) return json({}, 400);
           const link = officialLink(body.source, body.target, body.affiliate, env);
           return link ? json({ link }) : json({ message: '公式リンクの商品先を確認できません。' }, 400);
         }

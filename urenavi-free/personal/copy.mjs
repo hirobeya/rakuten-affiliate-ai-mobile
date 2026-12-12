@@ -1,3 +1,4 @@
+import { editorialDraft } from './editorial.mjs';
 import sourceCopy from '../../lib/urenavi-core/source-purchase-relations.js';
 import safety from '../../public/fact-safety.js';
 import quality from '../../public/purchase-copy-quality.js';
@@ -27,6 +28,15 @@ export function copyResult(body, source) {
       control.test(title) || editControl.test(fact) || risk.test(title) || risk.test(fact)) return null;
 
   const item = { itemName: title, itemCaption: fact };
+  if (input === 'C') {
+    const original = editorialDraft(source);
+    if (!original || (body.edited !== undefined && body.edited !== original) ||
+        risk.test(original) || quality.catalogueOnly(original) ||
+        safety.guardUnsupportedBenefitCopy(item, original) !== original) return null;
+    return { input, original, title, maker: source.maker, draftState: 'generated',
+      text: ['PR', original].join(body.channel === 'threads' ? '\n' : '\n\n') };
+  }
+  if (!['A', 'B'].includes(input)) return null;
   const identity = sourceCopy.declaredProductName(item) || (input === 'B' ? title : '');
   const diagnostics = {};
   const draft = sourceCopy.composeSourceCopy(item, identity, { inputOwner: input === 'B', providerEvidence: input === 'A', diagnostics });

@@ -52,6 +52,8 @@ export function officialLink(source, item, supplied, env = {}) {
 }
 
 export function yahooReferralSettings(env) {
+  if (env.PERSONAL_YAHOO_VALUECOMMERCE_APPROVED !== 'true' ||
+      !['threads','instagram'].includes(env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL)) return null;
   const sid = env.PERSONAL_YAHOO_VALUECOMMERCE_SID;
   const pid = env.PERSONAL_YAHOO_VALUECOMMERCE_PID;
   return typeof sid === 'string' && /^\d+$/.test(sid) &&
@@ -105,7 +107,7 @@ async function savePost(db, owner, body, fixtureKey, env) {
     !channels.has(channel) || !title || title.length > 120 ||
     (itemKey !== null && (typeof itemKey !== 'string' || !/^[\w:/-]{1,170}$/.test(itemKey))) ||
     (reintro !== null && (!op(reintro) || !itemKey || body.reintroConfirmed !== true)) ||
-    (body.affiliate && !link) || (body.target && !link && !yahooPath);
+    (body.affiliate && (!link || (source === 'yahoo' && channel !== env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL))) || (body.target && !link && !yahooPath);
   const postId = crypto.randomUUID();
   const fingerprint = invalid ? null : createHash('sha256').update(JSON.stringify([source, itemKey, title, channel, reintro, link])).digest('hex');
   const reason = invalid ? 'invalid_input' : reintro ? 'invalid_reintro' : 'duplicate_initial';

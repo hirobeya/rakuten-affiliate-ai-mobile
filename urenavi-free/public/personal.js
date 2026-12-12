@@ -98,7 +98,63 @@ import { personalStorage } from './personal-state.mjs';
   form.append(officialProduct, yahooHelp, linkUnavailable, linkDetails, evidence);
   updateProductLinks();
 
+  const library = new Map((info.editorial ?? []).map(row => [row.target, row.title]));
+  const chooser = document.createElement('select');
+  chooser.append(new Option('メーカー仕様から選ぶ（検索通信なし）', ''));
+  for (const [url, name] of library) chooser.append(new Option(name + ' ｜ ' + new URL(url).pathname.split('/')[1], url));
+  chooser.hidden = !library.size;
+  form.prepend(chooser);
+  chooser.setAttribute('aria-label', '紹介文対応商品');
+  chooser.addEventListener('change', () => {
+    const url = chooser.value;
+    chooser.value = '';
+    if (library.has(url)) dispatchEvent(new CustomEvent('urenavi-personal-select', {
+      detail: {source:'yahoo', productUrl:url, title:library.get(url)}
+    }));
+  });
+  const card = element('div');
+  card.hidden = true;
+  const preview = element('p');
+  preview.style.whiteSpace = 'pre-line';
+  const maker = element('a', 'メーカー仕様を確認');
+  maker.target = '_blank';
+  maker.rel = 'noopener noreferrer';
+  const combined = button('PR文と照合済みリンクをコピー', () => copyReviewed(true));
+  card.append(element('strong', 'メーカー仕様に基づく紹介文'), preview, maker,
+    button('PR文をコピー', () => copyReviewed()), combined);
+  evidence.before(card);
+  let editorialTarget = null;
+  function resetCard() {
+    editorialTarget = null;
+    card.hidden = true;
+    preview.textContent = '';
+    approvedText = null;
+  }
+  function syncCombined() {
+    combined.hidden = !(approvedLink && editorialTarget && info.approvedMedium === channel.value);
+  }
+  async function generateCard() {
+    resetCard();
+    const target = productUrl.value;
+    if (selectedSource !== 'yahoo' || !library.has(target) || channel.value === 'room') return;
+    const token = revision;
+    try {
+      const input = {input:'C', provider:'yahoo', target, channel:channel.value};
+      const result = await request('/api/personal-copy', input);
+      if (token !== revision || target !== productUrl.value) return;
+      if (!result.text || !result.reviewKey || result.title !== library.get(target)) throw new Error();
+      editorialTarget = target;
+      preview.textContent = result.text;
+      maker.href = result.maker;
+      approvedText = {value:result.text, key:result.reviewKey, input:JSON.stringify({...input,edited:result.original})};
+      card.hidden = false;
+      syncCombined();
+    } catch {
+      if (token === revision) note.textContent = 'メーカー仕様と紹介文の審査結果を確認できません。';
+    }
+  }
   function setCopyFixture(ref) {
+    resetCard();
     fixtureRef = ref;
     title.readOnly = Boolean(ref);
     fact.disabled = Boolean(ref);
@@ -136,7 +192,7 @@ import { personalStorage } from './personal-state.mjs';
       { input: 'B', title: title.value, fact: fact.value, confirmed: confirmed.checked, ...details };
   }
   async function review(useEdited) {
-    approvedText = null;
+    resetCard();
     const reviewing = ++revision;
     const input = copyInput(useEdited);
     try {
@@ -152,9 +208,11 @@ import { personalStorage } from './personal-state.mjs';
       note.textContent = '審査結果を確認できません。';
     }
   }
-  async function copyReviewed() {
+  async function copyReviewed(withLink = false) {
+    const link = withLink === true ? approvedLink : null;
+    if (withLink === true && (!link || !editorialTarget || info.approvedMedium !== channel.value)) return;
     const approval = approvedText;
-    const input = copyInput(true);
+    const input = editorialTarget && approval ? JSON.parse(approval.input) : copyInput(true);
     const reviewing = revision;
     if (!approval || approval.input !== JSON.stringify(input)) {
       note.textContent = '先に現在の文章と媒体を審査してください。';
@@ -163,7 +221,13 @@ import { personalStorage } from './personal-state.mjs';
     async function verifiedText() {
       const result = await request('/api/personal-copy', { ...input, action: 'copy', reviewKey: approval.key });
       if (result.status !== 200 || result.text !== approval.value || reviewing !== revision ||
-          JSON.stringify(copyInput(true)) !== approval.input || section.hidden) throw new Error('Approval changed');
+          approvedText !== approval || (editorialTarget ? productUrl.value !== input.target || channel.value !== input.channel :
+          JSON.stringify(copyInput(true)) !== approval.input) || section.hidden) throw new Error('Approval changed');
+      if (link) {
+        const checked = await request('/api/personal-link', {channel:channel.value,source:selectedSource,target:input.target,affiliate:link});
+        if (checked.link !== link || revision !== reviewing || section.hidden || approvedLink !== link) throw new Error();
+        return result.text + '\n' + link;
+      }
       return result.text;
     }
     try {
@@ -192,25 +256,31 @@ import { personalStorage } from './personal-state.mjs';
     updateProductLinks();
   });
   for (const name of ['input', 'change']) form.addEventListener(name, event => {
+    if (event.target === chooser) return;
     revision++;
+    if (event.target !== affiliateUrl) resetCard();
     if (event.target === productUrl || event.target === affiliateUrl) {
       approvedLink = null;
       if (event.target === productUrl) updateProductLinks();
     } else {
       approvedText = null;
-      if (event.target === linkSource) approvedLink = null;
+      if (event.target === linkSource || event.target === channel) approvedLink = null;
     }
+    syncCombined();
+    if (name === 'change' && event.target === channel && productUrl.readOnly) void generateCard();
     persist();
   });
   async function matchLink() {
     approvedLink = null;
-    const reviewing = ++revision;
+    syncCombined();
+    const reviewing = revision;
     try {
       const result = await request('/api/personal-link', {
-        source: selectedSource, target: productUrl.value, affiliate: affiliateUrl.value
+        source: selectedSource, channel:channel.value, target: productUrl.value, affiliate: affiliateUrl.value
       });
       if (reviewing !== revision) return;
       approvedLink = result.link ?? null;
+      syncCombined();
       note.textContent = approvedLink ? '公式リンクの商品先が一致しました。' :
         (selectedSource === 'yahoo' ? '本人のValueCommerce発行元と商品先を確認できません。照合できない短縮リンクは使用できません。' : '公式リンクの商品先を確認できません。');
     } catch { note.textContent = 'リンクの確認結果を取得できません。'; }
@@ -334,6 +404,7 @@ import { personalStorage } from './personal-state.mjs';
           void matchLink();
         }
         updateProductLinks();
+        void generateCard();
         showView('prepare', true);
       }));
       table.append(row);
@@ -429,6 +500,7 @@ import { personalStorage } from './personal-state.mjs';
       if (pendingBlocksChanges()) return;
       try { storage.clearDraft(); } catch { note.textContent = '端末の下書きを消去できません。'; return; }
       approvedText = approvedLink = null;
+      revision++;
       form.reset();
       selectedSource = linkSource.value;
       yahooHelp.hidden = selectedSource !== 'yahoo';
@@ -462,8 +534,10 @@ import { personalStorage } from './personal-state.mjs';
     itemKey = info.fixture ? event.detail.itemKey : undefined;
     reintroOf = null;
     revision++;
-    title.value = event.detail.title;
-    catalogTitle = info.fixture ? null : title.value;
+    note.textContent = '';
+    if (selectedSource === 'yahoo') channel.value = info.approvedMedium || (channel.value === 'room' ? 'instagram' : channel.value);
+    title.value = library.get(productUrl.value) ?? event.detail.title;
+    catalogTitle = info.fixture || library.has(productUrl.value) ? null : title.value;
     fact.value = edited.value = '';
     confirmed.checked = false;
     approvedText = null;
@@ -471,11 +545,14 @@ import { personalStorage } from './personal-state.mjs';
     updateProductLinks();
     linkDetails.open = Boolean(affiliateUrl.value);
     if (affiliateUrl.value) void matchLink();
+    void generateCard();
+    if (selectedSource === 'yahoo' && !library.has(productUrl.value)) note.textContent = 'この商品には独自の仕様資料がありません。本人確認メモを利用できます。';
     showView('prepare', true);
   });
   function lockView() {
     revision++;
     approvedText = approvedLink = null;
+    resetCard();
     section.hidden = true;
   }
   async function restoreView() {
@@ -486,6 +563,7 @@ import { personalStorage } from './personal-state.mjs';
       if (current.owner !== info.owner || lockedRevision !== revision || document.hidden) return;
       if (storage.pending()) note.textContent = '前回の登録は保存結果を照会できます。';
       section.hidden = false;
+      if (productUrl.readOnly && !fact.value && !edited.value) void generateCard();
       await renderLedger();
     } catch { section.hidden = true; }
   }

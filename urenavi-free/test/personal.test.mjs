@@ -359,12 +359,12 @@ test('selected fixture passes only the server reference for that provider to inp
 test('Yahoo link verification is shared with the ledger and keys duplicates to the product', async () => {
   const epoch = randomUUID();
   const env = { PERSONAL_ORIGIN: origin, PERSONAL_DB: fixtureDb(), PERSONAL_LEDGER_EPOCH: epoch,
-    PERSONAL_LEDGER_WRITES: 'true', PERSONAL_YAHOO_VALUECOMMERCE_SID: '12345', PERSONAL_YAHOO_VALUECOMMERCE_PID: '98765' };
+    PERSONAL_LEDGER_WRITES: 'true', PERSONAL_YAHOO_VALUECOMMERCE_APPROVED:'true', PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL:'threads', PERSONAL_YAHOO_VALUECOMMERCE_SID: '12345', PERSONAL_YAHOO_VALUECOMMERCE_PID: '98765' };
   const app = personalWorker({ auth: async () => owner });
   const target = 'https://store.shopping.yahoo.co.jp/test/test-item.html';
   const affiliate = 'https://ck.jp.ap.valuecommerce.com/servlet/referral?sid=12345&pid=98765&vc_url=' +
     encodeURIComponent(target);
-  const body = { source: 'yahoo', target, affiliate };
+  const body = { source: 'yahoo', channel:'threads', target, affiliate };
   async function post(route, payload, bindings = env) {
     return app.fetch(request(route, { method: 'POST',
       headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }), bindings);
@@ -380,6 +380,8 @@ test('Yahoo link verification is shared with the ledger and keys duplicates to t
   }
   const prepare = { ...body, action: 'prepare', epoch, title: '模擬商品',
     channel: 'threads', operationId: randomUUID() };
+  assert.equal((await post(match, {...body, channel:'instagram'})).status,400);
+  assert.equal((await post(match, body, {...env, PERSONAL_YAHOO_VALUECOMMERCE_APPROVED:'false'})).status,400);
   const first = await post(endpoint, prepare);
   assert.equal(first.status, 201);
   const saved = await first.json();
@@ -416,7 +418,7 @@ test('Yahoo search requests and accepts ValueCommerce referrals only for approve
     }, policy);
   assert.equal((await run(env, target)).result.products[0].affiliateUrl, null);
   assert.equal(sent.searchParams.has('affiliate_id'), false);
-  const approved = { ...env, PERSONAL_YAHOO_VALUECOMMERCE_APPROVED: 'true' };
+  const approved = { ...env, PERSONAL_YAHOO_VALUECOMMERCE_APPROVED: 'true', PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL:'instagram' };
   assert.equal((await run(approved, url)).result.products[0].affiliateUrl, url);
   assert.equal(sent.searchParams.get('affiliate_type'), 'vc');
   assert.equal(sent.searchParams.get('affiliate_id'), yahooReferrals(approved).id);
@@ -622,4 +624,26 @@ test('owner usage observation matches Redis endpoint and rejects uncertain or pa
   const app = personalWorker({ auth: async () => null, usageFetch: send });
   assert.equal((await app.fetch(request('/api/personal-usage'), env)).status, 401);
   assert.equal(calls, 2);
+});
+
+test('Independent product notes bind copy to exact listing, channel and reviewed words', async () => {
+  const app = personalWorker({auth: async () => owner});
+  const post = async (body, fixture = 'false') => app.fetch(request('/api/personal-copy', {
+    method:'POST', headers:{Origin:origin,'Content-Type':'application/json'}, body:JSON.stringify(body)
+  }), {PERSONAL_ORIGIN:origin, PERSONAL_FIXTURES:fixture});
+  for (const [path, ml] of [['apworld/jnl-s350',350],['joylight/m7269614',500],['joylight/m7269620',600],
+    ['w-w-m/jnl-s750',750],['livingut/481144',1000]]) {
+    const body = {input:'C', provider:'yahoo', channel:'instagram', target:'https://store.shopping.yahoo.co.jp/'+path+'.html'};
+    const draft = await (await post(body)).json();
+    assert.ok(draft.text, path);
+    assert.ok(draft.text.includes('JNL-S'+ml+'（'+ml+'mL）'));
+    const copy = {...body, action:'copy', edited:draft.original, reviewKey:draft.reviewKey};
+    assert.equal((await post(copy)).status,200);
+    for (const invalid of [{target:body.target+'?x'}, {provider:'rakuten'}, {fact:'unknown'}, {title:'fake'},
+      {target:'https://store.shopping.yahoo.co.jp/takuhaibin/m7257332.html'},
+      {channel:'threads'}, {channel:'room'}, {edited:draft.original+'安い'}]) {
+      assert.equal((await post({...copy,...invalid})).status,409);
+    }
+    assert.equal((await post(body,'true')).status,400);
+  }
 });

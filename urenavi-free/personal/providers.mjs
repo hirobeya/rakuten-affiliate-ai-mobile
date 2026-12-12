@@ -1,3 +1,4 @@
+import { editorialSource } from './editorial.mjs';
 import { createHash } from 'node:crypto';
 import rakuten from '../lib/rakuten.js';
 import yahoo from '../lib/yahoo.js';
@@ -29,6 +30,7 @@ const copyFixture = Object.freeze({
 
 export function resolveCopySource(body, env) {
   const { provider, input, fixtureRef } = body;
+  if (input === 'C') return editorialSource(body, env);
   const policy = copyPermissions.affiliate_post;
   if (!Object.hasOwn(policy.api, provider)) return null;
   if (input === 'B') {
