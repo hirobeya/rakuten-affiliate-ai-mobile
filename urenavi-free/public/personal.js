@@ -73,6 +73,12 @@ import { personalStorage } from './personal-state.mjs';
   officialProduct.target = '_blank';
   officialProduct.rel = 'noopener noreferrer';
   const linkUnavailable = element('p', 'Yahoo!のリンク照合は、登録済みInstagramの提携設定後に利用できます。', 'meta');
+  const direct = element('div');
+  direct.append(element('strong', 'Threadsで紹介する手順'),
+    element('p', '① PR文をコピーし、登録済みのThreadsアカウントの新規投稿に貼り付けます。'),
+    element('p', '② 下の公式商品ページで商品とログイン中のYahoo! JAPAN IDを確認し、「アフィリエイトで紹介する」からリンクをコピーします。'),
+    element('p', '③ 同じ投稿の本文末にそのまま貼り付けます。返信欄には掲載しないでください。'),
+    element('p', '短縮URLのリンク先と報酬の受取先はウレナビで照合できません。短縮URLは履歴にも保存しません。', 'meta'));
   function updateProductLinks() {
     yahooHelp.hidden = selectedSource !== 'yahoo';
     linkUnavailable.hidden = selectedSource !== 'yahoo' || (info.yahooLink && channel.value === info.approvedMedium);
@@ -88,6 +94,8 @@ import { personalStorage } from './personal-state.mjs';
         officialProduct.hidden = false;
       }
     } catch {}
+    direct.hidden = info.fixture || officialProduct.hidden || selectedSource !== 'yahoo' || channel.value !== 'threads';
+    if (selectedSource === "yahoo" && channel.value === "threads") linkUnavailable.hidden = true;
   }
 
   const yahooHelp = element('a', 'Yahoo!公式のリンク発行手順');
@@ -95,7 +103,7 @@ import { personalStorage } from './personal-state.mjs';
   yahooHelp.target = '_blank';
   yahooHelp.rel = 'noopener noreferrer';
   yahooHelp.hidden = selectedSource !== 'yahoo';
-  form.append(officialProduct, yahooHelp, linkUnavailable, linkDetails, evidence);
+  form.append(direct, officialProduct, yahooHelp, linkUnavailable, linkDetails, evidence);
   updateProductLinks();
 
   const library = new Map((info.editorial ?? []).map(row => [row.target, row.title]));
@@ -122,7 +130,7 @@ import { personalStorage } from './personal-state.mjs';
   const combined = button('PR文と照合済みリンクをコピー', () => copyReviewed(true));
   card.append(element('strong', 'メーカー仕様に基づく紹介文'), preview, maker,
     button('PR文をコピー', () => copyReviewed()), combined);
-  evidence.before(card);
+  direct.before(card);
   let editorialTarget = null;
   function resetCard() {
     editorialTarget = null;
@@ -238,7 +246,7 @@ import { personalStorage } from './personal-state.mjs';
       } else {
         await navigator.clipboard.writeText(await verifiedText());
       }
-      note.textContent = 'コピーしました。';
+      note.textContent = direct.hidden ? 'コピーしました。' : 'PR文をコピーしました。先にThreadsの新規投稿に貼り付けてください。';
     } catch {
       note.textContent = 'コピーできません。本人認証、審査結果、クリップボードの許可を確認してください。';
     }
@@ -539,7 +547,7 @@ import { personalStorage } from './personal-state.mjs';
     reintroOf = null;
     revision++;
     note.textContent = '';
-    if (selectedSource === 'yahoo') channel.value = info.approvedMedium || (channel.value === 'room' ? 'instagram' : channel.value);
+    if (selectedSource === 'yahoo') channel.value = info.approvedMedium || 'threads';
     title.value = library.get(productUrl.value) ?? event.detail.title;
     catalogTitle = info.fixture || library.has(productUrl.value) ? null : title.value;
     fact.value = edited.value = '';
@@ -548,7 +556,7 @@ import { personalStorage } from './personal-state.mjs';
     persist();
     updateProductLinks();
     linkDetails.open = Boolean(affiliateUrl.value);
-    if (affiliateUrl.value) void matchLink();
+    if (!linkDetails.hidden && affiliateUrl.value) void matchLink();
     void generateCard();
     if (selectedSource === 'yahoo' && !library.has(productUrl.value)) note.textContent = 'この商品には独自の仕様資料がありません。本人確認メモを利用できます。';
     showView('prepare', true);

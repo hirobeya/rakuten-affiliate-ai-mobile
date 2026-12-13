@@ -382,6 +382,9 @@ test('Yahoo link verification is shared with the ledger and keys duplicates to t
     channel: 'instagram', operationId: randomUUID() };
   assert.equal((await post(match, {...body, channel:'threads'})).status,400);
   assert.equal((await post(match, body, {...env, PERSONAL_YAHOO_VALUECOMMERCE_APPROVED:'false'})).status,400);
+  const short = { ...prepare, channel:'threads', affiliate:'https://yahoo.jp/AbCd12?openExternalBrowser=1', operationId:randomUUID() };
+  assert.equal((await post(match, { ...body, channel:'threads', affiliate:short.affiliate })).status,400);
+  assert.notEqual((await post(endpoint, short)).status,201);
   const first = await post(endpoint, prepare);
   assert.equal(first.status, 201);
   const saved = await first.json();
@@ -637,6 +640,11 @@ test('Independent product notes bind copy to exact listing, channel and reviewed
     const body = {input:'C', provider:'yahoo', channel:'instagram', target:'https://store.shopping.yahoo.co.jp/'+path+'.html'};
     const draft = await (await post(body)).json();
     assert.ok(draft.text, path);
+    const direct = {...body, channel:'threads'};
+    const pr = await (await post(direct)).json();
+    assert.equal(pr.text,'PR\n'+draft.original+'\n商品ページはYahoo!ショッピングへ');
+    assert.equal((await post({...direct,action:'copy',edited:pr.original,reviewKey:pr.reviewKey})).status,200);
+    assert.equal((await post({...direct,action:'copy',edited:pr.original,reviewKey:draft.reviewKey})).status,409);
     assert.ok(draft.text.includes('JNL-S'+ml+'（'+ml+'mL）'));
     const copy = {...body, action:'copy', edited:draft.original, reviewKey:draft.reviewKey};
     assert.equal((await post(copy)).status,200);

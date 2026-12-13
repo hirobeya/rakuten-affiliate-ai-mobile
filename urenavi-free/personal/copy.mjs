@@ -9,6 +9,11 @@ const editControl = /[\p{Cf}\u0000-\u0009\u000b-\u001f\u007f]/u;
 const risk = /(?:使ってみた|愛用|買ってよかった|使用済|実際に使|完治|治る|絶対|最安|必ず|100%)/u;
 const line = s => typeof s === 'string' ? s.normalize('NFKC').trim() : '';
 
+function publicationText(body, text) {
+  if (body.channel !== 'threads') return 'PR\n\n' + text;
+  return 'PR\n' + text + (body.provider === 'yahoo' ? '\n商品ページはYahoo!ショッピングへ' : '');
+}
+
 function equivalentLine(value) {
   return line(value)
     .replace(/(ので|ため|ことで|により)[,、]/gu, '$1')
@@ -34,7 +39,7 @@ export function copyResult(body, source) {
         risk.test(original) || quality.catalogueOnly(original) ||
         safety.guardUnsupportedBenefitCopy(item, original) !== original) return null;
     return { input, original, title, maker: source.maker, draftState: 'generated',
-      text: ['PR', original].join(body.channel === 'threads' ? '\n' : '\n\n') };
+      text: publicationText(body, original) };
   }
   if (!['A', 'B'].includes(input)) return null;
   const identity = sourceCopy.declaredProductName(item) || (input === 'B' ? title : '');
@@ -52,6 +57,6 @@ export function copyResult(body, source) {
   const publication = input === 'B' || permissions?.social === true;
   return {
     input, original, draftState: original ? 'generated' : (diagnostics.reviewRejected ? 'review-rejected' : 'insufficient-draft'),
-    text: acceptable && publication ? ['PR', edited].join(body.channel === 'threads' ? '\n' : '\n\n') : null
+    text: acceptable && publication ? publicationText(body, edited) : null
   };
 }
