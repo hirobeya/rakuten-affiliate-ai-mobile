@@ -1,4 +1,4 @@
-import { personalStorage } from './personal-state.mjs';
+import { personalStorage, threadsIntent } from './personal-state.mjs';
 
 (async () => {
   const section = find('personal-section');
@@ -75,9 +75,9 @@ import { personalStorage } from './personal-state.mjs';
   const linkUnavailable = element('p', 'Yahoo!のリンク照合は、登録済みInstagramの提携設定後に利用できます。', 'meta');
   const direct = element('div');
   direct.append(element('strong', 'Threadsで紹介する手順'),
-    element('p', '① PR文をコピーし、登録済みのThreadsアカウントの新規投稿に貼り付けます。'),
-    element('p', '② 下の公式商品ページで商品とログイン中のYahoo! JAPAN IDを確認し、「アフィリエイトで紹介する」からリンクをコピーします。'),
-    element('p', '③ 同じ投稿の本文末にそのまま貼り付けます。返信欄には掲載しないでください。'),
+    element('p', '① 下の公式商品ページで商品とYahoo! JAPAN IDを確認し、「アフィリエイトで紹介する」からリンクをコピーします。'),
+    element('p', '② ウレナビに戻り「PR文を入れてThreadsを開く」を押します。リンクはクリップボードに残ります。'),
+    element('p', '③ 登録済みアカウントの新規投稿で、本文末にリンクを貼り付けて確認します。返信欄には掲載しないでください。'),
     element('p', '短縮URLのリンク先と報酬の受取先はウレナビで照合できません。短縮URLは履歴にも保存しません。', 'meta'));
   function updateProductLinks() {
     yahooHelp.hidden = selectedSource !== 'yahoo';
@@ -130,10 +130,19 @@ import { personalStorage } from './personal-state.mjs';
   const combined = button('PR文と照合済みリンクをコピー', () => copyReviewed(true));
   card.append(element('strong', 'メーカー仕様に基づく紹介文'), preview, maker,
     button('PR文をコピー', () => copyReviewed()), combined);
-  direct.before(card);
+  const compose = button('PR文を入れてThreadsを開く', () => copyReviewed(false, true));
+  compose.dataset.threads = '';
+  const transfer = element('div');
+  transfer.hidden = true;
+  transfer.append(compose, element('p', '紹介文だけをThreadsに渡します。リンクは別途貼り付けてください。自動投稿はしません。', 'meta'));
+  direct.before(card, transfer);
+  function syncTransfer() {
+    transfer.hidden = !threadsIntent(approvedText?.value, channel.value, info.fixture);
+  }
   let editorialTarget = null;
   function resetCard() {
     editorialTarget = null;
+    transfer.hidden = true;
     card.hidden = true;
     preview.textContent = '';
     approvedText = null;
@@ -156,6 +165,7 @@ import { personalStorage } from './personal-state.mjs';
       maker.href = result.maker;
       approvedText = {value:result.text, key:result.reviewKey, input:JSON.stringify({...input,edited:result.original})};
       card.hidden = false;
+      syncTransfer();
       syncCombined();
     } catch {
       if (token === revision) note.textContent = 'メーカー仕様と紹介文の審査結果を確認できません。';
@@ -208,6 +218,7 @@ import { personalStorage } from './personal-state.mjs';
       if (reviewing !== revision) return;
       if (!useEdited) edited.value = response.original ?? '';
       if (response.text && response.reviewKey) approvedText = { value: response.text, key: response.reviewKey, input: JSON.stringify(copyInput(true)) };
+      syncTransfer();
       persist();
       note.textContent = approvedText ? '確認済み。PR表記付きでコピーできます。' :
         fixtureRef && response.original ? '模擬初稿を表示しました。この提供元のSNS掲載許可がないためコピーは停止しています。' :
@@ -216,7 +227,8 @@ import { personalStorage } from './personal-state.mjs';
       note.textContent = '審査結果を確認できません。';
     }
   }
-  async function copyReviewed(withLink = false) {
+  async function copyReviewed(withLink = false, toThreads = false) {
+    if (toThreads && (compose.disabled || transfer.hidden || withLink)) return;
     const link = withLink === true ? approvedLink : null;
     if (withLink === true && (!link || !editorialTarget || info.approvedMedium !== channel.value)) return;
     const approval = approvedText;
@@ -239,6 +251,15 @@ import { personalStorage } from './personal-state.mjs';
       return result.text;
     }
     try {
+      if (toThreads) {
+        compose.disabled = true;
+        const text = await verifiedText();
+        const destination = threadsIntent(text, channel.value, info.fixture);
+        if (!destination || section.hidden || document.hidden || document.body.dataset.personalView !== 'prepare' ||
+            approval !== approvedText || revision !== reviewing || transfer.hidden) throw new Error('Draft changed');
+        location.assign(destination);
+        return;
+      }
       // Safari needs clipboard.write to start in the tap handler, before the network response.
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
         const content = verifiedText().then(text => new Blob([text], { type: 'text/plain' }));
@@ -248,7 +269,10 @@ import { personalStorage } from './personal-state.mjs';
       }
       note.textContent = direct.hidden ? 'コピーしました。' : 'PR文をコピーしました。先にThreadsの新規投稿に貼り付けてください。';
     } catch {
-      note.textContent = 'コピーできません。本人認証、審査結果、クリップボードの許可を確認してください。';
+      note.textContent = toThreads ? 'Threadsを開けません。本人認証と現在の紹介文の審査結果を確認してください。' :
+        'コピーできません。本人認証、審査結果、クリップボードの許可を確認してください。';
+    } finally {
+      if (toThreads) compose.disabled = false;
     }
   }
   let approvedLink = null;

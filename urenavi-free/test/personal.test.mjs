@@ -9,7 +9,7 @@ import { fixtureCatalog, resolveCopySource, reservedCatalog } from '../personal/
 import { copyResult } from '../personal/copy.mjs';
 import { ledger, yahooReferrals } from '../personal/ledger.mjs';
 import { withReservation } from '../personal/reservation.mjs';
-import { personalStorage } from '../public/personal-state.mjs';
+import { personalStorage, threadsIntent } from '../public/personal-state.mjs';
 
 const origin = 'https://urenavi-personal.test-team.workers.dev';
 const owner = 'fixture-owner';
@@ -655,4 +655,17 @@ test('Independent product notes bind copy to exact listing, channel and reviewed
     }
     assert.equal((await post(body,'true')).status,400);
   }
+});
+
+test('Threads intent passes only reviewed text as one parameter and excludes links and fixtures', () => {
+  const text = 'PR\n水筒 & お弁当 #便利 + 100%\n商品ページはYahoo!ショッピングへ';
+  const url = new URL(threadsIntent(text, 'threads', false));
+  assert.equal(url.origin + url.pathname, 'https://www.threads.com/intent/post');
+  assert.deepEqual([...url.searchParams], [['text', text]]);
+  assert.equal(url.hash, '');
+  for (const invalid of [null, '', '未審査', text+'https://example.com', text+'yahoo.jp/example', 'PR\n'+'あ'.repeat(498)]) {
+    assert.equal(threadsIntent(invalid, 'threads', false), null);
+  }
+  for (const medium of ['room','instagram']) assert.equal(threadsIntent(text,medium,false),null);
+  for (const fixture of [true, undefined]) assert.equal(threadsIntent(text,'threads',fixture),null);
 });
