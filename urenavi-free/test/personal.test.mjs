@@ -642,7 +642,11 @@ test('Independent product notes bind copy to exact listing, channel and reviewed
     assert.ok(draft.text, path);
     const direct = {...body, channel:'threads'};
     const pr = await (await post(direct)).json();
-    assert.equal(pr.text,'PR\n'+draft.original+'\n商品ページはYahoo!ショッピングへ');
+    assert.equal(pr.text,'PR\n\n'+draft.original+'\n\n▼Yahoo!ショッピングで見る');
+    assert.match(pr.text, /本体もフタもパッキンも、全部食洗機OK。/);
+    assert.doesNotMatch(pr.text, /うれしい仕様です|商品ページはYahoo/);
+    assert.equal(new URL(threadsIntent(pr.text, 'threads', false)).searchParams.get('text'), pr.text);
+    if (ml === 500) assert.match(pr.text, /お弁当箱.*\n水筒だけ手洗い[\s\S]*ボトル用のスポンジ/);
     assert.equal((await post({...direct,action:'copy',edited:pr.original,reviewKey:pr.reviewKey})).status,200);
     assert.equal((await post({...direct,action:'copy',edited:pr.original,reviewKey:draft.reviewKey})).status,409);
     assert.ok(draft.text.includes('JNL-S'+ml+'（'+ml+'mL）'));

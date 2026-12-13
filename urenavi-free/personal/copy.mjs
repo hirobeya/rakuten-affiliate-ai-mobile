@@ -11,7 +11,8 @@ const line = s => typeof s === 'string' ? s.normalize('NFKC').trim() : '';
 
 function publicationText(body, text) {
   if (body.channel !== 'threads') return 'PR\n\n' + text;
-  return 'PR\n' + text + (body.provider === 'yahoo' ? '\n商品ページはYahoo!ショッピングへ' : '');
+  if (body.provider === 'yahoo') return ['PR', text, '▼Yahoo!ショッピングで見る'].join('\n\n');
+  return 'PR\n' + text;
 }
 
 function equivalentLine(value) {

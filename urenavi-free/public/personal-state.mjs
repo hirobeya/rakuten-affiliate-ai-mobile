@@ -59,7 +59,7 @@ export function personalStorage(storage, owner, now = Date.now) {
 // Only the approved publication text belongs in the external composer.
 export function threadsIntent(text, channel, fixture) {
   if (fixture !== false || channel !== 'threads' || typeof text !== 'string' ||
-      !/^PR\n\S/u.test(text) || /(?:https?:\/\/|www\.|yahoo\.jp\/)/iu.test(text) ||
+      !/^PR\n{1,2}\S/u.test(text) || /(?:https?:\/\/|www\.|yahoo\.jp\/)/iu.test(text) ||
       Array.from(text).length > 500) return null;
   return 'https://www.threads.com/intent/post?text=' + encodeURIComponent(text);
 }
