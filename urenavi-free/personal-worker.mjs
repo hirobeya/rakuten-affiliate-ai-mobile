@@ -147,7 +147,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
       try {
         if (url.pathname === '/api/personal-status' && request.method === 'GET') {
           return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: liveMode(env) ? { ...release, yahoo: { status: '実検索有効', live: true } } : release,
-            editorial: env.PERSONAL_FIXTURES === 'false' ? editorialProducts() : [],
+            editorial: env.PERSONAL_FIXTURES === 'false' ? editorialProducts(env) : [],
             yahooLink: Boolean(yahooReferralSettings(env)),
             approvedMedium: yahooReferralSettings(env)
               ? env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL : null,
@@ -158,7 +158,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const source = resolveCopySource(body, env);
           const output = copyResult(body, source);
           const reviewKey = output?.text ? createHash('sha256').update(JSON.stringify([
-            owner, source.provider, source.origin, source.target, source.title, source.fact, body.channel, output.text
+            owner, source.provider, source.origin, ...(source.grantHash ? [source.grantHash] : []), source.target, source.title, source.fact, body.channel, output.text
           ])).digest('hex') : null;
           if (body.action === 'copy') {
             return reviewKey && body.reviewKey === reviewKey ? json({ text: output.text }) :

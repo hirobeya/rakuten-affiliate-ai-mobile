@@ -1,3 +1,5 @@
+import { permittedFeed } from './feed.mjs';
+const verifiedSources = new WeakSet();
 import { plan } from './scenes.mjs';
 // Checked manufacturer specs, 2026-12-16. Marketplace data is never a prompt.
 const bottles = [
@@ -39,12 +41,14 @@ export function editorialSource(body, env) {
   if (env.PERSONAL_FIXTURES !== 'false' || body.provider !== 'yahoo' ||
       !['threads','instagram'].includes(body.channel) ||
       Object.keys(body).some(k => !['input','provider','target','channel','edited','action','reviewKey'].includes(k))) return null;
-  return index.get(body.target) ?? null;
+  const source = index.get(body.target) ?? permittedFeed(env,index).get(body.target);
+  if (source) verifiedSources.add(source);
+  return source ?? null;
 }
 export function editorialDraft(source) {
-  if (index.get(source.target) !== source) return null;
+  if (!verifiedSources.has(source)) return null;
   return source.text;
 }
-export function editorialProducts() {
-  return Array.from(index.values(), ({title,target}) => ({title,target}));
+export function editorialProducts(env) {
+  return Array.from([...index.values(), ...permittedFeed(env,index).values()], ({title,target}) => ({title,target}));
 }

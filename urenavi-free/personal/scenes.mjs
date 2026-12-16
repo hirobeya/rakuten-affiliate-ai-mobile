@@ -4,6 +4,27 @@ const positive = n => Number.isSafeInteger(n) && n > 0;
 const paragraph = (...parts) => parts.join('\n\n');
 const rules = [
   {
+    needs: {kind:'umbrella',lengthCm:positive,grams:positive,ribCm:positive},
+    write({lengthCm,grams,ribCm}, name) {
+      if (lengthCm > ribCm) return null;
+      const size = 'たたむと全長'+lengthCm+'cm、重さは'+grams+'g';
+      return {fact:size+'。親骨は'+ribCm+'cm。',text:paragraph(
+        '朝は晴れ、帰りは雨の予報。\n折りたたみ傘を入れる余裕、通勤バッグにありますか？',
+        name+'は、'+size+'。\n親骨の長さは'+ribCm+'cmです。',
+        'バッグの底に横向きで入るか、内ポケットに立てておけるか。\n雨が降らなかった日の持ち歩きまで考えて選びたい人に。')};
+    }
+  },
+  {
+    needs: {kind:'box',stack:true,front:true,widthCm:positive,depthCm:positive,heightCm:positive},
+    write({widthCm,depthCm,heightCm}, name) {
+      const size = '幅'+widthCm+'×奥行'+depthCm+'×高さ'+heightCm+'cm';
+      return {fact:'積み重ねた状態で前から開閉可能。外寸は'+size+'。',text:paragraph(
+        '積み重ねた収納ボックス。取りたいものほど、いちばん下に入っていませんか？',name,
+        '重ねたまま手前から開けられるので、上の箱を下ろさずに取り出せます。',
+        'クローゼットに並べるなら、外寸は'+size+'。\n開け閉めするスペースも、手前に空けておいてくださいね。')};
+    }
+  },
+  {
     needs: { kind:'bottle', dishwasher:'all', lid:true, gasket:true, ml:positive },
     write({ml}, name, brand) {
       if (!brand) return null;
