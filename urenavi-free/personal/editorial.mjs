@@ -19,7 +19,7 @@ const records = [
     spec:{kind:'binder', binding:'pressure', staples:false, release:'rub', sheets:5}
   },
   {
-    paths:['yamayuu/yj-3398'], title:'山崎実業 ストッパー付マグネットキッチンペーパーホルダー タワー（3398／3399）',
+    paths:['yamayuu/yj-3398'], title:'山崎実業 ストッパー付マグネットキッチンペーパーホルダー タワー (3398/3399)',
     maker:'https://www.yamajitsu.co.jp/products/241219',
     spec:{kind:'paperRoll', stopper:true, oneHand:true, magnet:true, diameterCm:12, heightCm:24}
   }

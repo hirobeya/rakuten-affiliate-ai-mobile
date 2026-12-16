@@ -37,3 +37,16 @@ test('Every published listing keeps evidence separate and copy deterministic', (
     assert.equal(copyResult(body,{...source,text:'fake'}),null);
   }
 });
+
+test('Personal UI parses as a module and returned names match picker values', async () => {
+  const {spawnSync} = await import('node:child_process');
+  const {readFileSync} = await import('node:fs');
+  const check = spawnSync(process.execPath,['--input-type=module','--check'],{
+    input:readFileSync(new URL('../public/personal.js',import.meta.url))
+  });
+  assert.equal(check.status,0,check.stderr.toString());
+  for (const {target,title} of editorialProducts()) {
+    const body = {target,input:'C',provider:'yahoo',channel:'threads'};
+    assert.equal(copyResult(body,editorialSource(body,{PERSONAL_FIXTURES:'false'})).title,title);
+  }
+});
