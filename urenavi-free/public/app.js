@@ -187,7 +187,7 @@ function renderProduct(product, mode) {
   actions.append(button('商品情報', () => detail(product)), favorite, compare, buyLink(product));
   if (find('personal-section')) actions.append(button('投稿準備', () => dispatchEvent(
     new CustomEvent('urenavi-personal-select', { detail: {
-      source: product.source, title: product.title, itemKey: favoriteCodeFor(product),
+      selection: product.selection, source: product.source, title: product.title, itemKey: favoriteCodeFor(product),
       productUrl: product.productUrl, affiliateUrl: product.affiliateUrl, copyFixtureRef: product.copyFixtureRef
     } })
   )));

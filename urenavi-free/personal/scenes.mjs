@@ -1,8 +1,28 @@
-// Only structured, independently curated maker facts reach this planner.
+// Structured facts only. Selection drafts require owner verification before release.
 // Each sentence family requires the complete set of facts behind its benefit.
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const paragraph = (...parts) => parts.join('\n\n');
 const rules = [
+  {
+    needs:{kind:'bottle', integrated:true, ml:positive},
+    write({ml},name) {
+      const fact = ml+'mL。せんとパッキンが一体。';
+      return {fact,text:paragraph(
+        '朝、水筒にお茶を入れようとしたら、昨日洗ったパッキンが見つからない。そんなこと、ありませんか？',
+        name+'（'+ml+'mL）は、せんとパッキンが一体になっています。',
+        '夜はせんと一緒に洗って、朝はそのまま水筒に。パッキンのつけ忘れが気になる方や、毎日水筒を持って出かける人に。')};
+    }
+  },
+  {
+    needs:{kind:'display', inches:n=>Number.isFinite(n)&&n>0, pixels:v=>/^\d{3,5}×\d{3,5}$/.test(v)},
+    write({inches,pixels},name) {
+      const fact = inches+'型、解像度は'+pixels+'。';
+      return {fact,text:paragraph(
+        'オンライン会議中、資料を開くたびに相手の顔が隠れてしまう。そんなときは、資料用にもう一画面。',
+        name+'は'+fact,
+        'ノートPCが拡張表示に対応していれば、手元の画面には会議を、'+inches+'型の画面には資料を。ページをめくりながら、相手の表情も追えます。')};
+    }
+  },
   {
     needs: {kind:'umbrella',lengthCm:positive,grams:positive,ribCm:positive},
     write({lengthCm,grams,ribCm}, name) {

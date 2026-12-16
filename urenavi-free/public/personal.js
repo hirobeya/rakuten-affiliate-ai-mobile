@@ -1,4 +1,4 @@
-import { personalStorage, threadsIntent } from './personal-state.mjs';
+import { extract, personalStorage, threadsIntent } from './personal-state.mjs';
 
 (async () => {
   const section = find('personal-section');
@@ -131,14 +131,52 @@ import { personalStorage, threadsIntent } from './personal-state.mjs';
   const makerEvidence = document.createElement('details');
   const makerFacts = element('p');
   makerEvidence.append(element('summary', '紹介文の根拠を見る'), makerFacts, maker);
-  card.append(element('strong', 'メーカー仕様に基づく紹介文'), preview, makerEvidence,
+  let selection = null;
+  const candidatePanel = element('div');
+  candidatePanel.hidden = true;
+  const details = element('p');
+  const verify = button('型番と仕様を確認済み・紹介文を作る', async () => {
+    if (!selection || verify.disabled) return;
+    verify.disabled = true;
+    try { await generateCard(true); } finally { verify.disabled = false; }
+  });
+  candidatePanel.append(element('strong','選択商品から読み取った候補'),details,
+    element('p','メーカー仕様や現物と照合し、すべて一致した場合だけ進んでください。','meta'),verify);
+  const localFacts = element('details');
+  localFacts.hidden = true;
+  const paste = document.createElement('textarea');
+  paste.placeholder = '型番と仕様を含む部分を貼り付け';
+  paste.setAttribute('aria-label','仕様の読み取り');
+  localFacts.append(element('summary','手元の仕様を貼り付けて読み取る'),
+    element('p','利用できる手元の資料から読み取ります。商品APIの原文は貼り付けないでください。貼り付けた原文は端末内で破棄します。','meta'),paste);
+  paste.addEventListener('input', event => {
+    event.stopPropagation();
+    revision++;
+    resetCard();
+    clearSelection();
+    const entry = extract(paste.value);
+    paste.value = '';
+    const model = entry?.title.split(' ')[1];
+    const models = title.value.normalize('NFKC').match(/(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9-]{2,20}(?![A-Z0-9-])/gi)?.filter(v=>/\d/.test(v));
+    if (!entry || !models?.length || !models.every(v=>v.toUpperCase()===model)) {
+      note.textContent = '型番の一致と必要な仕様を確認できません。水筒・ディスプレイ・折りたたみ傘に対応しています。';
+      return;
+    }
+    note.textContent = '';
+    selection = {...entry,local:true};
+    localFacts.open = false;
+    void generateCard();
+  });
+  paste.addEventListener('change', e=>e.stopPropagation());
+  const heading = element('strong');
+  card.append(heading, preview, makerEvidence,
     button('PR文をコピー', () => copyReviewed()), combined);
   const compose = button('PR文を入れてThreadsを開く', () => copyReviewed(false, true));
   compose.dataset.threads = '';
   const transfer = element('div');
   transfer.hidden = true;
   transfer.append(compose, element('p', '紹介文だけをThreadsに渡します。リンクは別途貼り付けてください。自動投稿はしません。', 'meta'));
-  direct.before(card, transfer);
+  direct.before(localFacts, candidatePanel, card, transfer);
   function syncTransfer() {
     transfer.hidden = !threadsIntent(approvedText?.value, channel.value, info.fixture);
   }
@@ -153,19 +191,33 @@ import { personalStorage, threadsIntent } from './personal-state.mjs';
   function syncCombined() {
     combined.hidden = !(approvedLink && editorialTarget && info.approvedMedium === channel.value);
   }
-  async function generateCard() {
+  async function generateCard(verified = false) {
     resetCard();
     const target = productUrl.value;
-    if (selectedSource !== 'yahoo' || !library.has(target) || channel.value === 'room') return;
+    candidatePanel.hidden = true;
+    localFacts.hidden = info.fixture || selectedSource !== 'yahoo' || channel.value === 'room' ||
+      !productUrl.readOnly || library.has(target) || !target.startsWith('https://store.shopping.yahoo.co.jp/');
+    if (selectedSource !== 'yahoo' || channel.value === 'room') return;
+    if (selection && !selection.local && channel.value !== info.approvedMedium) clearSelection();
+    if (selection && !verified) {
+      details.textContent = selection.title+' ｜ '+(selection.fact ?? Object.entries(selection.spec).filter(([k])=>k!=='kind')
+        .map(([k,v])=>({inches:v+'型',pixels:'解像度 '+v,ml:v+'mL',integrated:'せんとパッキンが一体',lengthCm:'収納時 '+v+'cm',grams:v+'g',ribCm:'親骨 '+v+'cm'})[k]).join('、'));
+      candidatePanel.hidden = false;
+      return;
+    }
+    if (!selection && !library.has(target)) return;
     const token = revision;
     try {
-      const input = {input:'C', provider:'yahoo', target, channel:channel.value};
+      const input = selection ? {input:'B',selection,confirmed:true,provider:'yahoo',target,channel:channel.value} : {input:'C', provider:'yahoo', target, channel:channel.value};
       const result = await request('/api/personal-copy', input);
       if (token !== revision || target !== productUrl.value) return;
-      if (!result.text || !result.reviewKey || result.title !== library.get(target)) throw new Error();
+      if (!result.text || !result.reviewKey || result.title !== (selection?.title ?? library.get(target))) throw new Error();
       editorialTarget = target;
       preview.textContent = result.text;
-      maker.href = result.maker;
+      heading.textContent = selection ? '本人確認済みの仕様に基づく紹介文' : 'メーカー仕様に基づく紹介文';
+      maker.hidden = !result.maker;
+      if (result.maker) maker.href = result.maker;
+      else maker.removeAttribute('href');
       makerFacts.textContent = result.evidence;
       makerEvidence.open = false;
       approvedText = {value:result.text, key:result.reviewKey, input:JSON.stringify({...input,edited:result.original})};
@@ -173,10 +225,17 @@ import { personalStorage, threadsIntent } from './personal-state.mjs';
       syncTransfer();
       syncCombined();
     } catch {
-      if (token === revision) note.textContent = 'メーカー仕様と紹介文の審査結果を確認できません。';
+      if (token === revision) note.textContent = '商品仕様と紹介文の審査結果を確認できません。';
     }
   }
+  function clearSelection() {
+    selection = null;
+    candidatePanel.hidden = true;
+    details.textContent = '';
+  }
   function setCopyFixture(ref) {
+    localFacts.hidden = true;
+    clearSelection();
     resetCard();
     fixtureRef = ref;
     title.readOnly = Boolean(ref);
@@ -294,6 +353,7 @@ import { personalStorage, threadsIntent } from './personal-state.mjs';
   });
   for (const name of ['input', 'change']) form.addEventListener(name, event => {
     if (event.target === chooser) return;
+    if ([title,productUrl,fact,edited,confirmed].includes(event.target)) clearSelection();
     revision++;
     if (event.target !== affiliateUrl) resetCard();
     if (event.target === productUrl || event.target === affiliateUrl) {
@@ -578,6 +638,7 @@ import { personalStorage, threadsIntent } from './personal-state.mjs';
     note.textContent = '';
     if (selectedSource === 'yahoo') channel.value = info.approvedMedium || 'threads';
     title.value = library.get(productUrl.value) ?? event.detail.title;
+    if (!info.fixture && !library.has(productUrl.value)) selection = event.detail.selection ?? null;
     catalogTitle = info.fixture || library.has(productUrl.value) ? null : title.value;
     fact.value = edited.value = '';
     confirmed.checked = false;
@@ -587,7 +648,7 @@ import { personalStorage, threadsIntent } from './personal-state.mjs';
     linkDetails.open = Boolean(affiliateUrl.value);
     if (!linkDetails.hidden && affiliateUrl.value) void matchLink();
     void generateCard();
-    if (selectedSource === 'yahoo' && !library.has(productUrl.value)) note.textContent = 'この商品には独自の仕様資料がありません。本人確認メモを利用できます。';
+    if (!selection && selectedSource === 'yahoo' && !library.has(productUrl.value)) note.textContent = '手元の仕様資料または本人確認メモを利用できます。';
     showView('prepare', true);
   });
   function lockView() {

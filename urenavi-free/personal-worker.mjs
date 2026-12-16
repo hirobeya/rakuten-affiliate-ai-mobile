@@ -1,3 +1,4 @@
+import { candidate, confirmedSource } from './personal/selection.mjs';
 import { editorialProducts } from './personal/editorial.mjs';
 import { createHash } from 'node:crypto';
 import { authenticate, githubConfigured, githubLogin } from './personal/auth.mjs';
@@ -155,7 +156,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             sha: env.WORKER_VERSION?.tag ?? null });
         }
         if (url.pathname === '/api/personal-copy' && request.method === 'POST') {
-          const source = resolveCopySource(body, env);
+          const source = body.selection ? confirmedSource(body,env,owner) : resolveCopySource(body, env);
           const output = copyResult(body, source);
           const reviewKey = output?.text ? createHash('sha256').update(JSON.stringify([
             owner, source.provider, source.origin, ...(source.grantHash ? [source.grantHash] : []), source.target, source.title, source.fact, body.channel, output.text
@@ -205,7 +206,14 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, redisFetch);
           const policy = liveMode(env) && provider === 'yahoo' ? { yahoo: { live: true } } : catalogPolicy;
           const result = await reservedCatalog(provider, params, env, grant, command, providerFetch, policy);
-          if (result.state === 'completed') return json(result.result);
+          if (result.state === 'completed') {
+            const data = result.result;
+            if (provider !== 'yahoo' || !Array.isArray(data.products)) return json(data);
+            return json({...data, products:data.products.map(p => {
+              const selection = candidate(p,env,owner);
+              return selection ? {...p,selection} : p;
+            })});
+          }
           if (result.state === 'invalid') return json({ message: '検索条件を確認してください。' }, 400);
           return json({ message: result.state === 'unconfirmed'
             ? '通信結果を確認できないため停止しました。自動再送は行いません。'

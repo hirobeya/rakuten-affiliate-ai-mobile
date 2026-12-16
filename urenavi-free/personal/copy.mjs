@@ -34,8 +34,8 @@ export function copyResult(body, source) {
       control.test(title) || editControl.test(fact) || risk.test(title) || risk.test(fact)) return null;
 
   const item = { itemName: title, itemCaption: fact };
-  if (input === 'C') {
-    const original = editorialDraft(source);
+  if (input === 'C' || source.assisted) {
+    const original = source.assisted ? source.text : editorialDraft(source);
     if (!original || (body.edited !== undefined && body.edited !== original) ||
         risk.test(original) || quality.catalogueOnly(original) ||
         safety.guardUnsupportedBenefitCopy(item, original) !== original) return null;

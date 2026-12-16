@@ -63,3 +63,46 @@ export function threadsIntent(text, channel, fixture) {
       Array.from(text).length > 500) return null;
   return 'https://www.threads.com/intent/post?text=' + encodeURIComponent(text);
 }
+
+function unique(values) {
+  const all = new Set(values);
+  return all.size === 1 ? [...all][0] : null;
+}
+export function extract(title, description = "") {
+  const name = title.normalize('NFKC');
+  const all = name + ' ' + description.normalize('NFKC');
+  const models = s => [...s.matchAll(/(?<![A-Za-z0-9-])[A-Z]{1,8}-[A-Z0-9-]{2,20}(?![a-zA-Z0-9-])/g)]
+    .map(m => m[0]).filter(v => /\d/.test(v));
+  const model = unique(models(name));
+  if (!model || unique(models(all)) !== model ||
+      /交換用|互換|専用ケース|カバー|部品|フィルム|スタンドのみ|保護|対応機種|非対応|ではない|セット|選べる(?!\d+色)|いずれか|中古|ジャンク/.test(name)) return null;
+  if (/折り(?:たた|畳)み傘/.test(name)) {
+    const unit = re => unique([...all.matchAll(re)].map(m=>Number(m[1])));
+    const lengthCm = unit(/(?:収納時|折りたたみ時)(?:の)?(?:全長|長さ)?[:\s]*(\d+)\s*cm/gi);
+    const grams = unit(/(?:重量|重さ)[:\s]*(\d+)\s*g(?![a-z])/gi);
+    const ribCm = unit(/親骨(?:の長さ)?[:\s]*(\d+)\s*cm/gi);
+    if (!lengthCm || !grams || !ribCm || lengthCm > ribCm) return null;
+    return {title:'折りたたみ傘 '+model,spec:{kind:'umbrella',lengthCm,grams,ribCm}};
+  }
+  const bottle = /水筒|ステンレスマグ|マグボトル/.test(name);
+  const display = /ディスプレイ|モニター/.test(name);
+  if (bottle === display) return null;
+  if (bottle && /シームレスせん|せんとパッキンが一体/.test(name) &&
+      !/シームレスせん.{0,6}(?:非対応|なし|では|対象外)|パッキン.{0,4}別売/.test(all)) {
+    const volume = s => unique([...s.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)\s*(ml|l)(?![a-z])/ig)]
+      .map(([,n,u]) => Number(n)*(u.length===1 ? 1000 : 1)));
+    const ml = volume(name);
+    if (ml && ml === volume(all) && Number.isSafeInteger(ml))
+      return { title:'水筒 '+model, spec:{kind:'bottle',ml,integrated:true} };
+  }
+  if (display && !/テレビ|ノートパソコン|モニター用|モニターアーム|最大入力/.test(name)) {
+    const size = s => unique([...s.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)\s*(?:型|インチ)/g)].map(m=>Number(m[1])));
+    const resolution = s => unique([...s.matchAll(/(\d{3,5})\s*[×xX]\s*(\d{3,5})/g)].map(m=>m[1]+'×'+m[2]));
+    const inches = size(name);
+    const pixels = resolution(name);
+    if (inches && inches === size(all) && pixels && pixels === resolution(all) &&
+        !/非対応|入力信号のみ|表示不可/.test(all))
+      return { title:'ディスプレイ '+model, spec:{kind:'display',inches,pixels} };
+  }
+  return null;
+}
