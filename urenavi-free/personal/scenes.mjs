@@ -1,0 +1,53 @@
+// Only structured, independently curated maker facts reach this planner.
+// Each sentence family requires the complete set of facts behind its benefit.
+const positive = n => Number.isSafeInteger(n) && n > 0;
+const paragraph = (...parts) => parts.join('\n\n');
+const rules = [
+  {
+    needs: { kind:'bottle', dishwasher:'all', lid:true, gasket:true, ml:positive },
+    write({ml}, name, brand) {
+      if (!brand) return null;
+      const identity = name+'（'+ml+'mL）';
+      const wash = brand+'のこの水筒、\n本体もフタもパッキンも、全部食洗機OK。';
+      const fact = identity+'。本体とフタ、パッキンを含む全パーツが食洗機対応。';
+      if (ml < 500) return {fact, text:paragraph(
+        '散歩のお供に、500mLだとちょっと多い。\nそんな日は、'+ml+'mLの水筒で出かけませんか？',
+        wash, '帰ったら、朝使ったマグカップと一緒に食洗機へ。', identity)};
+      if (ml <= 650) return {fact, text:paragraph(
+        ml === 500 ? 'お弁当箱は食洗機に入れるのに、\n水筒だけ手洗いするの、地味に面倒じゃないですか？' :
+          '職場で飲むお茶、500mLだと夕方にちょっと足りない。\nこの水筒なら、あと'+(ml-500)+'mL入ります。',
+        wash, '仕事から帰ったら、ボトル用のスポンジを取り出す前に、\n水筒もお弁当箱と一緒に食洗機へ。',
+        '毎日の洗い物を少しでもラクにしたい人に。', identity)};
+      return {fact, text:paragraph(
+        '部活の水筒が出てきたのは、夕食のお皿を食洗機に入れたあと。\nそこからもう一度、手洗いを始めるのは面倒ですよね。',
+        identity, wash, '食洗機に入るサイズなら、'+ml+'mLの水筒も夕食のお皿と一緒に洗えます。')};
+    }
+  },
+  {
+    needs: { kind:'binder', binding:'pressure', staples:false, release:'rub', sheets:positive },
+    write({sheets}, name) {
+      const capacity = 'コピー用紙約'+sheets+'枚';
+      return {fact:capacity+'を針なしで圧着。とじ部を硬い物でこすると外せる。', text:paragraph(
+        '会議中はひとまとめに。終わったら、1枚ずつスキャンしたい。', name,
+        '針を使わずに、'+capacity+'をギュッと圧着。\nとじたところをペンのキャップなど硬いものでこすれば、紙を外せます。',
+        'あとでバラす資料なら、とじるときに「外しやすさ」も選んでみませんか？')};
+    }
+  },
+  {
+    needs: { kind:'paperRoll', stopper:true, oneHand:true, magnet:true, diameterCm:positive, heightCm:positive },
+    write({diameterCm,heightCm}, name) {
+      const size = '直径'+diameterCm+'cm・高さ'+heightCm+'cm';
+      return {fact:'マグネット式。ストッパーで片手カットに対応。対応ロールは'+size+'。', text:paragraph(
+        '片手でボウルを支えたまま、もう片方の手でキッチンペーパーを1枚。',
+        'ストッパーがロールを押さえてくれるから、ボウルから手を離さずに切れます。\nマグネットがつく冷蔵庫の側面に取り付ければ、調理台はまな板を置くスペースに。',
+        name+'\n対応するロールは'+size+'です。')};
+    }
+  }
+];
+export function plan(spec, name, brand) {
+  if (!spec || !name) return null;
+  const rule = rules.find(({needs}) => Object.keys(needs).length === Object.keys(spec).length &&
+    Object.entries(needs).every(([k,v]) => Object.hasOwn(spec,k) &&
+      (typeof v === 'function' ? v(spec[k]) : spec[k] === v)));
+  return rule?.write(spec,name,brand) ?? null;
+}

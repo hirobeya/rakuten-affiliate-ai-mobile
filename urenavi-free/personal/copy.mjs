@@ -39,7 +39,7 @@ export function copyResult(body, source) {
     if (!original || (body.edited !== undefined && body.edited !== original) ||
         risk.test(original) || quality.catalogueOnly(original) ||
         safety.guardUnsupportedBenefitCopy(item, original) !== original) return null;
-    return { input, original, title, maker: source.maker, draftState: 'generated',
+    return { input, original, title, evidence:source.fact, maker: source.maker, draftState: 'generated',
       text: publicationText(body, original) };
   }
   if (!['A', 'B'].includes(input)) return null;

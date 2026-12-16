@@ -128,7 +128,10 @@ import { personalStorage, threadsIntent } from './personal-state.mjs';
   maker.target = '_blank';
   maker.rel = 'noopener noreferrer';
   const combined = button('PR文と照合済みリンクをコピー', () => copyReviewed(true));
-  card.append(element('strong', 'メーカー仕様に基づく紹介文'), preview, maker,
+  const evidence = document.createElement('details');
+  const facts = element('p');
+  evidence.append(element('summary', '紹介文の根拠を見る'), facts, maker);
+  card.append(element('strong', 'メーカー仕様に基づく紹介文'), preview, evidence,
     button('PR文をコピー', () => copyReviewed()), combined);
   const compose = button('PR文を入れてThreadsを開く', () => copyReviewed(false, true));
   compose.dataset.threads = '';
@@ -163,6 +166,8 @@ import { personalStorage, threadsIntent } from './personal-state.mjs';
       editorialTarget = target;
       preview.textContent = result.text;
       maker.href = result.maker;
+      facts.textContent = result.evidence;
+      evidence.open = false;
       approvedText = {value:result.text, key:result.reviewKey, input:JSON.stringify({...input,edited:result.original})};
       card.hidden = false;
       syncTransfer();
