@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { authenticate, githubConfigured, githubLogin } from './personal/auth.mjs';
 import { fixtureCatalog, release, reservedCatalog, resolveCopySource } from './personal/providers.mjs';
 import { copyResult } from './personal/copy.mjs';
+import { threadsPlan } from './personal/threads-plan.mjs';
 import { activeGrant, redisCommand, withReservation } from './personal/reservation.mjs';
 import { ledger, officialLink, yahooReferralSettings } from './personal/ledger.mjs';
 
@@ -161,11 +162,12 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const reviewKey = output?.text ? createHash('sha256').update(JSON.stringify([
             owner, source.provider, source.origin, ...(source.grantHash ? [source.grantHash] : []), source.target, source.title, source.fact, body.channel, output.text
           ])).digest('hex') : null;
+          const plan = reviewKey ? threadsPlan(body, output) : null;
           if (body.action === 'copy') {
-            return reviewKey && body.reviewKey === reviewKey ? json({ text: output.text }) :
+            return reviewKey && body.reviewKey === reviewKey ? json({ text: output.text, plan }) :
               json({ message: '本文・媒体の審査結果を確認してください。' }, 409);
           }
-          return output ? json({ ...output, reviewKey }) : json({ message: '許可された入力と媒体を確認してください。' }, 400);
+          return output ? json({ ...output, reviewKey, plan }) : json({ message: '許可された入力と媒体を確認してください。' }, 400);
         }
         if (url.pathname === '/api/personal-link' && request.method === 'POST') {
           if (body.source === 'yahoo' && body.channel !== env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL) return json({}, 400);
@@ -245,3 +247,4 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
 }
 
 export default personalWorker();
+

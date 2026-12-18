@@ -1,4 +1,4 @@
-import { extract, personalStorage, threadsIntent } from './personal-state.mjs';
+import { extract, personalStorage, threadsIntent, threadsEditorialIntent, threadsHistory } from './personal-state.mjs';
 
 (async () => {
   const section = find('personal-section');
@@ -16,6 +16,7 @@ import { extract, personalStorage, threadsIntent } from './personal-state.mjs';
     section.append(element('p', '端末の保存状態を確認できません。投稿準備を停止しました。'));
     return;
   }
+  const dailyHistory = threadsHistory(localStorage, info.owner, info.fixture);
   let approvedText = null;
   let fixtureRef = null;
   let catalogTitle = null;
@@ -176,9 +177,85 @@ import { extract, personalStorage, threadsIntent } from './personal-state.mjs';
   const transfer = element('div');
   transfer.hidden = true;
   transfer.append(compose, element('p', '紹介文だけをThreadsに渡します。リンクは別途貼り付けてください。自動投稿はしません。', 'meta'));
-  direct.before(localFacts, candidatePanel, card, transfer);
+  const daily = element('section');
+  daily.className = 'personal-daily';
+  daily.hidden = true;
+  direct.before(localFacts, candidatePanel, card, daily, transfer);
+  function syncDaily() {
+    daily.replaceChildren();
+    const plan = approvedText?.plan;
+    daily.hidden = channel.value !== 'threads' || !plan?.posts || plan.posts.length !== 3;
+    if (daily.hidden) return;
+    daily.append(element('h3', '今日のThreads投稿（3本）'),
+      element('p', '朝・昼は商品を宣伝しない投稿。夜はPRと公式リンクで紹介します。投稿前に内容を確認し、必要ならThreadsで編集してください。', 'meta'));
+    const labels = ['朝｜共感', '昼｜役立つ情報', '夜｜商品紹介（PR）'];
+    for (const [index, post] of plan.posts.entries()) {
+      const row = element('div', '', 'personal-daily-post');
+      let records = [];
+      try { records = dailyHistory.list(); } catch {}
+      const posted = records.some(r=>r.date===dailyHistory.date() && r.reviewKey===approvedText.key && r.slot===post.slot);
+      const previouslyUsed = index !== 2 && records.some(r=>r.text===post.text);
+      if (previouslyUsed && !posted) row.append(element('p','同じ文章が過去に投稿済みです。Threadsで内容を変えてから投稿してください。','meta'));
+      const text = element('p', post.text);
+      text.style.whiteSpace = 'pre-wrap';
+      row.append(element('strong', labels[index]), text,
+        button('文章をコピー', () => copyDaily(index)),
+        button('Threadsを開く', () => copyDaily(index, true)));
+      row.lastElementChild.disabled = info.fixture !== false;
+      if (!info.fixture) {
+        const confirm = button(posted ? '投稿済み（本人確認）' : '投稿済みにする', () => {
+          if (!approvedText || daily.hidden || section.hidden) return;
+          try {
+            if (!dailyHistory.confirm(approvedText.key, post.slot, post.text)) throw new Error();
+            syncDaily();
+            renderDailyHistory();
+          } catch { note.textContent = '端末に投稿確認を保存できません。'; }
+        });
+        confirm.disabled = posted;
+        row.append(confirm);
+      }
+      if (index === 2) {
+        const withLink = button('PR文と照合済みリンクをコピー', () => copyReviewed(true));
+        withLink.dataset.dailyLink = '';
+        withLink.hidden = !(approvedLink && editorialTarget && info.approvedMedium === channel.value);
+        row.append(withLink, element('p', '照合済みリンクがない場合は、公式ページで発行して夜の投稿に貼り付けてください。', 'meta'));
+      }
+      daily.append(row);
+    }
+  }
+  async function copyDaily(index, open = false) {
+    const approval = approvedText;
+    const post = approval?.plan?.posts[index];
+    if (!post || daily.hidden || section.hidden || channel.value !== 'threads' || document.body.dataset.personalView !== 'prepare') return;
+    if (index === 2) return copyReviewed(false, open);
+    const reviewing = revision;
+    const input = editorialTarget ? JSON.parse(approval.input) : copyInput(true);
+    async function checkedText() {
+      const result = await request('/api/personal-copy', {...input, action:'copy', reviewKey:approval.key});
+      if (result.status !== 200 || result.text !== approval.value || JSON.stringify(result.plan) !== JSON.stringify(approval.plan) ||
+          approvedText !== approval || revision !== reviewing || section.hidden || daily.hidden || document.hidden ||
+          document.body.dataset.personalView !== 'prepare') throw new Error('Plan changed');
+      return post.text;
+    }
+    try {
+      if (open) {
+        const text = await checkedText();
+        const url = threadsEditorialIntent(text, info.fixture);
+        if (!url) throw new Error('Intent unavailable');
+        location.assign(url);
+      } else if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({'text/plain':checkedText().then(text=>new Blob([text],{type:'text/plain'}))})]);
+        note.textContent = '文章をコピーしました。';
+      } else {
+        await navigator.clipboard.writeText(await checkedText());
+        note.textContent = '文章をコピーしました。';
+      }
+    } catch { note.textContent = '現在の3投稿を再確認してください。'; }
+  }
   function syncTransfer() {
     transfer.hidden = !threadsIntent(approvedText?.value, channel.value, info.fixture);
+    syncDaily();
+    compose.hidden = !daily.hidden;
   }
   let editorialTarget = null;
   function resetCard() {
@@ -187,9 +264,13 @@ import { extract, personalStorage, threadsIntent } from './personal-state.mjs';
     card.hidden = true;
     preview.textContent = '';
     approvedText = null;
+    daily.hidden = true;
+    daily.replaceChildren();
   }
   function syncCombined() {
     combined.hidden = !(approvedLink && editorialTarget && info.approvedMedium === channel.value);
+    const dailyLink = daily.querySelector('[data-daily-link]');
+    if (dailyLink) dailyLink.hidden = combined.hidden;
   }
   async function generateCard(verified = false) {
     resetCard();
@@ -220,7 +301,7 @@ import { extract, personalStorage, threadsIntent } from './personal-state.mjs';
       else maker.removeAttribute('href');
       makerFacts.textContent = result.evidence;
       makerEvidence.open = false;
-      approvedText = {value:result.text, key:result.reviewKey, input:JSON.stringify({...input,edited:result.original})};
+      approvedText = {value:result.text, key:result.reviewKey, plan:result.plan, input:JSON.stringify({...input,edited:result.original})};
       card.hidden = false;
       syncTransfer();
       syncCombined();
@@ -281,7 +362,7 @@ import { extract, personalStorage, threadsIntent } from './personal-state.mjs';
       const response = await request('/api/personal-copy', input);
       if (reviewing !== revision) return;
       if (!useEdited) edited.value = response.original ?? '';
-      if (response.text && response.reviewKey) approvedText = { value: response.text, key: response.reviewKey, input: JSON.stringify(copyInput(true)) };
+      if (response.text && response.reviewKey) approvedText = { value: response.text, key: response.reviewKey, plan:response.plan, input: JSON.stringify(copyInput(true)) };
       syncTransfer();
       persist();
       note.textContent = approvedText ? '確認済み。PR表記付きでコピーできます。' :
@@ -389,6 +470,20 @@ import { extract, personalStorage, threadsIntent } from './personal-state.mjs';
   form.addEventListener('submit', event => event.preventDefault());
   const table = element('div');
   const earnings = element('div');
+  const dailyLog = element('div');
+  function renderDailyHistory() {
+    dailyLog.replaceChildren(element('h3','Threads 3投稿の本人確認履歴'));
+    try {
+      const records = dailyHistory.list();
+      if (!records.length) dailyLog.append(element('p','投稿済みの確認はまだありません。'));
+      for (const entry of records) {
+        const label = {morning:'朝',midday:'昼',evening:'夜（PR）'}[entry.slot];
+        const detail = element('details');
+        detail.append(element('summary',entry.date+' ｜ '+label+' ｜ 本人確認済み'),element('p',entry.text));
+        dailyLog.append(detail);
+      }
+    } catch { dailyLog.append(element('p','端末の投稿確認履歴を読み込めません。')); }
+  }
   const historyNote = element('p');
   const earningsNote = element('p');
   historyNote.role = earningsNote.role = 'status';
@@ -617,9 +712,10 @@ import { extract, personalStorage, threadsIntent } from './personal-state.mjs';
     const panel = element('section');
     panel.dataset.personalPanel = view;
     panel.append(heading, ...(view === 'prepare' ? [form, note] :
-      view === 'history' ? [historyNote, table] : [earningsNote, earnings, resultsForm]));
+      view === 'history' ? [historyNote, dailyLog, table] : [earningsNote, earnings, resultsForm]));
     section.append(panel);
   }
+  renderDailyHistory();
   navigation.hidden = false;
   showView('search');
   addEventListener('urenavi-personal-select', event => {
@@ -681,3 +777,4 @@ import { extract, personalStorage, threadsIntent } from './personal-state.mjs';
   });
   renderLedger().catch(() => { note.textContent = '台帳を読み込めません。'; });
 })().catch(() => {});
+

@@ -106,3 +106,38 @@ export function extract(title, description = "") {
   }
   return null;
 }
+
+
+// Normal editorial posts are transferred only after the Worker revalidates the
+// currently approved plan. This is not the PR intent (which requires PR).
+export function threadsEditorialIntent(text, fixture) {
+  if (fixture !== false || typeof text !== 'string' || !text.trim() ||
+      /(?:https?:|www\.|yahoo\.jp\/|^PR\b)/iu.test(text) || [...text].length > 500) return null;
+  return 'https://www.threads.com/intent/post?text=' + encodeURIComponent(text);
+}
+
+// Local, owner-scoped record of explicit user confirmations. A copied or opened
+// composer is never evidence that anything was published.
+export function threadsHistory(storage, owner, fixture, now = Date.now) {
+  const key = 'urenavi-personal-threads-history:' + owner;
+  const date = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Tokyo'}).format(now());
+  const list = () => {
+    if (fixture !== false) return [];
+    const value = JSON.parse(storage.getItem(key) ?? '[]');
+    if (!Array.isArray(value)) throw new Error('Invalid history');
+    return value;
+  };
+  return {
+    list,
+    date,
+    confirm(reviewKey, slot, text) {
+      if (fixture !== false || !/^[a-f0-9]{64}$/.test(reviewKey) ||
+          !['morning','midday','evening'].includes(slot) || typeof text !== 'string' ||
+          !text.trim() || [...text].length > 500) return false;
+      const records = list();
+      if (records.some(r=>r.date===date() && r.reviewKey===reviewKey && r.slot===slot)) return true;
+      storage.setItem(key, JSON.stringify([{date:date(),reviewKey,slot,text}, ...records].slice(0, 180)));
+      return true;
+    }
+  };
+}

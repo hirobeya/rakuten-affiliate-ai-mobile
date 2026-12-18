@@ -22,3 +22,8 @@ body:not([data-personal-view="earnings"]) [data-personal-panel="earnings"] { dis
 #personal-section details :is(label, button), #personal-section p button { margin-block-start: .5rem; }
 #personal-section button { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 #personal-section button[data-threads] { width: 100%; background: #101828; color: white; padding: .85rem; border-color: #101828; }
+
+
+#personal-section .personal-daily { display: grid; gap: .75rem; min-width: 0; }
+#personal-section .personal-daily-post { min-width: 0; padding: .8rem; border: 1px solid var(--line); border-radius: .65rem; }
+#personal-section .personal-daily-post button { margin: .25rem .25rem .25rem 0; }
