@@ -28,9 +28,9 @@ const copyFixture = Object.freeze({
   fact: '商品名: 収納ボックス\n商品説明\n5面から取り出せるので大きな荷物を取り出しやすい。'
 });
 
-export function resolveCopySource(body, env) {
+export function resolveCopySource(body, env, owner) {
   const { provider, input, fixtureRef } = body;
-  if (input === 'C') return editorialSource(body, env);
+  if (input === 'C') return editorialSource(body, env, owner);
   const policy = copyPermissions.affiliate_post;
   if (!Object.hasOwn(policy.api, provider)) return null;
   if (input === 'B') {
@@ -111,7 +111,7 @@ export async function reservedCatalog(provider, params, env, grant, command, pro
   const query = (provider === 'rakuten' ? catalog.parseQuery : yahoo.parseYahooQuery)(params);
   if (!query || query.mode === 'rising') return { state: 'invalid' };
   if (provider === 'rakuten' && env.URENAVI_FREE_RAKUTEN_ORIGIN !== env.PERSONAL_ORIGIN) return { state: 'closed' };
-  const api = provider === 'rakuten' ? rakuten.createRakuten(env, providerFetch) : yahoo.createYahoo(env, providerFetch, yahooReferrals(env));
+  const api = provider === 'rakuten' ? rakuten.createRakuten(env, providerFetch) : yahoo.createYahoo(env, providerFetch, yahooReferrals(env), {includeIdentity:true});
   if (!api) return { state: 'closed' };
   const upstream = provider === 'rakuten' && ['popular', 'commission'].includes(query.mode) ? { ...query, mode: 'search' } : query;
   // Yahoo! item search v3 allows 30 requests per minute per app ID.
@@ -124,3 +124,4 @@ export async function reservedCatalog(provider, params, env, grant, command, pro
     return { ...data, products: catalog.orderProducts(products, query.mode) };
   } });
 }
+

@@ -1,5 +1,5 @@
 import { candidate, confirmedSource } from './personal/selection.mjs';
-import { editorialProducts } from './personal/editorial.mjs';
+import { editorialProducts, independentMatcher } from './personal/editorial.mjs';
 import { createHash } from 'node:crypto';
 import { authenticate, githubConfigured, githubLogin } from './personal/auth.mjs';
 import { fixtureCatalog, release, reservedCatalog, resolveCopySource } from './personal/providers.mjs';
@@ -157,7 +157,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             sha: env.WORKER_VERSION?.tag ?? null });
         }
         if (url.pathname === '/api/personal-copy' && request.method === 'POST') {
-          const source = body.selection ? confirmedSource(body,env,owner) : resolveCopySource(body, env);
+          const source = body.selection ? confirmedSource(body,env,owner) : resolveCopySource(body, env, owner);
           const output = copyResult(body, source);
           const reviewKey = output?.text ? createHash('sha256').update(JSON.stringify([
             owner, source.provider, source.origin, ...(source.grantHash ? [source.grantHash] : []), source.target, source.title, source.fact, body.channel, output.text
@@ -211,9 +211,11 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           if (result.state === 'completed') {
             const data = result.result;
             if (provider !== 'yahoo' || !Array.isArray(data.products)) return json(data);
+            const matchIndependent = independentMatcher(env,owner);
             return json({...data, products:data.products.map(p => {
-              const selection = candidate(p,env,owner);
-              return selection ? {...p,selection} : p;
+              const {lookupJAN,lookupCondition,...publicProduct} = p;
+              const selection = matchIndependent(p) ?? candidate(publicProduct,env,owner);
+              return selection ? {...publicProduct,selection} : publicProduct;
             })});
           }
           if (result.state === 'invalid') return json({ message: '検索条件を確認してください。' }, 400);

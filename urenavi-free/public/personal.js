@@ -207,7 +207,11 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     // The night draft already contains the exact reviewed PR. Keep its evidence
     // accessible there rather than exposing a duplicate publication card.
     card.hidden = true;
-    try { dailyDraft.save(JSON.parse(approvedText.input)); syncResume(); }
+    try {
+      const saved = dailyDraft.save(JSON.parse(approvedText.input));
+      syncResume();
+      if (!saved && selection?.independent) note.textContent = '今回の照合は現在の画面だけで有効です。画面を閉じた場合は商品を選び直してください。';
+    }
     catch { note.textContent = '今日の投稿準備を端末に保存できません。'; }
     daily.append(element('h3', '今日のThreads投稿（3本）'),
       element('p', '朝・昼は商品を宣伝しない投稿。夜はPRと公式リンクで紹介します。投稿前に内容を確認し、必要ならThreadsで編集してください。広告にあたる内容を追加する際はPR表記を付けてください。', 'meta'));
@@ -313,10 +317,10 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     const target = productUrl.value;
     candidatePanel.hidden = true;
     localFacts.hidden = info.fixture || selectedSource !== 'yahoo' || channel.value === 'room' ||
-      !productUrl.readOnly || library.has(target) || !target.startsWith('https://store.shopping.yahoo.co.jp/');
+      !productUrl.readOnly || library.has(target) || selection?.independent || !target.startsWith('https://store.shopping.yahoo.co.jp/');
     if (selectedSource !== 'yahoo' || channel.value === 'room') return;
-    if (selection && !selection.local && channel.value !== info.approvedMedium) clearSelection();
-    if (selection && !verified) {
+    if (selection && !selection.local && !selection.independent && channel.value !== info.approvedMedium) clearSelection();
+    if (selection && !selection.independent && !verified) {
       details.textContent = selection.title+' ｜ '+(selection.fact ?? (selection.spec.kind === 'generic' ? selection.spec.field.label+' '+selection.spec.field.value : Object.entries(selection.spec).filter(([k])=>k!=='kind')
         .map(([k,v])=>({inches:v+'型',pixels:'解像度 '+v,ml:v+'mL',integrated:'せんとパッキンが一体',lengthCm:'収納時 '+v+'cm',grams:v+'g',ribCm:'親骨 '+v+'cm'})[k]).join('、')));
       candidatePanel.hidden = false;
@@ -325,13 +329,14 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     if (!selection && !library.has(target)) return;
     const token = revision;
     try {
-      const input = selection ? {input:'B',selection,confirmed:true,provider:'yahoo',target,channel:channel.value} : {input:'C', provider:'yahoo', target, channel:channel.value};
+      const input = selection?.independent ? {input:'C',match:selection.match,provider:'yahoo',target,channel:channel.value} :
+        selection ? {input:'B',selection,confirmed:true,provider:'yahoo',target,channel:channel.value} : {input:'C', provider:'yahoo', target, channel:channel.value};
       const result = await request('/api/personal-copy', input);
       if (token !== revision || target !== productUrl.value) return;
       if (!result.text || !result.reviewKey || result.title !== (selection?.title ?? library.get(target))) throw new Error();
       editorialTarget = target;
       preview.textContent = result.text;
-      heading.textContent = selection ? '本人確認済みの仕様に基づく紹介文' : 'メーカー仕様に基づく紹介文';
+      heading.textContent = selection?.independent ? '許諾済み商品仕様に基づく紹介文' : selection ? '本人確認済みの仕様に基づく紹介文' : 'メーカー仕様に基づく紹介文';
       maker.hidden = !result.maker;
       if (result.maker) maker.href = result.maker;
       else maker.removeAttribute('href');

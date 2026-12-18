@@ -128,7 +128,7 @@ function normalizeSearchHit(hit, referrals) {
   return product && { ...product, affiliateUrl: referral.link };
 }
 
-function createYahoo(env, send = fetch, referrals = null) {
+function createYahoo(env, send = fetch, referrals = null, { includeIdentity = false } = {}) {
   if (env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED !== 'true' || !env.URENAVI_FREE_YAHOO_APP_ID) return null;
   return {
     async search(query) {
@@ -180,7 +180,8 @@ function createYahoo(env, send = fetch, referrals = null) {
         entry, product: query.mode === 'trend' ? normalizeTrend(entry) : normalizeSearchHit(entry, referrals)
       })).filter(item => item.product);
       if (entries.length && !valid.length) throw new Error('YAHOO_INVALID_RESPONSE');
-      const products = valid.filter(({ entry }) => query.mode === 'trend' || matchesYahooProduct(entry, query.keyword)).map(({ product }) => product);
+      const products = valid.filter(({ entry }) => query.mode === 'trend' || matchesYahooProduct(entry, query.keyword)).map(({ product,entry }) =>
+        includeIdentity && query.mode !== 'trend' ? {...product, lookupJAN:typeof entry.janCode === 'string' ? entry.janCode : null, lookupCondition:entry.condition} : product);
       const unique = new Map(products.map(product => [product.code, product]));
       const filtered = [...unique.values()].filter(product => (!query.minPrice || product.price >= Number(query.minPrice)) && (!query.maxPrice || product.price <= Number(query.maxPrice)));
       const updatedOn = trend?.meta?.last_modified;
@@ -194,3 +195,4 @@ function createYahoo(env, send = fetch, referrals = null) {
 }
 
 module.exports = { createYahoo, normalize, parseYahooQuery, matchesProductIntent: matchesYahooProduct };
+

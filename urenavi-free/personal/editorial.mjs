@@ -1,4 +1,5 @@
-import { permittedFeed } from './feed.mjs';
+import { permittedFeed, permittedGTINs, validGTIN } from './feed.mjs';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 const verifiedSources = new WeakSet();
 import { plan } from './scenes.mjs';
 // Checked manufacturer specs, 2026-12-16. Marketplace data is never a prompt.
@@ -37,11 +38,43 @@ for (const {paths,title,maker,spec,brand} of records) {
       target, title, maker, fact:draft.fact, text:draft.text }));
   }
 }
-export function editorialSource(body, env) {
+const listing = /^https:\/\/store\.shopping\.yahoo\.co\.jp\/[\w-]+\/[\w.-]+\.html$/;
+function matchSignature(secret, owner, target, source) {
+  return createHmac('sha256',secret).update(JSON.stringify(['independent-gtin-v1',owner,target,source.gtin,source.grantHash])).digest('hex');
+}
+export function independentMatcher(env, owner) {
+  if (!owner || !env.PERSONAL_GITHUB_CLIENT_SECRET || env.PERSONAL_FIXTURES !== 'false') return () => null;
+  const available = permittedGTINs(env,index);
+  return p => {
+  if (p.source !== 'yahoo' || !listing.test(p.productUrl) || p.lookupCondition !== 'new' ||
+      !validGTIN(p.lookupJAN) || typeof p.title !== 'string' || index.has(p.productUrl)) return null;
+  const source = available.get(p.lookupJAN);
+  if (!source) return null;
+  // Corroborate identity, never copy merchant specifications or seller claims.
+  const title = p.title.normalize('NFKC').toUpperCase();
+  const model = source.model.toUpperCase();
+  const tokens = title.match(/[A-Z0-9-]+/g) ?? [];
+  const brand = source.brand.normalize('NFKC').toUpperCase();
+  const brandMatch = /^[A-Z0-9-]+$/.test(brand) ? tokens.includes(brand) : title.includes(brand);
+  if (!brandMatch || !title.includes(source.category.normalize('NFKC').toUpperCase()) || !tokens.includes(model) ||
+      /交換用|互換|対応機種|専用ケース|中古|ジャンク|部品|セット|いずれか|選べる/.test(title)) return null;
+  return {independent:true,title:source.title,match:{gtin:source.gtin,signature:matchSignature(env.PERSONAL_GITHUB_CLIENT_SECRET,owner,p.productUrl,source)}};
+  };
+}
+export const independentMatch = (p,env,owner) => independentMatcher(env,owner)(p);
+export function editorialSource(body, env, owner) {
   if (env.PERSONAL_FIXTURES !== 'false' || body.provider !== 'yahoo' ||
       !['threads','instagram'].includes(body.channel) ||
-      Object.keys(body).some(k => !['input','provider','target','channel','edited','action','reviewKey'].includes(k))) return null;
-  const source = index.get(body.target) ?? permittedFeed(env,index).get(body.target);
+      Object.keys(body).some(k => !['input','provider','target','channel','edited','action','reviewKey','match'].includes(k))) return null;
+  let source;
+  if (body.match !== undefined) {
+    const m = body.match;
+    if (!owner || !env.PERSONAL_GITHUB_CLIENT_SECRET || !listing.test(body.target) ||
+        !m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).length !== 2 || !validGTIN(m.gtin) || typeof m.signature !== 'string' || !/^[a-f0-9]{64}$/.test(m.signature)) return null;
+    const record = permittedGTINs(env,index).get(m.gtin);
+    if (!record || !timingSafeEqual(Buffer.from(m.signature,'hex'),Buffer.from(matchSignature(env.PERSONAL_GITHUB_CLIENT_SECRET,owner,body.target,record),'hex'))) return null;
+    source = Object.freeze({...record,target:body.target});
+  } else source = index.get(body.target) ?? permittedFeed(env,index).get(body.target);
   if (source) verifiedSources.add(source);
   return source ?? null;
 }
@@ -52,3 +85,4 @@ export function editorialDraft(source) {
 export function editorialProducts(env) {
   return Array.from([...index.values(), ...permittedFeed(env,index).values()], ({title,target}) => ({title,target}));
 }
+

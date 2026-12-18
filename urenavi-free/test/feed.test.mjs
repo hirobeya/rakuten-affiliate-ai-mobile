@@ -74,3 +74,79 @@ test('licensed independent measured facts automate previously unsupported catego
   ]) assert.equal((await post(environment([{...row,additionalProperty:properties}]),input)).status,400);
   assert.equal((await post(environment([row],{social:false}),input)).status,400);
 });
+
+import { independentMatch } from '../personal/editorial.mjs';
+import { validGTIN } from '../personal/feed.mjs';
+import { threadsDraft } from '../public/personal-state.mjs';
+import yahoo from '../lib/yahoo.js';
+test('GTIN join generates a new listing from independent licensed facts only, with no shop registration',async()=>{
+  const gtin='4901234567894';
+  assert.equal(validGTIN(gtin),true);
+  const row={'@type':'Product',brand:'検証用',model:'M650',category:'マウス',name:'検証用 マウス M650',
+    url:'https://maker.example/m650',gtin,additionalProperty:[{'@type':'PropertyValue',name:'重量',value:101,unitText:'g'}]};
+  const env={...environment([row]),PERSONAL_GITHUB_CLIENT_SECRET:'test-only-secret'};
+  const target='https://store.shopping.yahoo.co.jp/newshop/item.html';
+  assert.equal(editorialProducts(env).some(p=>p.target===target),false);
+  const product={source:'yahoo',title:'検証用 マウス M650',productUrl:target,lookupJAN:gtin,lookupCondition:'new',description:'販売者の未許諾説明 999g'};
+  const selection=independentMatch(product,env,'test-owner');
+  assert.ok(selection?.independent);
+  const input={input:'C',provider:'yahoo',channel:'threads',target,match:selection.match};
+  const draft=await (await post(env,input)).json();
+  assert.match(draft.text,/101g/);
+  assert.doesNotMatch(draft.text,/999g|未許諾/);
+  assert.equal(draft.plan.posts.length,3);
+  assert.equal((await post(env,{...input,action:'copy',edited:draft.original,reviewKey:draft.reviewKey})).status,200);
+  assert.equal((await post(env,{...input,target:target.replace('newshop','other')})).status,400);
+  assert.equal((await post(env,{...input,match:{...input.match,signature:'0'.repeat(64)}})).status,400);
+  for (const change of [{lookupCondition:'used'},{lookupJAN:'4901234567895'},{title:product.title+' 専用ケース'},{title:'別ブランド マウス M650'},{title:'検証用 マウス M650L'}]) assert.equal(independentMatch({...product,...change},env,'test-owner'),null);
+  for (const changed of [environment([row],{generation:false}),environment([row],{until:0}),environment([row,row]),environment([{...row,url:'https://icecat.biz/test'}],{host:'icecat.biz'})]) {
+    const blocked={...changed,PERSONAL_GITHUB_CLIENT_SECRET:env.PERSONAL_GITHUB_CLIENT_SECRET};
+    assert.equal(independentMatch(product,blocked,'test-owner'),null);
+    assert.equal((await post(blocked,input)).status,400);
+  }
+  const other=independentMatch(product,env,'another-owner');
+  assert.equal((await post(env,{...input,match:other.match})).status,400);
+  const storage={getItem:()=>null,setItem:()=>assert.fail('No storage of search-bound token'),removeItem:()=>{}};
+  assert.equal(threadsDraft(storage,'test-owner',false).save(input),false);
+  let calls=0;
+  const send=async()=>{calls++;return Response.json({hits:[{code:'newshop_item',name:product.title,price:2000,url:target,janCode:gtin,condition:'new'}]})};
+  const config={URENAVI_FREE_YAHOO_TERMS_CONFIRMED:'true',URENAVI_FREE_YAHOO_APP_ID:'fixture'};
+  const standard=(await yahoo.createYahoo(config,send).search({mode:'search',keyword:'マウス'})).products[0];
+  assert.equal(standard.lookupJAN,undefined);
+  const personal=(await yahoo.createYahoo(config,send,null,{includeIdentity:true}).search({mode:'search',keyword:'マウス'})).products[0];
+  assert.equal(personal.lookupJAN,gtin);
+  assert.equal(personal.lookupCondition,'new');
+  assert.equal(calls,2);
+});
+
+test('reserved search to three reviewed posts strips upstream lookup metadata and prevents extra upstream calls',async()=>{
+  const gtin='4901234567894';
+  const row={'@type':'Product',brand:'検証用',model:'M650',category:'マウス',name:'検証用 マウス M650',
+    url:'https://maker.example/m650',gtin,additionalProperty:[{'@type':'PropertyValue',name:'重量',value:101,unitText:'g'}]};
+  const target='https://store.shopping.yahoo.co.jp/newshop/item.html';
+  const env={...environment([row]),PERSONAL_GITHUB_CLIENT_SECRET:'fixture',URENAVI_FREE_YAHOO_TERMS_CONFIRMED:'true',
+    URENAVI_FREE_YAHOO_APP_ID:'fixture',URENAVI_FREE_REDIS_URL:'https://fixture.upstash.io',URENAVI_FREE_REDIS_TOKEN:'fixture',
+    PERSONAL_UPSTASH_EMAIL:'fixture@example.invalid',PERSONAL_UPSTASH_API_KEY:'fixture'};
+  const now=Math.floor(Date.now()/1000);
+  let calls=0,redis=0;
+  const worker=personalWorker({auth:async()=> 'test-owner',
+    catalogPolicy:{yahoo:{live:true,grant:{unit:'gtin-test',start:now-1,end:now+60,remaining:1}}},
+    usageFetch:async url=>Response.json(url.endsWith('/databases')?[{database_id:'96ad0856-03b1-4ee7-9666-e81abd0349e1',endpoint:'fixture',type:'free',state:'active',auto_upgrade:false,db_request_limit:500000}]:{total_monthly_requests:1}),
+    redisFetch:async()=>Response.json({result:++redis===1?'send':1}),
+    providerFetch:async()=>{calls++;return Response.json({hits:[{code:'shop_item',name:row.name,description:'未許諾 999g',url:target,price:2000,janCode:gtin,condition:'new'}]})}
+  });
+  const response=await worker.fetch(new Request(origin+'/api/yahoo?mode=search&keyword='+encodeURIComponent('マウス'),{headers:{'Sec-Fetch-Site':'same-origin'}}),env);
+  assert.equal(response.status,200);
+  const product=(await response.json()).products[0];
+  assert.equal(product.lookupJAN,undefined);
+  assert.equal(product.lookupCondition,undefined);
+  assert.equal(product.selection.independent,true);
+  const input={input:'C',match:product.selection.match,provider:'yahoo',target,channel:'threads'};
+  const send=body=>worker.fetch(new Request(origin+'/api/personal-copy',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
+  const draft=await (await send(input)).json();
+  assert.equal(draft.plan.posts.length,3);
+  assert.doesNotMatch(draft.text,/999g/);
+  assert.equal((await send({...input,action:'copy',edited:draft.original,reviewKey:draft.reviewKey})).status,200);
+  assert.equal(calls,1);
+  assert.equal(redis,2);
+});

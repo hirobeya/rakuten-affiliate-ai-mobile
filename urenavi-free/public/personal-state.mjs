@@ -153,7 +153,7 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
     if (fixture !== false || input?.channel !== 'threads') return null;
     const {provider} = input;
     if (!['yahoo','rakuten'].includes(provider)) return null;
-    if (input.input === 'C' && provider === 'yahoo' && listing.test(input.target)) {
+    if (input.input === 'C' && input.match === undefined && provider === 'yahoo' && listing.test(input.target)) {
       return {input:'C',provider,target:input.target,channel:'threads'};
     }
     if (input.input !== 'B' || input.confirmed !== true) return null;

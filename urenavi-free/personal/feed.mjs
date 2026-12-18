@@ -79,29 +79,52 @@ function prepare(row, host) {
   return draft && {title, maker:maker.href, text:draft.text, fact:draft.fact.startsWith(title) ? draft.fact : title+'。'+draft.fact};
 }
 
-export function permittedFeed(env, reserved) {
-  const empty = new Map();
+// GTIN identifiers are used only to join catalogue navigation to independently
+// licensed facts. The merchant's description is never part of the draft.
+export function validGTIN(value) {
+  if (typeof value !== 'string' || !/^(?:\d{8}|\d{13})$/.test(value) || /^0+$/.test(value)) return false;
+  const digits = [...value].map(Number);
+  const check = digits.pop();
+  return (10-digits.reverse().reduce((sum,d,i)=>sum+d*(i%2===0?3:1),0)%10)%10 === check;
+}
+function readFeed(env, reserved) {
+  const empty = {listings:new Map(), gtins:new Map()};
   if (env?.PERSONAL_FIXTURES !== 'false' || !env.PERSONAL_SUPPLIER_JSON || !env.PERSONAL_SUPPLIER_GRANT) return empty;
   try {
     const raw = env.PERSONAL_SUPPLIER_JSON;
     const grant = JSON.parse(env.PERSONAL_SUPPLIER_GRANT);
     if (grant.source !== 'independent-supplier' || !grant.license?.trim() ||
         !/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(grant.host) ||
-        /(^|\.)(yahoo\.co\.jp|rakuten\.co\.jp|yahooapis\.jp|rakuten\.ne\.jp)$/.test(grant.host) ||
+        /(^|\.)(yahoo\.co\.jp|rakuten\.co\.jp|yahooapis\.jp|rakuten\.ne\.jp|icecat\.(?:biz|com)|iceclog\.com)$/.test(grant.host) ||
         !Number.isSafeInteger(grant.until) || grant.until <= Date.now() ||
         !['analysis','generation','cache','storage','social','affiliate','threads','instagram'].every(k=>grant[k] === true) ||
         createHash('sha256').update(raw).digest('hex') !== grant.sha256) return empty;
     const rows = JSON.parse(raw);
     if (!Array.isArray(rows)) return empty;
-    const result = new Map(), seen = new Set();
+    const listings = new Map(), gtins = new Map(), seen = new Set(), seenGTIN = new Set();
     for (const row of rows) {
+      if (!row || typeof row !== 'object') return empty;
       const target = row.offers?.url;
-      if (typeof target !== 'string' || !listing.test(target) || seen.has(target) || reserved.has(target)) return empty;
-      seen.add(target);
+      const gtin = row.gtin;
+      if (target === undefined && gtin === undefined) return empty;
+      if (target !== undefined) {
+        if (typeof target !== 'string' || !listing.test(target) || seen.has(target) || reserved.has(target)) return empty;
+        seen.add(target);
+      }
+      if (gtin !== undefined) {
+        if (!validGTIN(gtin) || seenGTIN.has(gtin)) return empty;
+        seenGTIN.add(gtin);
+      }
       const data = prepare(row,grant.host);
-      if (data) result.set(target,Object.freeze({...data,grantHash:grant.sha256,target,provider:'yahoo',input:'C',origin:'supplier'}));
+      if (!data) continue;
+      const source = {...data,grantHash:grant.sha256,provider:'yahoo',input:'C',origin:'supplier'};
+      if (target) listings.set(target,Object.freeze({...source,target}));
+      if (gtin) gtins.set(gtin,Object.freeze({...source,gtin,brand:row.brand,model:row.model,category:row.category}));
     }
-    return result;
+    return {listings,gtins};
   } catch { return empty; }
 }
 
+
+export const permittedFeed = (env,reserved) => readFeed(env,reserved).listings;
+export const permittedGTINs = (env,reserved) => readFeed(env,reserved).gtins;
