@@ -610,7 +610,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       earnings.append(element('p', '専用台帳は現在利用できません。'));
       return null;
     }
-    if (!data.posts.length) table.append(element('p', '投稿履歴はまだありません。'));
+    if (!data.posts.length) table.append(element('p', '商品紹介の投稿履歴はまだありません。'));
     for (const post of data.posts) {
       const row = element('p', post.title + ' ｜ ' + post.channel + ' ｜ ' + (post.state === 'posted' ? '投稿済み' : '準備済み'));
       if (post.state === 'prepared') {
