@@ -167,7 +167,7 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
     if (input.selection) {
       const {local,title,spec} = input.selection;
       if (provider !== 'yahoo' || local !== true || !listing.test(input.target) || !text(title,120) || !spec ||
-          (!['bottle','display','umbrella'].includes(spec.kind) && !validateGeneric(title,spec)) || JSON.stringify(spec).length > 400) return null;
+          (!['bottle','display','umbrella'].includes(spec.kind) && !validateGeneric(title,spec)) || JSON.stringify(spec).length > 600) return null;
       return {input:'B',provider,target:input.target,channel:'threads',confirmed:true,selection:{local:true,title,spec}};
     }
     if (!text(input.title,120) || !text(input.fact,600) || !text(input.edited,600)) return null;
@@ -193,7 +193,10 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
 // Owner-supplied independent specification notes, not catalogue API originals.
 // Only measured, explicitly labelled fields are accepted across categories.
 const positiveMeasure = '(?:[1-9]\\d*(?:\\.\\d+)?|0\\.\\d*[1-9]\\d*)';
+// Explicit independent capabilities: no inferred function from product name or measurements.
+const capabilityPattern = /^(?:左右(?:どちら側)?から(?:でも)?(?:水量|残量|温度|充電残量)を確認できる|(?:高さ|角度|高さと角度|角度と高さ)を調整できる|折りたたんで収納できる|(?:ふた|カバー|取っ手|仕切り|トレー)を取り外せる)$/u;
 const genericFields = {
+  '機能': capabilityPattern,
   '重量': new RegExp('^(?:約)?'+positiveMeasure+'\\s*(?:g|kg)$','i'),
   '容量': new RegExp('^(?:約)?'+positiveMeasure+'\\s*(?:mL|L)$','i'),
   '外寸': new RegExp('^(?:約)?幅\\s*'+positiveMeasure+'\\s*×\\s*奥行\\s*'+positiveMeasure+'\\s*×\\s*高さ\\s*'+positiveMeasure+'\\s*(?:mm|cm)$','i')
@@ -204,7 +207,7 @@ const validField = field => field && Object.keys(field).length === 2 &&
 export function genericMeasures(spec) {
   if (!spec || !validField(spec.field)) return null;
   const rest = Object.hasOwn(spec,'additional') ? spec.additional : [];
-  if (!Array.isArray(rest) || rest.length > 2 || !rest.every(validField)) return null;
+  if (!Array.isArray(rest) || rest.length > 3 || !rest.every(validField)) return null;
   const fields = [spec.field,...rest];
   return new Set(fields.map(f=>f.label)).size === fields.length ? fields : null;
 }
@@ -234,7 +237,7 @@ export function extractOwnerSpec(note, listingTitle) {
   const fields = [...facts].filter(([k])=>Object.hasOwn(genericFields,k));
   if (!fields.length || fields.some(([label,value])=>!genericFields[label].test(value))) return null;
   // Retain every independently confirmed measurement, with a single primary attribute for topic selection.
-  const ordered = ['外寸','容量','重量'].filter(k=>facts.has(k)).map(label=>({label,value:facts.get(label)}));
+  const ordered = ['機能','外寸','容量','重量'].filter(k=>facts.has(k)).map(label=>({label,value:facts.get(label)}));
   const [field,...additional] = ordered;
   const spec = {kind:'generic',model,field,...(additional.length ? {additional} : {})};
   return validateGeneric(title,spec) ? {title,spec,fact:ordered.map(f=>f.label+' '+f.value).join('。')} : null;

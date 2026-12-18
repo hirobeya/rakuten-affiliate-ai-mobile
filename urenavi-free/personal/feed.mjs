@@ -48,6 +48,11 @@ function genericSpec(row,title) {
   const fields = new Map();
   const units = {重量:['g','kg'],容量:['mL','L'],外寸幅:['mm','cm'],外寸奥行:['mm','cm'],外寸高さ:['mm','cm']};
   for (const entry of row.additionalProperty) {
+    if (entry?.name==='機能') {
+      if (entry['@type']!=='PropertyValue' || fields.has('機能') || entry.unitText!==undefined || typeof entry.value!=='string') return null;
+      fields.set('機能',entry);
+      continue;
+    }
     if (!entry || entry['@type'] !== 'PropertyValue' || !Object.hasOwn(units,entry.name) ||
         fields.has(entry.name) || !units[entry.name].includes(entry.unitText) ||
         typeof entry.value !== 'number' || !Number.isFinite(entry.value) || entry.value <= 0) return null;
@@ -56,6 +61,7 @@ function genericSpec(row,title) {
   const dims = ['外寸幅','外寸奥行','外寸高さ'].map(k=>fields.get(k));
   if (dims.some(Boolean) && (!dims.every(Boolean) || !dims.every(d=>d.unitText===dims[0].unitText))) return null;
   const measures = [];
+  if (fields.has('機能')) measures.push({label:'機能',value:fields.get('機能').value});
   if (dims.every(Boolean)) measures.push({label:'外寸',value:'幅'+dims[0].value+'×奥行'+dims[1].value+'×高さ'+dims[2].value+dims[0].unitText});
   for (const label of ['容量','重量']) if (fields.has(label)) {
     const {value,unitText} = fields.get(label);

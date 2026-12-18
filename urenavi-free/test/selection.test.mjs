@@ -94,3 +94,31 @@ test('unregistered real model retains independently verified fractional and mult
   const bad={...body,selection:{...body.selection,spec:{...selection.spec,additional:[{label:'外寸',value:'幅1×奥行2×高さ3cm'}]}}};
   assert.equal(confirmedSource(bad,env,'local'),null);
 });
+test('independent verified functions lead the copy and the Threads topic across new real categories',()=>{
+  // Manufacturer specifications: https://www.tiger-corporation.com/ja/jpn/product/kettle-pot/pcl-n/
+  // https://www.elecom.co.jp/products/HA-STFD01IV.html
+  for (const [title,model,functionText,topic,needle] of [
+    ['タイガー 電気ケトル PCL-N100','PCL-N100','左右どちら側からでも水量を確認できる','visibility','水量'],
+    ['エレコム スマホスタンド HA-STFD01IV','HA-STFD01IV','高さと角度を調整できる','adjustment','姿勢']
+  ]) {
+    const note='商品名: '+title+'\n型番: '+model+'\n機能: '+functionText;
+    const selection=extractOwnerSpec(note,title);
+    assert.ok(selection);
+    const body={input:'B',channel:'threads',confirmed:true,provider:'yahoo',target:p.productUrl,selection:{...selection,local:true}};
+    const source=confirmedSource(body,env,'local');
+    const copy=copyResult(body,source);
+    assert.ok(copy?.text,JSON.stringify(source));
+    assert.ok(copy.text.includes(functionText));
+    assert.ok(copy.text.includes(needle));
+    assert.ok(copy.evidence.includes(functionText));
+    assert.equal(threadsPlan(body,copy)?.topic,topic);
+    assert.equal(confirmedSource({...body,confirmed:false},env,'local'),null);
+    assert.equal(copyResult({...body,edited:copy.original+'絶対安心'},source),null);
+    for (const bad of ['高さを調整できない','水量を確認できるので必ず安全','最安','高さを調整できるが別売']) {
+      assert.equal(extractOwnerSpec(note.replace(functionText,bad),title),null);
+    }
+    const map=new Map(),draft=threadsDraft({getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)},'local',false);
+    assert.ok(draft.save(body));
+    assert.ok(confirmedSource(draft.load(),env,'local'));
+  }
+});

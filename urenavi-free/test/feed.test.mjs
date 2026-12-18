@@ -174,3 +174,15 @@ test('licensed measured feed preserves all independent positive fractional measu
   assert.equal((await post(env,{...input,action:'copy',reviewKey:result.reviewKey,edited:result.original})).status,200);
   assert.equal((await post(environment([row],{generation:false}),input)).status,400);
 });
+test('licensed independent capability leads generic product copy, invalid capability and revoked rights remain closed',async()=>{
+  const row={'@type':'Product',brand:'検証用',model:'KT80',category:'ケトル',name:'検証用 ケトル KT80',
+    url:'https://maker.example/kt80',offers:{url:'https://store.shopping.yahoo.co.jp/test/kt80.html'},
+    additionalProperty:[{'@type':'PropertyValue',name:'機能',value:'左右どちら側からでも水量を確認できる'},{'@type':'PropertyValue',name:'容量',value:0.8,unitText:'L'}]};
+  const env=environment([row]),input={input:'C',provider:'yahoo',channel:'threads',target:row.offers.url};
+  const draft=await (await post(env,input)).json();
+  assert.match(draft.text,/水量を確認できる[\s\S]*0.8L/);
+  assert.equal(draft.plan.topic,'visibility');
+  assert.equal((await post(env,{...input,action:'copy',edited:draft.original,reviewKey:draft.reviewKey})).status,200);
+  assert.equal((await post(environment([row],{generation:false}),input)).status,400);
+  assert.equal((await post(environment([{...row,additionalProperty:[{...row.additionalProperty[0],value:'絶対安全'}]}]),input)).status,400);
+});

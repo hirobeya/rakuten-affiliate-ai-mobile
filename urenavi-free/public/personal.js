@@ -147,10 +147,10 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   const localFacts = element('details');
   localFacts.hidden = true;
   const paste = document.createElement('textarea');
-  paste.placeholder = '商品名: 商品名と型番\n型番: ABC123\n重量: 250g';
+  paste.placeholder = '商品名: 商品名と型番\n型番: ABC123\n重量: 250g\n機能: 高さを調整できる';
   paste.setAttribute('aria-label','仕様の読み取り');
   localFacts.append(element('summary','手元の仕様を貼り付けて読み取る'),
-    element('p','利用できる手元の資料から読み取ります。商品APIの原文は貼り付けないでください。登録外の商品は商品名・型番と、重量／容量／外寸のうち確認済みの項目を記入できます。読み取り後、原文は端末内で破棄します。','meta'),paste);
+    element('p','利用できる手元の資料から読み取ります。商品APIの原文は貼り付けないでください。登録外の商品は商品名・型番と、重量／容量／外寸／機能のうち確認済みの項目を記入できます。機能は「高さを調整できる」「折りたたんで収納できる」など、公式に確認できた内容だけ記入してください。読み取り後、原文は端末内で破棄します。','meta'),paste);
   const readFacts = button('仕様を読み取る', () => {
     revision++;
     resetCard();
@@ -159,7 +159,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     const model = entry?.title.split(' ')[1];
     const models = title.value.normalize('NFKC').match(/(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9-]{2,20}(?![A-Z0-9-])/gi)?.filter(v=>/\d/.test(v));
     if (!entry || (entry.spec.kind !== 'generic' && (!models?.length || !models.every(v=>v.toUpperCase()===model)))) {
-      note.textContent = '型番の一致と必要な仕様を確認できません。商品名・型番・重量／容量／外寸を確認してください。';
+      note.textContent = '型番の一致と必要な仕様を確認できません。商品名・型番・機能／重量／容量／外寸を確認してください。';
       return;
     }
     paste.value = '';

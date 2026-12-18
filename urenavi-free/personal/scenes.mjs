@@ -93,6 +93,29 @@ export function plan(spec, name, brand) {
     const {label,value} = spec.field;
     const measures = genericMeasures(spec);
     const fact = measures.map(f=>f.label+' '+f.value).join('。');
+    const capability = measures.find(f=>f.label==='機能');
+    if (capability) {
+      const action = capability.value;
+      const visual = action.match(/(水量|残量|温度|充電残量)を確認できる$/u);
+      const adjust = action.match(/^(高さ|角度|高さと角度|角度と高さ)を調整できる$/u);
+      const remove = action.match(/^(ふた|カバー|取っ手|仕切り|トレー)を取り外せる$/u);
+      let lead,close;
+      if (visual) {
+        lead = visual[1]+'を確かめたいとき、見る方向によって表示が隠れるのは困りますよね。';
+        close = '置く向きを変えることが多い方や、確認する方向を気にせず選びたい方に。';
+      } else if (adjust) {
+        lead = '使う場所や姿勢が変わるたび、同じ'+adjust[1]+'では使いにくいことも。';
+        close = 'いつも同じ場所で使うとは限らない方や、使う姿勢に合わせたい方に。';
+      } else if (remove) {
+        lead = '使う前や片付けるとき、'+remove[1]+'が外せるかどうかも意外と大切。';
+        close = '必要なときに'+remove[1]+'を外して扱いたい方に。';
+      } else if (action === '折りたたんで収納できる') {
+        lead = '使い終わった道具を出しっぱなしにせず、しまっておきたい。';
+        close = '使うときだけ広げて、使わない時間の置き場所も考えて選びたい方に。';
+      } else return null;
+      const specs = measures.filter(f=>f.label!=='機能').map(f=>f.label+'は'+f.value+'。').join('');
+      return {fact,text:paragraph(lead,name+'は'+action+'仕様です。'+specs,close)};
+    }
     const scenes = {
       '重量':['同じような道具でも、重さは意外と違うもの。','今使っている道具を量って、重さの違いを比べてみませんか？'],
       '容量':['必要な量は、人によって違いますよね。','普段必要な量を書き出して、この容量で足りるか考えてみませんか？'],
