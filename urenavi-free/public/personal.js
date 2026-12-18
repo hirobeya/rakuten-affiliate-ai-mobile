@@ -609,7 +609,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         });
         row.append(posted);
       }
-      if (post.state === 'posted' && post.item_key && (info.fixture || (info.yahooLink && post.target_url && post.item_key.startsWith('yahoo-link:')))) row.append(button('再紹介する', () => {
+      if (post.state === 'posted' && post.item_key && (info.fixture || (post.independent_target && library.has(post.independent_target)) || (info.yahooLink && post.target_url && post.item_key.startsWith('yahoo-link:')))) row.append(button('再紹介する', () => {
         if (pendingBlocksChanges()) return;
         selectedSource = linkSource.value = post.source;
         yahooHelp.hidden = selectedSource !== 'yahoo';
@@ -620,7 +620,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         itemKey = post.item_key.startsWith('yahoo-link:') ? undefined : post.item_key;
         reintroOf = post.post_id;
         catalogTitle = null;
-        title.value = post.title;
+        clearSelection();
+        title.value = post.independent_title ?? post.title;
         channel.value = post.channel;
         fact.value = edited.value = '';
         confirmed.checked = false;
@@ -628,7 +629,11 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         approvedText = null;
         note.textContent = '再紹介として準備しています。';
         persist();
-        if (post.source === 'yahoo' && post.target_url) {
+        if (post.source === 'yahoo' && post.independent_target && library.has(post.independent_target)) {
+          productUrl.value = post.independent_target;
+          productUrl.readOnly = true;
+        }
+        if (post.source === 'yahoo' && post.target_url && info.yahooLink && post.channel === info.approvedMedium) {
           affiliateUrl.value = post.target_url;
           productUrl.value = new URL(post.target_url).searchParams.get('vc_url') ?? '';
           productUrl.readOnly = Boolean(productUrl.value);
@@ -693,7 +698,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         return;
       }
       if (!title.value.trim()) return;
-      if (((!linkDetails.hidden && affiliateUrl.value) || (reintroOf && !itemKey)) && !approvedLink) {
+      if (((!linkDetails.hidden && affiliateUrl.value) || (reintroOf && !itemKey && !(selectedSource === 'yahoo' && library.has(productUrl.value)))) && !approvedLink) {
         note.textContent = 'リンクを保存する場合は、先に商品先を照合してください。';
         return;
       }
@@ -708,7 +713,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       }
       const receipt = await request('/api/personal-ledger', {
         action: 'prepare', source: selectedSource,
-        title: catalogTitle === title.value && !confirmed.checked ? '提供元の商品' : title.value,
+        title: editorialTarget && approvedText && JSON.parse(approvedText.input).target === productUrl.value ? (selection?.title ?? library.get(productUrl.value) ?? title.value) :
+          catalogTitle === title.value && !confirmed.checked ? '提供元の商品' : title.value,
         channel: channel.value,
         ...operation, itemKey, reintroOf, reintroConfirmed: reintroOf !== null,
         ...(approvedLink ? { target: productUrl.value, affiliate: approvedLink } :
@@ -770,7 +776,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     note.textContent = '';
     if (selectedSource === 'yahoo') channel.value = info.approvedMedium || 'threads';
     title.value = library.get(productUrl.value) ?? event.detail.title;
-    if (!info.fixture && !library.has(productUrl.value)) selection = event.detail.selection ?? null;
+    selection = !info.fixture && !library.has(productUrl.value) ? event.detail.selection ?? null : null;
     catalogTitle = info.fixture || library.has(productUrl.value) ? null : title.value;
     fact.value = edited.value = '';
     confirmed.checked = false;

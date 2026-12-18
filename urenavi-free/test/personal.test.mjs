@@ -673,3 +673,25 @@ test('Threads intent passes only reviewed text as one parameter and excludes lin
   for (const medium of ['room','instagram']) assert.equal(threadsIntent(text,medium,false),null);
   for (const fixture of [true, undefined]) assert.equal(threadsIntent(text,'threads',fixture),null);
 });
+
+
+test('direct Yahoo Threads posts can be reintroduced from independent verified targets without storing a short link',async()=>{
+  const epoch=randomUUID();
+  const env={PERSONAL_ORIGIN:origin,PERSONAL_FIXTURES:'false',PERSONAL_DB:fixtureDb(),PERSONAL_LEDGER_EPOCH:epoch,PERSONAL_LEDGER_WRITES:'true'};
+  const app=personalWorker({auth:async()=>owner});
+  const endpoint='/api/personal-ledger';
+  const send=(data)=>app.fetch(request(endpoint,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(data)}),env);
+  const prepare={action:'prepare',epoch,operationId:randomUUID(),source:'yahoo',channel:'threads',
+    title:'サーモス 真空断熱ケータイマグ JNL-S500',target:'https://store.shopping.yahoo.co.jp/irodorikukan/jnl504.html'};
+  const first=await send(prepare);
+  assert.equal(first.status,201);
+  const saved=await first.json();
+  assert.equal((await send({action:'posted',epoch,postId:saved.postId})).status,200);
+  const history=await (await app.fetch(request(endpoint),env)).json();
+  assert.equal(history.posts[0].target_url,null);
+  assert.equal(history.posts[0].independent_target,prepare.target);
+  assert.equal(history.posts[0].independent_title,prepare.title);
+  assert.equal((await send({...prepare,operationId:randomUUID(),reintroOf:saved.postId,reintroConfirmed:true})).status,201);
+  assert.equal((await send({...prepare,operationId:randomUUID(),reintroOf:saved.postId,reintroConfirmed:true,target:'https://store.shopping.yahoo.co.jp/irodorikukan/other.html'})).status,409);
+  assert.equal((await send({...prepare,operationId:randomUUID()})).status,409);
+});

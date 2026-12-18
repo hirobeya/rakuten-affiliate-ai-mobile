@@ -55,3 +55,22 @@ test('Unlicensed, conflicting, ambiguous, incomplete or changed sources stay clo
     bad({additionalProperty:[{...props[0],value:99},...props.slice(1)]})
   ]) assert.equal(editorialProducts(env).length,count);
 });
+
+
+test('licensed independent measured facts automate previously unsupported categories without manual notes', async()=>{
+  const row = {'@type':'Product',brand:'検証用',model:'M650',category:'マウス',name:'検証用 マウス M650',
+    url:'https://maker.example/m650',offers:{url:'https://store.shopping.yahoo.co.jp/test/m650.html'},
+    additionalProperty:[{'@type':'PropertyValue',name:'重量',value:101,unitText:'g'}]};
+  const env=environment([row]);
+  const input={input:'C',provider:'yahoo',channel:'threads',target:row.offers.url};
+  const response=await (await post(env,input)).json();
+  assert.match(response.text,/101g/);
+  assert.equal(response.plan.posts.length,3);
+  assert.equal((await (await post(env,{...input,action:'copy',edited:response.original,reviewKey:response.reviewKey})).json()).text,response.text);
+  for (const properties of [
+    [...row.additionalProperty,{...row.additionalProperty[0],value:200}],
+    [{...row.additionalProperty[0],unitText:'unknown'}],
+    [{'@type':'PropertyValue',name:'外寸幅',value:20,unitText:'cm'}]
+  ]) assert.equal((await post(environment([{...row,additionalProperty:properties}]),input)).status,400);
+  assert.equal((await post(environment([row],{social:false}),input)).status,400);
+});

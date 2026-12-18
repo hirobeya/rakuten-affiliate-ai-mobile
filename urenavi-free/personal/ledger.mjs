@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import rakuten from '../lib/rakuten.js';
+import { editorialProducts } from './editorial.mjs';
 
 const opFormat = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const providers = new Set(['rakuten', 'yahoo']);
@@ -27,6 +28,15 @@ function secureUrl(input) {
 function yahooProductPath(url) {
   return url.hostname === 'store.shopping.yahoo.co.jp' &&
     /^\/[\w-]+\/[\w.-]+\.html$/.test(url.pathname) ? url.origin + url.pathname : null;
+}
+
+function independentTargets(env) {
+  const result = new Map();
+  for (const {target,title} of editorialProducts(env)) {
+    const path = yahooProductPath(new URL(target));
+    if (path) result.set('yahoo-link:'+createHash('sha256').update(path).digest('hex'),{target,title});
+  }
+  return result;
 }
 
 export function officialLink(source, item, supplied, env = {}) {
@@ -165,7 +175,12 @@ export async function ledger(request, env, owner, body, url, { fixtureKeys = fal
     const results = await query(db, `SELECT provider,report_period,confirmed_count,confirmed_amount,observed_at
       FROM results WHERE owner_id = ? ORDER BY report_period DESC`, owner).all();
     const rejections = await query(db, 'SELECT operation_id,epoch,reason FROM operation_rejections WHERE owner_id = ?', owner).all();
-    return reply(200, { version: 2, owner, epoch, writes: env.PERSONAL_LEDGER_WRITES === 'true', posts: posts.results, results: results.results, rejections: rejections.results });
+    const known = fixtureKeys ? new Map() : independentTargets(env);
+    const enriched = posts.results.map(post => {
+      const verified = post.source === 'yahoo' && known.get(post.item_key);
+      return verified ? {...post, independent_target:verified.target, independent_title:verified.title} : post;
+    });
+    return reply(200, { version: 2, owner, epoch, writes: env.PERSONAL_LEDGER_WRITES === 'true', posts: enriched, results: results.results, rejections: rejections.results });
   }
   if (request.method !== 'POST') return reply(405);
   if (!body || body.epoch !== epoch || env.PERSONAL_LEDGER_WRITES !== 'true') {
@@ -191,3 +206,4 @@ export async function ledger(request, env, owner, body, url, { fixtureKeys = fal
   }
   return reply(400);
 }
+
