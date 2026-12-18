@@ -27,3 +27,7 @@ body:not([data-personal-view="earnings"]) [data-personal-panel="earnings"] { dis
 #personal-section .personal-daily { display: grid; gap: .75rem; min-width: 0; }
 #personal-section .personal-daily-post { min-width: 0; padding: .8rem; border: 1px solid var(--line); border-radius: .65rem; }
 #personal-section .personal-daily-post button { margin: .25rem .25rem .25rem 0; }
+
+#personal-section .personal-post-links { display: grid; gap: .45rem; margin-top: .6rem; }
+#personal-section .personal-post-links > a { overflow-wrap: anywhere; }
+#personal-section .personal-post-links > p { margin: 0; }

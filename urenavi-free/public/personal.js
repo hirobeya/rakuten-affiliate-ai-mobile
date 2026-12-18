@@ -75,9 +75,9 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
   officialProduct.target = '_blank';
   officialProduct.rel = 'noopener noreferrer';
   const linkUnavailable = element('p', 'Yahoo!のリンク照合は、登録済みInstagramの提携設定後に利用できます。', 'meta');
-  const direct = element('div');
-  direct.append(element('strong', 'Threadsで紹介する手順'),
-    element('p', '① 下の公式商品ページで商品とYahoo! JAPAN IDを確認し、「アフィリエイトで紹介する」からリンクをコピーします。'),
+  const direct = element('details');
+  direct.append(element('summary', 'アフィリエイトリンクの発行手順'),
+    element('p', '① 公式商品ページで商品とYahoo! JAPAN IDを確認し、「アフィリエイトで紹介する」からリンクをコピーします。'),
     element('p', '② ウレナビに戻り、夜のPR投稿の「Threadsを開く」を押します（3投稿がない場合は「PR文を入れてThreadsを開く」）。リンクはクリップボードに残ります。'),
     element('p', '③ 登録済みアカウントの新規投稿で、本文末にリンクを貼り付けて確認します。返信欄には掲載しないでください。'),
     element('p', '短縮URLのリンク先と報酬の受取先はウレナビで照合できません。短縮URLは履歴にも保存しません。', 'meta'));
@@ -189,11 +189,23 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
   form.prepend(resumeDaily);
   syncResume();
   direct.before(localFacts, candidatePanel, card, daily, transfer);
+  function restorePostControls() {
+    // Reparent existing controls, preserving event handlers and authorization state.
+    card.insertBefore(makerEvidence, card.querySelector('button'));
+    for (const control of [direct, officialProduct, yahooHelp]) form.insertBefore(control, linkUnavailable);
+  }
   function syncDaily() {
+    restorePostControls();
     daily.replaceChildren();
     const plan = approvedText?.plan;
     daily.hidden = channel.value !== 'threads' || !plan?.posts || plan.posts.length !== 3;
-    if (daily.hidden) return;
+    if (daily.hidden) {
+      card.hidden = !(editorialTarget && approvedText?.value);
+      return;
+    }
+    // The night draft already contains the exact reviewed PR. Keep its evidence
+    // accessible there rather than exposing a duplicate publication card.
+    card.hidden = true;
     try { dailyDraft.save(JSON.parse(approvedText.input)); syncResume(); }
     catch { note.textContent = '今日の投稿準備を端末に保存できません。'; }
     daily.append(element('h3', '今日のThreads投稿（3本）'),
@@ -228,7 +240,18 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
         const withLink = button('PR文と照合済みリンクをコピー', () => copyReviewed(true));
         withLink.dataset.dailyLink = '';
         withLink.hidden = !(approvedLink && editorialTarget && info.approvedMedium === channel.value);
-        row.append(withLink, element('p', '照合済みリンクがない場合は、公式ページで発行して夜の投稿に貼り付けてください。', 'meta'));
+        row.append(withLink);
+        if (editorialTarget) row.append(makerEvidence);
+        if (!officialProduct.hidden) {
+          const links = element('div', '', 'personal-post-links');
+          links.append(officialProduct);
+          if (!direct.hidden) {
+            links.append(element('p', '公式商品ページでリンクを発行 → 夜のThreadsを開く → 本文末に貼り付け。', 'meta'), direct, yahooHelp);
+          } else {
+            links.append(element('p', '照合済みリンクがない場合は、公式発行リンクを確認して夜の投稿に貼り付けてください。', 'meta'));
+          }
+          row.append(links);
+        }
       }
       daily.append(row);
     }
@@ -266,6 +289,7 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
     transfer.hidden = !threadsIntent(approvedText?.value, channel.value, info.fixture);
     syncDaily();
     compose.hidden = !daily.hidden;
+    transfer.querySelector('p').hidden = !daily.hidden;
   }
   let editorialTarget = null;
   function resetCard() {
@@ -275,6 +299,7 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
     preview.textContent = '';
     approvedText = null;
     daily.hidden = true;
+    restorePostControls();
     daily.replaceChildren();
   }
   function syncCombined() {
