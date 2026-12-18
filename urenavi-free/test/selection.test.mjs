@@ -68,3 +68,29 @@ test('independent generic facts reject contradictory and unlabelled records',()=
   assert.equal(extractOwnerSpec(base,'マウス M651'),null);
   assert.equal(extractOwnerSpec(base,'マウス M650 交換用'),null);
 });
+
+test('unregistered real model retains independently verified fractional and multiple measurements',()=>{
+  // Tiger official specifications (PCL-N100, including base): https://www.tiger-corporation.com/ja/jpn/product/kettle-pot/pcl-n/
+  const title='タイガー 電気ケトル PCL-N100';
+  const note='商品名: '+title+'\n型番: PCL-N100\n容量: 1L\n重量: 約0.99kg\n外寸: 約幅16.5×奥行22.3×高さ21.6cm';
+  const selection=extractOwnerSpec(note,title);
+  assert.ok(selection);
+  const body={input:'B',channel:'threads',confirmed:true,provider:'yahoo',target:'https://store.shopping.yahoo.co.jp/tiger-online/pcl-n100.html',selection:{...selection,local:true}};
+  const source=confirmedSource(body,env,'local');
+  const result=copyResult(body,source);
+  assert.ok(result?.text);
+  for (const value of ['1L','0.99kg','16.5×奥行22.3×高さ21.6cm']) {
+    assert.ok(result.evidence.includes(value),value);
+    assert.ok(result.text.includes(value),value);
+  }
+  assert.equal(threadsPlan(body,result)?.posts.length,3);
+  const map=new Map();
+  const draft=threadsDraft({getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)},'local',false);
+  assert.ok(draft.save(body));
+  assert.ok(confirmedSource(draft.load(),env,'local'));
+  assert.equal(copyResult({...body,edited:result.original.replace('0.99kg','0.5kg')},source),null);
+  assert.equal(extractOwnerSpec(note.replace('0.99kg','0kg'),title),null);
+  assert.equal(extractOwnerSpec(note.replace('1L','0.8L'),title)?.spec.additional[0].value,'0.8L');
+  const bad={...body,selection:{...body.selection,spec:{...selection.spec,additional:[{label:'外寸',value:'幅1×奥行2×高さ3cm'}]}}};
+  assert.equal(confirmedSource(bad,env,'local'),null);
+});

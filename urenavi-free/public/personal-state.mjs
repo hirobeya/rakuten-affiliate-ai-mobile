@@ -192,21 +192,30 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
 
 // Owner-supplied independent specification notes, not catalogue API originals.
 // Only measured, explicitly labelled fields are accepted across categories.
+const positiveMeasure = '(?:[1-9]\\d*(?:\\.\\d+)?|0\\.\\d*[1-9]\\d*)';
 const genericFields = {
-  '重量': /^(?:約)?[1-9]\d*(?:\.\d+)?\s*(?:g|kg)$/i,
-  '容量': /^(?:約)?[1-9]\d*(?:\.\d+)?\s*(?:mL|L)$/i,
-  '外寸': /^(?:約)?幅\s*[1-9]\d*(?:\.\d+)?\s*×\s*奥行\s*[1-9]\d*(?:\.\d+)?\s*×\s*高さ\s*[1-9]\d*(?:\.\d+)?\s*(?:mm|cm)$/i
+  '重量': new RegExp('^(?:約)?'+positiveMeasure+'\\s*(?:g|kg)$','i'),
+  '容量': new RegExp('^(?:約)?'+positiveMeasure+'\\s*(?:mL|L)$','i'),
+  '外寸': new RegExp('^(?:約)?幅\\s*'+positiveMeasure+'\\s*×\\s*奥行\\s*'+positiveMeasure+'\\s*×\\s*高さ\\s*'+positiveMeasure+'\\s*(?:mm|cm)$','i')
 };
+const validField = field => field && Object.keys(field).length === 2 &&
+  typeof field.label === 'string' && Object.hasOwn(genericFields,field.label) &&
+  typeof field.value === 'string' && field.value.length <= 64 && genericFields[field.label].test(field.value);
+export function genericMeasures(spec) {
+  if (!spec || !validField(spec.field)) return null;
+  const rest = Object.hasOwn(spec,'additional') ? spec.additional : [];
+  if (!Array.isArray(rest) || rest.length > 2 || !rest.every(validField)) return null;
+  const fields = [spec.field,...rest];
+  return new Set(fields.map(f=>f.label)).size === fields.length ? fields : null;
+}
 const modelPattern = /^[A-Z][A-Z0-9-]{2,23}$/;
 const validModel = model => typeof model === 'string' && modelPattern.test(model) && /\d/.test(model);
 const modelTokens = value => value.normalize('NFKC').toUpperCase().match(/[A-Z0-9-]+/g) ?? [];
 export function validateGeneric(title,spec) {
   return typeof title === 'string' && title.length <= 100 && title === title.normalize('NFKC').trim() &&
     !/[\p{Cc}\p{Cf}:<>]|https?|www\.|交換用|互換|中古|ジャンク|専用ケース/u.test(title) &&
-    spec?.kind === 'generic' && Object.keys(spec).length === 3 && validModel(spec.model) &&
-    modelTokens(title).includes(spec.model) && typeof spec.field?.label === 'string' && Object.hasOwn(genericFields,spec.field.label) &&
-    Object.keys(spec.field).length === 2 && typeof spec.field.value === 'string' && spec.field.value.length <= 64 &&
-    genericFields[spec.field.label].test(spec.field.value);
+    spec?.kind === 'generic' && Object.keys(spec).every(k=>['kind','model','field','additional'].includes(k)) && validModel(spec.model) &&
+    modelTokens(title).includes(spec.model) && Boolean(genericMeasures(spec));
 }
 export function extractOwnerSpec(note, listingTitle) {
   if (typeof note !== 'string' || note.length > 3000 || typeof listingTitle !== 'string') return null;
@@ -224,9 +233,9 @@ export function extractOwnerSpec(note, listingTitle) {
       /交換用|互換|中古|ジャンク|専用ケース|対応機種/.test(listingTitle)) return null;
   const fields = [...facts].filter(([k])=>Object.hasOwn(genericFields,k));
   if (!fields.length || fields.some(([label,value])=>!genericFields[label].test(value))) return null;
-  // Prefer the most actionable measurable attribute. Other supplied attributes
-  // are not retained or used as claims.
-  const [label,value] = fields.find(([k])=>k==='外寸') ?? fields.find(([k])=>k==='容量') ?? fields[0];
-  const spec = {kind:'generic',model,field:{label,value}};
-  return validateGeneric(title,spec) ? {title,spec,fact:label+' '+value} : null;
+  // Retain every independently confirmed measurement, with a single primary attribute for topic selection.
+  const ordered = ['外寸','容量','重量'].filter(k=>facts.has(k)).map(label=>({label,value:facts.get(label)}));
+  const [field,...additional] = ordered;
+  const spec = {kind:'generic',model,field,...(additional.length ? {additional} : {})};
+  return validateGeneric(title,spec) ? {title,spec,fact:ordered.map(f=>f.label+' '+f.value).join('。')} : null;
 }

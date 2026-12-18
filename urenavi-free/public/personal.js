@@ -31,7 +31,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   const form = document.createElement('form');
   const evidence = element('details');
   evidence.append(element('summary', '本人確認メモで紹介文を作る'));
-  evidence.append(element('p', '商品ページで確認した特徴を短く入力してください。商品APIの情報を使う自動生成は利用できません。', 'meta'));
+  evidence.append(element('p', '公式資料で確認した仕様に加え、その機能がどんな場面で何に役立つかを確認済みの範囲で入力してください。商品APIの情報を使う自動生成は利用できません。', 'meta'));
   const linkDetails = element('details');
   linkDetails.append(element('summary', '発行済みリンクを照合する'));
   function field(label, control, initial, container = form) {

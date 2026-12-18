@@ -159,3 +159,18 @@ test('reserved search to three reviewed posts strips upstream lookup metadata an
   assert.equal(calls,1);
   assert.equal(redis,2);
 });
+test('licensed measured feed preserves all independent positive fractional measurements',async()=>{
+  const row={'@type':'Product',brand:'検証用',model:'KT80',category:'ケトル',name:'検証用 ケトル KT80',
+    url:'https://maker.example/kt80',offers:{url:'https://store.shopping.yahoo.co.jp/test/kt80.html'},
+    additionalProperty:[['容量',0.8,'L'],['重量',0.99,'kg'],['外寸幅',16.5,'cm'],['外寸奥行',22.3,'cm'],['外寸高さ',21.6,'cm']].map(([name,value,unitText])=>({'@type':'PropertyValue',name,value,unitText}))};
+  const env=environment([row]);
+  const input={input:'C',provider:'yahoo',channel:'threads',target:row.offers.url};
+  const result=await (await post(env,input)).json();
+  for(const value of ['0.8L','0.99kg','16.5×奥行22.3×高さ21.6cm']) {
+    assert.ok(result.evidence.includes(value),value);
+    assert.ok(result.text.includes(value),value);
+  }
+  assert.equal(result.plan.posts.length,3);
+  assert.equal((await post(env,{...input,action:'copy',reviewKey:result.reviewKey,edited:result.original})).status,200);
+  assert.equal((await post(environment([row],{generation:false}),input)).status,400);
+});

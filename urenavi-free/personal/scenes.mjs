@@ -1,4 +1,4 @@
-import { validateGeneric } from '../public/personal-state.mjs';
+import { validateGeneric, genericMeasures } from '../public/personal-state.mjs';
 // Structured facts only. Selection drafts require owner verification before release.
 // Each sentence family requires the complete set of facts behind its benefit.
 const positive = n => Number.isSafeInteger(n) && n > 0;
@@ -91,14 +91,18 @@ export function plan(spec, name, brand) {
   if (spec.kind === 'generic') {
     if (!validateGeneric(name,spec)) return null;
     const {label,value} = spec.field;
-    const fact = label+' '+value;
+    const measures = genericMeasures(spec);
+    const fact = measures.map(f=>f.label+' '+f.value).join('。');
     const scenes = {
       '重量':['同じような道具でも、重さは意外と違うもの。','今使っている道具を量って、重さの違いを比べてみませんか？'],
       '容量':['必要な量は、人によって違いますよね。','普段必要な量を書き出して、この容量で足りるか考えてみませんか？'],
       '外寸':['新しい道具を迎える前に、使う予定の場所の寸法を測っておきたいですね。','幅だけでなく、奥行きと高さも。手元の寸法と照らし合わせてみませんか？']
     };
     const [lead,close] = scenes[label];
-    return {fact,text:paragraph(lead,name+'の'+label+'は'+value+'。',close)};
+    const secondary = measures.slice(1).map(f=>f.label+'は'+f.value+'。').join('');
+    const checks = {'外寸':'置く場所に収まるか','容量':'普段必要な量を満たせるか','重量':'普段扱うときに無理のない重さか'};
+    const comparison = measures.length > 1 ? measures.map(f=>checks[f.label]).join('、')+'。使う前に確かめておきたい方に。' : close;
+    return {fact,text:paragraph(lead,name+'の'+label+'は'+value+'。'+secondary,comparison)};
   }
   const rule = rules.find(({needs}) => Object.keys(needs).length === Object.keys(spec).length &&
     Object.entries(needs).every(([k,v]) => Object.hasOwn(spec,k) &&

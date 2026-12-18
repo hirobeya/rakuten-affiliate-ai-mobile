@@ -55,14 +55,14 @@ function genericSpec(row,title) {
   }
   const dims = ['外寸幅','外寸奥行','外寸高さ'].map(k=>fields.get(k));
   if (dims.some(Boolean) && (!dims.every(Boolean) || !dims.every(d=>d.unitText===dims[0].unitText))) return null;
-  let field;
-  if (dims.every(Boolean)) field = {label:'外寸',value:'幅'+dims[0].value+'×奥行'+dims[1].value+'×高さ'+dims[2].value+dims[0].unitText};
-  else for (const label of ['容量','重量']) if (fields.has(label)) {
+  const measures = [];
+  if (dims.every(Boolean)) measures.push({label:'外寸',value:'幅'+dims[0].value+'×奥行'+dims[1].value+'×高さ'+dims[2].value+dims[0].unitText});
+  for (const label of ['容量','重量']) if (fields.has(label)) {
     const {value,unitText} = fields.get(label);
-    field = {label,value:String(value)+unitText};
-    break;
+    measures.push({label,value:String(value)+unitText});
   }
-  const spec = {kind:'generic',model:row.model.toUpperCase(),field};
+  const [field,...additional] = measures;
+  const spec = {kind:'generic',model:row.model.toUpperCase(),field,...(additional.length ? {additional} : {})};
   return validateGeneric(title,spec) ? spec : null;
 }
 function prepare(row, host) {
