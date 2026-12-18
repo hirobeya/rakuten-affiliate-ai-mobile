@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {personalWorker} from '../personal-worker.mjs';
 import {threadsPlan} from '../personal/threads-plan.mjs';
-import {threadsEditorialIntent, threadsHistory} from '../public/personal-state.mjs';
+import {threadsEditorialIntent, threadsHistory, threadsDraft} from '../public/personal-state.mjs';
 
 const origin='https://urenavi-personal.test-team.workers.dev';
 const env={PERSONAL_ORIGIN:origin, PERSONAL_FIXTURES:'false'};
@@ -31,7 +31,7 @@ test('reviewed live listing produces three distinct posts and exact PR; copy rev
 });
 
 test('different verified topics use distinct independent messages; unsupported or unreviewed input cannot produce a plan',async()=>{
-  for(const [target,topic] of [['otogizakka/nof627ed7539','handling'],['yamayuu/yj-3398','space']]){
+  for(const [target,topic] of [['otogizakka/nof627ed7539','handling'],['yamayuu/yj-3398','handling']]){
     const draft=await (await execute({input:'C',provider:'yahoo',channel:'threads',target:'https://store.shopping.yahoo.co.jp/'+target+'.html'})).json();
     assert.equal(draft.plan?.topic,topic);
   }
@@ -60,4 +60,38 @@ test('day history records only explicit confirmations, separates owners and fixt
   const mock=threadsHistory(storage,'owner',true,now);
   assert.deepEqual(mock.list(),[]);
   assert.equal(mock.confirm('a'.repeat(64),'midday','本文'),false);
+});
+
+test('same feature is adapted to reviewed use context and new explicit actions are not mapped to a product category',async()=>{
+  const get=async target=>(await (await execute({input:'C',provider:'yahoo',channel:'threads',target:'https://store.shopping.yahoo.co.jp/'+target+'.html'})).json()).plan;
+  const [small,medium,large,binder,paper] = await Promise.all(['apworld/jnl-s350','irodorikukan/jnl504','livingut/481144','otogizakka/nof627ed7539','yamayuu/yj-3398'].map(get));
+  assert.equal(new Set([small,medium,large].map(p=>p.posts[0].text)).size,3);
+  assert.match(binder.posts[0].text,/会議|資料/);
+  assert.match(binder.posts[1].text,/紙.*スキャン/u);
+  assert.match(paper.posts[0].text,/片方の手/);
+  const original='対象品名\n角度を変えることで、ライトの向きを調整できます。';
+  const fallback=threadsPlan({channel:'threads'},{original,title:'対象品名',text:'PR\n'+original});
+  assert.equal(fallback?.topic,'explicit-use');
+  assert.match(fallback.posts[0].text,/ライトの向きを調整できるか/);
+  assert.doesNotMatch(fallback.posts[1].text,/対象品名/);
+  assert.equal(threadsPlan({channel:'threads'},{original:'この製品で治療できます。',text:'PR\nこの製品で治療できます。'}),null);
+});
+
+test('daily draft is owner scoped, expires at Japanese midnight and excludes provider-sourced selection',()=>{
+  const memory=new Map();
+  const storage={getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+  let time=Date.parse('2026-12-18T14:59:00Z');
+  const d=threadsDraft(storage,'owner',false,()=>time);
+  const input={input:'C',provider:'yahoo',channel:'threads',target:'https://store.shopping.yahoo.co.jp/irodorikukan/jnl504.html',edited:'Do not persist cached publication',affiliate:'secret'};
+  assert.equal(d.save(input),true);
+  assert.deepEqual(d.load(),{input:'C',provider:'yahoo',channel:'threads',target:input.target});
+  assert.equal(d.save({input:'B',provider:'yahoo',channel:'threads',confirmed:true,target:input.target,selection:{title:'API',signature:'external',spec:{kind:'bottle'}}}),false);
+  assert.equal(threadsDraft(storage,'other',false,()=>time).load(),null);
+  assert.equal(threadsDraft(storage,'owner',true,()=>time).load(),null);
+  time+=120000;
+  assert.equal(d.load(),null);
+  assert.equal(d.save({input:'B',provider:'rakuten',channel:'threads',confirmed:true,title:'確認済み',fact:'本人確認事実',edited:'紹介文'}),true);
+  assert.equal(d.load().title,'確認済み');
+  d.clear();
+  assert.equal(d.load(),null);
 });

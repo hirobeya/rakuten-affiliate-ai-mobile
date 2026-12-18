@@ -141,3 +141,44 @@ export function threadsHistory(storage, owner, fixture, now = Date.now) {
     }
   };
 }
+
+// Keep one reviewed daily input, never a provider API original or affiliate URL.
+// Reopening always re-runs the Worker review, not a cached publication.
+export function threadsDraft(storage, owner, fixture, now = Date.now) {
+  const key = 'urenavi-personal-threads-draft:' + owner;
+  const date = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Tokyo'}).format(now());
+  const listing = /^https:\/\/store\.shopping\.yahoo\.co\.jp\/[^/?#]+\/[^/?#]+\.html$/u;
+  const text = (s,n) => typeof s === 'string' && s.length > 0 && s.length <= n;
+  function sanitize(input) {
+    if (fixture !== false || input?.channel !== 'threads') return null;
+    const {provider} = input;
+    if (!['yahoo','rakuten'].includes(provider)) return null;
+    if (input.input === 'C' && provider === 'yahoo' && listing.test(input.target)) {
+      return {input:'C',provider,target:input.target,channel:'threads'};
+    }
+    if (input.input !== 'B' || input.confirmed !== true) return null;
+    if (input.selection) {
+      const {local,title,spec} = input.selection;
+      if (provider !== 'yahoo' || local !== true || !listing.test(input.target) || !text(title,120) || !spec ||
+          !['bottle','display','umbrella'].includes(spec.kind) || JSON.stringify(spec).length > 400) return null;
+      return {input:'B',provider,target:input.target,channel:'threads',confirmed:true,selection:{local:true,title,spec}};
+    }
+    if (!text(input.title,120) || !text(input.fact,600) || !text(input.edited,600)) return null;
+    return {input:'B',provider,channel:'threads',confirmed:true,title:input.title,fact:input.fact,edited:input.edited};
+  }
+  return {
+    load() {
+      if (fixture !== false) return null;
+      const record = JSON.parse(storage.getItem(key) ?? 'null');
+      if (!record || record.date !== date()) return null;
+      return sanitize(record.input);
+    },
+    save(input) {
+      const clean = sanitize(input);
+      if (!clean) return false;
+      storage.setItem(key,JSON.stringify({date:date(),input:clean}));
+      return true;
+    },
+    clear() { if (fixture === false) storage.removeItem(key); }
+  };
+}

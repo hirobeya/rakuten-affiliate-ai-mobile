@@ -1,4 +1,4 @@
-import { extract, personalStorage, threadsIntent, threadsEditorialIntent, threadsHistory } from './personal-state.mjs';
+import { extract, personalStorage, threadsIntent, threadsEditorialIntent, threadsHistory, threadsDraft } from './personal-state.mjs';
 
 (async () => {
   const section = find('personal-section');
@@ -17,6 +17,7 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
     return;
   }
   const dailyHistory = threadsHistory(localStorage, info.owner, info.fixture);
+  const dailyDraft = threadsDraft(localStorage, info.owner, info.fixture);
   let approvedText = null;
   let fixtureRef = null;
   let catalogTitle = null;
@@ -77,7 +78,7 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
   const direct = element('div');
   direct.append(element('strong', 'Threadsで紹介する手順'),
     element('p', '① 下の公式商品ページで商品とYahoo! JAPAN IDを確認し、「アフィリエイトで紹介する」からリンクをコピーします。'),
-    element('p', '② ウレナビに戻り「PR文を入れてThreadsを開く」を押します。リンクはクリップボードに残ります。'),
+    element('p', '② ウレナビに戻り、夜のPR投稿の「Threadsを開く」を押します（3投稿がない場合は「PR文を入れてThreadsを開く」）。リンクはクリップボードに残ります。'),
     element('p', '③ 登録済みアカウントの新規投稿で、本文末にリンクを貼り付けて確認します。返信欄には掲載しないでください。'),
     element('p', '短縮URLのリンク先と報酬の受取先はウレナビで照合できません。短縮URLは履歴にも保存しません。', 'meta'));
   function updateProductLinks() {
@@ -180,14 +181,23 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
   const daily = element('section');
   daily.className = 'personal-daily';
   daily.hidden = true;
+  const resumeDaily = button('今日の3投稿を再開', () => restoreDaily());
+  function syncResume() {
+    try { resumeDaily.hidden = !dailyDraft.load(); }
+    catch { resumeDaily.hidden = true; }
+  }
+  form.prepend(resumeDaily);
+  syncResume();
   direct.before(localFacts, candidatePanel, card, daily, transfer);
   function syncDaily() {
     daily.replaceChildren();
     const plan = approvedText?.plan;
     daily.hidden = channel.value !== 'threads' || !plan?.posts || plan.posts.length !== 3;
     if (daily.hidden) return;
+    try { dailyDraft.save(JSON.parse(approvedText.input)); syncResume(); }
+    catch { note.textContent = '今日の投稿準備を端末に保存できません。'; }
     daily.append(element('h3', '今日のThreads投稿（3本）'),
-      element('p', '朝・昼は商品を宣伝しない投稿。夜はPRと公式リンクで紹介します。投稿前に内容を確認し、必要ならThreadsで編集してください。', 'meta'));
+      element('p', '朝・昼は商品を宣伝しない投稿。夜はPRと公式リンクで紹介します。投稿前に内容を確認し、必要ならThreadsで編集してください。広告にあたる内容を追加する際はPR表記を付けてください。', 'meta'));
     const labels = ['朝｜共感', '昼｜役立つ情報', '夜｜商品紹介（PR）'];
     for (const [index, post] of plan.posts.entries()) {
       const row = element('div', '', 'personal-daily-post');
@@ -694,7 +704,7 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
     }));
   form.append(button('準備を保存・照会', savePreparation), button('端末の下書きを消去', () => {
       if (pendingBlocksChanges()) return;
-      try { storage.clearDraft(); } catch { note.textContent = '端末の下書きを消去できません。'; return; }
+      try { storage.clearDraft(); dailyDraft.clear(); syncResume(); } catch { note.textContent = '端末の下書きを消去できません。'; return; }
       approvedText = approvedLink = null;
       revision++;
       form.reset();
@@ -747,6 +757,34 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
     if (!selection && selectedSource === 'yahoo' && !library.has(productUrl.value)) note.textContent = '手元の仕様資料または本人確認メモを利用できます。';
     showView('prepare', true);
   });
+  async function restoreDaily() {
+    if (pendingBlocksChanges() || section.hidden) return;
+    let input;
+    try { input = dailyDraft.load(); } catch { note.textContent = '投稿準備を読み込めません。'; return; }
+    if (!input) { syncResume(); return; }
+    if (input.input === 'C' && !library.has(input.target)) { note.textContent = '現在はこの商品の根拠を確認できません。'; return; }
+    resetCard();
+    revision++;
+    selectedSource = linkSource.value = input.provider;
+    channel.value = 'threads';
+    productUrl.value = input.target ?? '';
+    productUrl.readOnly = Boolean(input.target);
+    affiliateUrl.value = '';
+    approvedLink = null;
+    itemKey = undefined;
+    reintroOf = null;
+    setCopyFixture(null);
+    title.value = input.input === 'C' ? library.get(input.target) : input.selection?.title ?? input.title;
+    catalogTitle = null;
+    fact.value = input.fact ?? '';
+    edited.value = input.edited ?? '';
+    confirmed.checked = input.input === 'B';
+    selection = input.selection ?? null;
+    updateProductLinks();
+    showView('prepare', true);
+    if (input.input === 'C' || selection) await generateCard(Boolean(selection));
+    else await review(true);
+  }
   function lockView() {
     revision++;
     approvedText = approvedLink = null;
@@ -761,12 +799,13 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
       if (current.owner !== info.owner || lockedRevision !== revision || document.hidden) return;
       if (storage.pending()) note.textContent = '前回の登録は保存結果を照会できます。';
       section.hidden = false;
-      if (productUrl.readOnly && !fact.value && !edited.value) void generateCard();
+      if (productUrl.readOnly && !fact.value && !edited.value) void generateCard(selection?.local === true);
+      else if (confirmed.checked && edited.value && fact.value) void review(true);
       await renderLedger();
     } catch { section.hidden = true; }
   }
   document.querySelector('form[action="/auth/logout"]')?.addEventListener('submit', () => {
-    try { storage.clearDraft(); } catch {}
+    try { storage.clearDraft(); dailyDraft.clear(); } catch {}
     lockView();
   });
   addEventListener('pagehide', lockView);

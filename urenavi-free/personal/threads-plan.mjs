@@ -1,36 +1,78 @@
-// No product API, category rules or external AI. Only a reviewed publication may
-// select an editorial topic. The first two messages never assert product facts.
-const topics = [
+// The approved PR is the sole input. Editorial facets describe decisions and
+// usage situations, not products or brands. The first two posts make no
+// assertion about the listed product, and never borrow its sales language.
+const facets = [
   { key:'maintenance', match:/食洗機|手洗い|洗い物|洗いやす|パッキン|お手入れ|掃除|洗浄/u,
-    morning:'買うときは機能や見た目に目が行くけれど、毎日使うものは片付けるときの負担も気になります。\n帰宅後、あと一つだけ洗い物が残っている。そんな小さな手間、積み重なると面倒ですよね。',
-    midday:'毎日使う道具を選ぶときは、使う瞬間だけでなく、洗うところまで想像してみる。\n分解する部品の数、洗い方、乾かす場所。手入れが続けられそうか、購入前に確認しておきたいポイントです。' },
+    variants:[
+      {when:/お弁当|帰宅|仕事から帰/u,
+        morning:'帰宅して、お弁当箱と水筒を片付けるところまでが一日の家事。疲れている日ほど、最後に残った洗い物が気になります。毎晩の片付けで、何がいちばん面倒ですか？',
+        midday:'水筒を選ぶとき、食洗機対応の表示だけで判断せず、本体・フタ・パッキンのどこまで洗えるのかを確認しておきたいですね。毎日使う道具ほど、後片付けの手順も選ぶ基準に。'},
+      {when:/部活|夕食/u,
+        morning:'夕食の片付けが終わったあとに、家族の水筒が出てくることってありませんか？洗い物をもう一度始める小さな負担。毎日のことだから気になります。',
+        midday:'水筒の洗い方を確認するときは、本体だけでなくフタやパッキンもチェック。食洗機を使うなら、入る大きさかどうかも購入前に測っておきたいところです。'},
+      {when:/パッキンが一体|つけ忘れ/u,
+        morning:'朝の支度中、昨日洗った小さな部品が見当たらない。出かける時間が迫っているときほど困りますよね。毎日洗うものは、しまうまでの手順もシンプルにしたいところ。',
+        midday:'水筒の手入れは、洗う、乾かす、組み立てるまでが一連の作業。フタの分解方法やパッキンの数を確認しておくと、自分にとって続けやすいか考えやすくなります。'},
+      {when:/散歩|マグカップ/u,
+        morning:'散歩に飲み物を持っていくとき、帰宅後に洗って片付けるところまで考えたくなることがあります。気軽な外出ほど、準備も後片付けも手軽にしたいですね。',
+        midday:'毎日持ち歩く飲み物の容器は、使う量と洗い方をセットで考えてみる。分解して洗う部分や乾かす場所まで確認すると、自分の暮らしに合うか判断しやすくなります。'}
+    ],
+    morning:'毎日使う道具、使い終わったあとに洗うものが多いと少し気が重くなることがあります。機能や見た目だけでなく、片付けの手順も気にして選びたいですね。',
+    midday:'洗える範囲、分解する部品の数、乾かす場所。毎日使うものを選ぶときは、手入れの手順まで確認しておくと、自分に合うか考えやすくなります。' },
+  { key:'handling', match:/スキャン|圧着|とじ部|コピー用紙|針なし|針を使わず/u,
+    morning:'会議の資料はまとめておきたいけれど、あとで必要なページだけ抜き出したいこともあります。紙の整理は、とじるときより使い終わったあとのことを考えるのが大切かもしれません。',
+    midday:'紙の資料を整理する前に、保管用か、あとでスキャンする用かを分けてみる。後から1枚ずつ扱う資料なら、とじた紙の外し方や一度にまとめられる枚数も確認しておきたいですね。' },
+  { key:'handling', match:/片手|両手|ストッパー/u,
+    morning:'料理や作業の途中で片方の手がふさがっているとき、もう片方の手で道具を取る場面があります。そこで手が止まらないよう、道具の置き方から考えてみたいですね。',
+    midday:'よく使う道具は、取るときだけでなく戻すときの動作も確認。片手で操作する場面があるなら、手が届く位置や支えが必要かも、実際の使い方に合わせて考えたいところです。' },
   { key:'compatibility', match:/拡張表示|解像度|接続|対応機種|端子|画面|ディスプレイ|モニター/u,
-    morning:'机の上で作業していると、資料を探す、別の画面に切り替える、元に戻る。その小さな中断が気になることはありませんか？\n作業環境は、道具を増やす前に普段の流れから見直したいですね。',
-    midday:'PC周りの道具を買う前に確認したいこと。\n手持ちの機器で使えるか、必要な接続端子があるか、置き場所や配線に無理がないか。\nスペックだけでなく、自分の環境に合うかを確認してから選びたいですね。' },
+    variants:[{when:/会議|資料/u,
+      morning:'オンライン会議中に資料を探して、会議画面と行ったり来たり。話を聞きながら別の作業をするのは意外と忙しいですよね。まず普段どこで画面を切り替えているか、見直してみませんか？',
+      midday:'会議と資料を同時に表示したいなら、まず手持ちのPCが拡張表示に対応しているか確認。画面の大きさだけでなく、接続端子や机の奥行きも合わせて考えたいところです。'}],
+    morning:'作業の途中で何度も画面を切り替えていると、どこまで進めたか分からなくなることがあります。道具を増やす前に、普段の作業の流れを見直したいですね。',
+    midday:'PC周りの道具は、手持ちの機器との接続、必要な端子、置き場所と配線を確認してから。機能や数値だけでなく自分の作業環境に合うか考えて選びたいところです。' },
   { key:'portability', match:/折りたた|持ち歩|通勤バッグ|携帯|収納時|持ち運/u,
-    morning:'出かける前は念のために持っていくものが増えがち。帰りまで出番がなくても、その荷物はずっと持ち歩くことになります。\nバッグの中身、たまには見直してみませんか？',
-    midday:'持ち歩く道具は、使うときのサイズだけでなく、しまったときのサイズも確認したいところ。\nいつものバッグの内寸やポケットの幅を測ってから選ぶと、自分の使い方に合うか判断しやすくなります。' },
+    variants:[{when:/傘|雨/u,morning:'朝は晴れていても帰りの天気が気になる日。念のために傘を持っていくだけでも、バッグの中の余裕が変わりますよね。',midday:'折りたたんだ長さと重さ、開いたときの大きさ。雨具を持ち歩くなら、普段のバッグの内寸と合わせて確認しておきたいですね。'}],
+    morning:'出かける前のバッグ、必要なものを入れていくと意外といっぱいになります。使う時間だけでなく、持ち歩く時間も考えて荷物を選びたいですね。',
+    midday:'持ち歩くものを選ぶときは、使用時だけでなく収納時のサイズや重さも確認。いつものバッグの内寸とポケットの幅を測ってから考えたいですね。' },
   { key:'space', match:/外寸|奥行|積み重|クローゼット|収納|置き場所|幅|高さ|直径/u,
-    morning:'片付けたはずなのに、いざ使おうとすると取り出すのが面倒。収納は、入るかどうかだけでなく、取り出す動きも大事だと思います。',
-    midday:'収納用品を選ぶ前は、置く場所の幅・奥行き・高さを測るだけで終わらせない。\nフタを開ける、引き出す、手を入れる。この動作に必要な余白も確認しておきたいですね。' },
-  { key:'handling', match:/針なし|圧着|片手|ストッパー|取り出|開閉|とじ|外す/u,
-    morning:'作業の途中で両手を離せないとき、ちょっとした動作に手間取ることがあります。\n使いやすさは、機能の多さよりも普段の動作に合っているかが気になるところです。',
-    midday:'道具選びで意外と見落としがちなのが、作業の前後。\n準備する、使う、戻す。その一連の動きを想像すると、必要な機能が見えてくることがあります。' },
+    morning:'片付けたはずなのに、いざ使おうとすると取り出すのが面倒。収納は、入るかどうかだけでなく、取り出す動きも大事ですよね。',
+    midday:'収納用品を選ぶ前は、置く場所の幅・奥行き・高さを測るだけで終わらせない。フタを開ける、引き出す、手を入れる。この動作に必要な余白も確認したいですね。' },
   { key:'capacity', match:/容量|mL|リットル|枚入|何枚|入ります/u,
-    morning:'大きい方が便利そうに見えても、いつもその量が必要とは限りません。\n日によって使う量や持ち物が変わるなら、普段の一日を思い出して選びたいですね。',
-    midday:'容量を比べる前に、実際に一日でどれくらい使うかを考えてみる。\n必要な量を満たすことと、置き場所や持ち運びに無理がないこと。両方を基準にしたいですね。' }
+    morning:'大きい方が便利そうに見えても、いつもその量が必要とは限りません。普段の一日でどれくらい使うのか、実際の持ち物や使い方を振り返ってみたいですね。',
+    midday:'容量を比べる前に一日でどれくらい使うかを考えてみる。必要な量を満たすことと、置き場所や持ち運びに無理がないこと。両方を基準にしたいところです。' }
 ];
-const noLink = /https?:|www\.|yahoo\.jp\/|楽天市場|Yahoo!ショッピング|アフィリエイト|購入はこちら/u;
+const noLink = /https?:|www\.|yahoo\.jp\/|楽天市場|Yahoo!ショッピング|アフィリエイト|購入はこちら|(?:^|\s)PR(?:\s|$)/iu;
+const risk = /使ってみた|愛用|買ってよかった|実際に使|完治|治る|絶対|最安|必ず|100%|安全|効果|予防|保証/u;
 const lengthOK = text => typeof text === 'string' && [...text].length <= 500;
+const actionable = /^(?<action>[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー、・]{3,36}(?:調整|収納|保管|設置|充電|固定|整理|持ち運び|取り外し|取り出し|開閉|交換|移動))(?:できます|できる)$/u;
+
+// For a new facet, turn a reviewed explicit use into a neutral selection
+// question. Do not infer a use from a product name, a number or mere adjacency.
+function relationFallback(original, title) {
+  const sentences = original.split(/[。\n！？]/u);
+  for (const sentence of sentences) {
+    const causal = sentence.match(/(?:ことで|によって|により|ので)[、，]?(?<benefit>[^。]{6,50})$/u);
+    const action = causal?.groups.benefit.match(actionable)?.groups.action;
+    if (!action || risk.test(action) || noLink.test(action) || /これ|この|その|本品|商品|メーカー|専用|だけ|すべて|全て|簡単|自由|楽に|すぐ|いつでも|より|誰でも/u.test(action) ||
+        (title && (action.includes(title) || title.includes(action)))) continue;
+    return {key:'explicit-use',
+      morning:'道具を使うとき、機能の多さよりも普段の作業で何をしたいかが大切ですよね。'+action+'できるかどうかも、自分の使い方に合わせて考えてみたいところです。',
+      midday:action+'する場面があるなら、対応する条件や使う場所を購入前に確認。手持ちのものと一緒に使う場合は、組み合わせに無理がないかも確認しておきたいですね。'};
+  }
+  return null;
+}
 export function threadsPlan(body, approved) {
   if (body.channel !== 'threads' || !approved?.text || !/^PR\n{1,2}\S/u.test(approved.text) || !lengthOK(approved.text) || /https?:\/\/|www\./iu.test(approved.text)) return null;
   const original = approved.original;
   if (typeof original !== 'string') return null;
-  const topic = topics.find(({match}) => match.test(original));
-  // Do not substitute a generic unrelated marketing message when evidence is insufficient.
-  if (!topic || [topic.morning, topic.midday].some(t=>!lengthOK(t) || noLink.test(t))) return null;
+  const topic = facets.find(({match}) => match.test(original)) ?? relationFallback(original,approved.title);
+  if (!topic) return null;
+  const variant = topic.variants?.find(({when})=>when.test(original)) ?? topic;
+  const texts = [variant.morning.trim(),variant.midday.trim()];
+  if (texts.some(t=>!lengthOK(t) || noLink.test(t) || risk.test(t)) || texts[0]===texts[1]) return null;
   return { topic:topic.key, posts:[
-    { slot:'morning', text:topic.morning }, { slot:'midday', text:topic.midday },
+    { slot:'morning', text:texts[0] }, { slot:'midday', text:texts[1] },
     { slot:'evening', text:approved.text }
   ] };
 }
