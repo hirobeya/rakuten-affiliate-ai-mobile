@@ -2,6 +2,12 @@
 // usage situations, not products or brands. The first two posts make no
 // assertion about the listed product, and never borrow its sales language.
 const facets = [
+  { key:'weight', match:/の重量は|の重さは/u,
+    morning:'毎日使う道具は、機能だけでなく重さも気になるところ。今使っているものが何グラムか、意外と知らないこともありますよね。',
+    midday:'重さを比べるときは、付属品込みか本体だけかも確認。使用時の状態で比較すると、数字の違いを理解しやすくなります。' },
+  { key:'dimensions', match:/の外寸は/u,
+    morning:'新しい道具が届いてから、置こうと思っていた場所に入らないと困りますよね。買う前に、使う場所を測る習慣をつけたいところです。',
+    midday:'幅・奥行き・高さの3つを測り、必要な余白も考えておく。数字だけで見るより、使う場所の寸法と並べて比べると判断しやすくなります。' },
   { key:'maintenance', match:/食洗機|手洗い|洗い物|洗いやす|パッキン|お手入れ|掃除|洗浄/u,
     variants:[
       {when:/お弁当|帰宅|仕事から帰/u,

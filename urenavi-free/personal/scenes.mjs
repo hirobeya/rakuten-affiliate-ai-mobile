@@ -1,3 +1,4 @@
+import { validateGeneric } from '../public/personal-state.mjs';
 // Structured facts only. Selection drafts require owner verification before release.
 // Each sentence family requires the complete set of facts behind its benefit.
 const positive = n => Number.isSafeInteger(n) && n > 0;
@@ -87,8 +88,21 @@ const rules = [
 ];
 export function plan(spec, name, brand) {
   if (!spec || !name) return null;
+  if (spec.kind === 'generic') {
+    if (!validateGeneric(name,spec)) return null;
+    const {label,value} = spec.field;
+    const fact = label+' '+value;
+    const scenes = {
+      '重量':['同じような道具でも、重さは意外と違うもの。','今使っている道具を量って、重さの違いを比べてみませんか？'],
+      '容量':['必要な量は、人によって違いますよね。','普段必要な量を書き出して、この容量で足りるか考えてみませんか？'],
+      '外寸':['新しい道具を迎える前に、使う予定の場所の寸法を測っておきたいですね。','幅だけでなく、奥行きと高さも。手元の寸法と照らし合わせてみませんか？']
+    };
+    const [lead,close] = scenes[label];
+    return {fact,text:paragraph(lead,name+'の'+label+'は'+value+'。',close)};
+  }
   const rule = rules.find(({needs}) => Object.keys(needs).length === Object.keys(spec).length &&
     Object.entries(needs).every(([k,v]) => Object.hasOwn(spec,k) &&
       (typeof v === 'function' ? v(spec[k]) : spec[k] === v)));
   return rule?.write(spec,name,brand) ?? null;
 }
+

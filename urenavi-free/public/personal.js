@@ -1,4 +1,4 @@
-import { extract, personalStorage, threadsIntent, threadsEditorialIntent, threadsHistory, threadsDraft } from './personal-state.mjs';
+import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEditorialIntent, threadsHistory, threadsDraft } from './personal-state.mjs';
 
 (async () => {
   const section = find('personal-section');
@@ -147,28 +147,29 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
   const localFacts = element('details');
   localFacts.hidden = true;
   const paste = document.createElement('textarea');
-  paste.placeholder = '型番と仕様を含む部分を貼り付け';
+  paste.placeholder = '商品名: 商品名と型番\n型番: ABC123\n重量: 250g';
   paste.setAttribute('aria-label','仕様の読み取り');
   localFacts.append(element('summary','手元の仕様を貼り付けて読み取る'),
-    element('p','利用できる手元の資料から読み取ります。商品APIの原文は貼り付けないでください。貼り付けた原文は端末内で破棄します。','meta'),paste);
-  paste.addEventListener('input', event => {
-    event.stopPropagation();
+    element('p','利用できる手元の資料から読み取ります。商品APIの原文は貼り付けないでください。登録外の商品は商品名・型番と、重量／容量／外寸のうち確認済みの項目を記入できます。読み取り後、原文は端末内で破棄します。','meta'),paste);
+  const readFacts = button('仕様を読み取る', () => {
     revision++;
     resetCard();
     clearSelection();
-    const entry = extract(paste.value);
-    paste.value = '';
+    const entry = extractOwnerSpec(paste.value,title.value) ?? (/^商品名[:：]/mu.test(paste.value) ? null : extract(paste.value));
     const model = entry?.title.split(' ')[1];
     const models = title.value.normalize('NFKC').match(/(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9-]{2,20}(?![A-Z0-9-])/gi)?.filter(v=>/\d/.test(v));
-    if (!entry || !models?.length || !models.every(v=>v.toUpperCase()===model)) {
-      note.textContent = '型番の一致と必要な仕様を確認できません。水筒・ディスプレイ・折りたたみ傘に対応しています。';
+    if (!entry || (entry.spec.kind !== 'generic' && (!models?.length || !models.every(v=>v.toUpperCase()===model)))) {
+      note.textContent = '型番の一致と必要な仕様を確認できません。商品名・型番・重量／容量／外寸を確認してください。';
       return;
     }
+    paste.value = '';
     note.textContent = '';
     selection = {...entry,local:true};
     localFacts.open = false;
     void generateCard();
   });
+  localFacts.append(readFacts);
+  paste.addEventListener('input', e=>e.stopPropagation());
   paste.addEventListener('change', e=>e.stopPropagation());
   const heading = element('strong');
   card.append(heading, preview, makerEvidence,
@@ -316,8 +317,8 @@ import { extract, personalStorage, threadsIntent, threadsEditorialIntent, thread
     if (selectedSource !== 'yahoo' || channel.value === 'room') return;
     if (selection && !selection.local && channel.value !== info.approvedMedium) clearSelection();
     if (selection && !verified) {
-      details.textContent = selection.title+' ｜ '+(selection.fact ?? Object.entries(selection.spec).filter(([k])=>k!=='kind')
-        .map(([k,v])=>({inches:v+'型',pixels:'解像度 '+v,ml:v+'mL',integrated:'せんとパッキンが一体',lengthCm:'収納時 '+v+'cm',grams:v+'g',ribCm:'親骨 '+v+'cm'})[k]).join('、'));
+      details.textContent = selection.title+' ｜ '+(selection.fact ?? (selection.spec.kind === 'generic' ? selection.spec.field.label+' '+selection.spec.field.value : Object.entries(selection.spec).filter(([k])=>k!=='kind')
+        .map(([k,v])=>({inches:v+'型',pixels:'解像度 '+v,ml:v+'mL',integrated:'せんとパッキンが一体',lengthCm:'収納時 '+v+'cm',grams:v+'g',ribCm:'親骨 '+v+'cm'})[k]).join('、')));
       candidatePanel.hidden = false;
       return;
     }

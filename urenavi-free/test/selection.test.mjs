@@ -34,3 +34,37 @@ test('local selection uses structured fields only and rejects mismatched identit
   body.selection.title='水筒 XY-123';
   assert.equal(confirmedSource(body,env,'local'),null);
 });
+
+
+import { extractOwnerSpec, threadsDraft } from '../public/personal-state.mjs';
+import { threadsPlan } from '../personal/threads-plan.mjs';
+test('independent owner facts for previously unregistered categories flow through approved three posts',()=>{
+  for (const [name,model,field] of [
+    ['ワイヤレスマウス M650','M650','重量: 101g'],
+    ['デスクライト DL123','DL123','外寸: 幅20×奥行15×高さ35cm'],
+    ['保存容器 BOX23','BOX23','容量: 2L']
+  ]) {
+    const selection=extractOwnerSpec('商品名: '+name+'\n型番: '+model+'\n'+field,name);
+    assert.ok(selection);
+    const body={input:'B',channel:'threads',confirmed:true,provider:'yahoo',target:p.productUrl,selection:{...selection,local:true}};
+    const source=confirmedSource(body,env,'local');
+    assert.ok(source);
+    const copy=copyResult(body,source);
+    assert.ok(copy?.text,JSON.stringify(source));
+    const plan=threadsPlan(body,copy);
+    assert.equal(plan?.posts.length,3,JSON.stringify(copy));
+    assert.ok(plan.posts.slice(0,2).every(post=>!post.text.includes(model)));
+    assert.equal(confirmedSource({...body,confirmed:false},env,'local'),null);
+    const map=new Map();
+    const draft=threadsDraft({getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)},'local',false);
+    assert.ok(draft.save(body));
+    assert.ok(confirmedSource(draft.load(),env,'local'));
+  }
+});
+test('independent generic facts reject contradictory and unlabelled records',()=>{
+  const base='商品名: マウス M650\n型番: M650\n重量: 101g';
+  for (const note of [base+'\n重量: 200g',base+'\n説明: 軽くて快適',base.replace('101g','101g または200g'),base.replace('M650','M651')])
+    assert.equal(extractOwnerSpec(note,'マウス M650'),null);
+  assert.equal(extractOwnerSpec(base,'マウス M651'),null);
+  assert.equal(extractOwnerSpec(base,'マウス M650 交換用'),null);
+});

@@ -160,7 +160,7 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
     if (input.selection) {
       const {local,title,spec} = input.selection;
       if (provider !== 'yahoo' || local !== true || !listing.test(input.target) || !text(title,120) || !spec ||
-          !['bottle','display','umbrella'].includes(spec.kind) || JSON.stringify(spec).length > 400) return null;
+          (!['bottle','display','umbrella'].includes(spec.kind) && !validateGeneric(title,spec)) || JSON.stringify(spec).length > 400) return null;
       return {input:'B',provider,target:input.target,channel:'threads',confirmed:true,selection:{local:true,title,spec}};
     }
     if (!text(input.title,120) || !text(input.fact,600) || !text(input.edited,600)) return null;
@@ -181,4 +181,45 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
     },
     clear() { if (fixture === false) storage.removeItem(key); }
   };
+}
+
+// Owner-supplied independent specification notes, not catalogue API originals.
+// Only measured, explicitly labelled fields are accepted across categories.
+const genericFields = {
+  '重量': /^(?:約)?[1-9]\d*(?:\.\d+)?\s*(?:g|kg)$/i,
+  '容量': /^(?:約)?[1-9]\d*(?:\.\d+)?\s*(?:mL|L)$/i,
+  '外寸': /^(?:約)?幅\s*[1-9]\d*(?:\.\d+)?\s*×\s*奥行\s*[1-9]\d*(?:\.\d+)?\s*×\s*高さ\s*[1-9]\d*(?:\.\d+)?\s*(?:mm|cm)$/i
+};
+const modelPattern = /^[A-Z][A-Z0-9-]{2,23}$/;
+const validModel = model => typeof model === 'string' && modelPattern.test(model) && /\d/.test(model);
+const modelTokens = value => value.normalize('NFKC').toUpperCase().match(/[A-Z0-9-]+/g) ?? [];
+export function validateGeneric(title,spec) {
+  return typeof title === 'string' && title.length <= 100 && title === title.normalize('NFKC').trim() &&
+    !/[\p{Cc}\p{Cf}:<>]|https?|www\.|交換用|互換|中古|ジャンク|専用ケース/u.test(title) &&
+    spec?.kind === 'generic' && Object.keys(spec).length === 3 && validModel(spec.model) &&
+    modelTokens(title).includes(spec.model) && typeof spec.field?.label === 'string' && Object.hasOwn(genericFields,spec.field.label) &&
+    Object.keys(spec.field).length === 2 && typeof spec.field.value === 'string' && spec.field.value.length <= 64 &&
+    genericFields[spec.field.label].test(spec.field.value);
+}
+export function extractOwnerSpec(note, listingTitle) {
+  if (typeof note !== 'string' || note.length > 3000 || typeof listingTitle !== 'string') return null;
+  const rows = note.normalize('NFKC').trim().split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const facts = new Map();
+  for (const row of rows) {
+    const match = row.match(/^([^:]+):\s*(.+)$/);
+    if (!match || facts.has(match[1].trim())) return null;
+    const key = match[1].trim();
+    if (!['商品名','型番',...Object.keys(genericFields)].includes(key)) return null;
+    facts.set(key,match[2].trim());
+  }
+  const title = facts.get('商品名'), model = facts.get('型番')?.toUpperCase();
+  if (!title || !validModel(model) || !modelTokens(listingTitle).includes(model) ||
+      /交換用|互換|中古|ジャンク|専用ケース|対応機種/.test(listingTitle)) return null;
+  const fields = [...facts].filter(([k])=>Object.hasOwn(genericFields,k));
+  if (!fields.length || fields.some(([label,value])=>!genericFields[label].test(value))) return null;
+  // Prefer the most actionable measurable attribute. Other supplied attributes
+  // are not retained or used as claims.
+  const [label,value] = fields.find(([k])=>k==='外寸') ?? fields.find(([k])=>k==='容量') ?? fields[0];
+  const spec = {kind:'generic',model,field:{label,value}};
+  return validateGeneric(title,spec) ? {title,spec,fact:label+' '+value} : null;
 }
