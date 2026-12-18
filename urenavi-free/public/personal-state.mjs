@@ -143,6 +143,7 @@ export function threadsHistory(storage, owner, fixture, now = Date.now) {
 }
 
 // Keep one reviewed daily input, never a provider API original or affiliate URL.
+// A signed independent match is owner-, target- and grant-bound, not a login token.
 // Reopening always re-runs the Worker review, not a cached publication.
 export function threadsDraft(storage, owner, fixture, now = Date.now) {
   const key = 'urenavi-personal-threads-draft:' + owner;
@@ -153,8 +154,14 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
     if (fixture !== false || input?.channel !== 'threads') return null;
     const {provider} = input;
     if (!['yahoo','rakuten'].includes(provider)) return null;
-    if (input.input === 'C' && input.match === undefined && provider === 'yahoo' && listing.test(input.target)) {
-      return {input:'C',provider,target:input.target,channel:'threads'};
+    if (input.input === 'C' && provider === 'yahoo' && typeof input.target === 'string' && listing.test(input.target)) {
+      const clean = {input:'C',provider,target:input.target,channel:'threads'};
+      if (input.match === undefined) return clean;
+      const m = input.match;
+      if (!m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).length !== 2 ||
+          typeof m.gtin !== 'string' || !/^(?:\d{8}|\d{13})$/.test(m.gtin) ||
+          typeof m.signature !== 'string' || !/^[a-f0-9]{64}$/.test(m.signature)) return null;
+      return {...clean,match:{gtin:m.gtin,signature:m.signature}};
     }
     if (input.input !== 'B' || input.confirmed !== true) return null;
     if (input.selection) {

@@ -106,8 +106,17 @@ test('GTIN join generates a new listing from independent licensed facts only, wi
   }
   const other=independentMatch(product,env,'another-owner');
   assert.equal((await post(env,{...input,match:other.match})).status,400);
-  const storage={getItem:()=>null,setItem:()=>assert.fail('No storage of search-bound token'),removeItem:()=>{}};
-  assert.equal(threadsDraft(storage,'test-owner',false).save(input),false);
+  const memory = new Map();
+  const storage={getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+  const saved=threadsDraft(storage,'test-owner',false);
+  assert.equal(saved.save({...input,edited:draft.original,affiliate:'not-stored',title:row.name}),true);
+  const restored=saved.load();
+  assert.deepEqual(restored,input);
+  assert.equal(threadsDraft(storage,'another-owner',false).load(),null);
+  assert.equal((await (await post(env,restored)).json()).reviewKey,draft.reviewKey);
+  assert.equal((await post({...environment([row],{until:0}),PERSONAL_GITHUB_CLIENT_SECRET:env.PERSONAL_GITHUB_CLIENT_SECRET},restored)).status,400);
+  assert.equal(saved.save({...input,match:{...input.match,extra:'no'}}),false);
+  assert.equal(saved.save({...input,match:{...input.match,signature:'not-signed'}}),false);
   let calls=0;
   const send=async()=>{calls++;return Response.json({hits:[{code:'newshop_item',name:product.title,price:2000,url:target,janCode:gtin,condition:'new'}]})};
   const config={URENAVI_FREE_YAHOO_TERMS_CONFIRMED:'true',URENAVI_FREE_YAHOO_APP_ID:'fixture'};

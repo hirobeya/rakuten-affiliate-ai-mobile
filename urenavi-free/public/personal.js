@@ -210,7 +210,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     try {
       const saved = dailyDraft.save(JSON.parse(approvedText.input));
       syncResume();
-      if (!saved && selection?.independent) note.textContent = '今回の照合は現在の画面だけで有効です。画面を閉じた場合は商品を選び直してください。';
+      if (!saved && selection?.independent) note.textContent = '今日の投稿準備を保存できません。';
     }
     catch { note.textContent = '今日の投稿準備を端末に保存できません。'; }
     daily.append(element('h3', '今日のThreads投稿（3本）'),
@@ -333,7 +333,15 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         selection ? {input:'B',selection,confirmed:true,provider:'yahoo',target,channel:channel.value} : {input:'C', provider:'yahoo', target, channel:channel.value};
       const result = await request('/api/personal-copy', input);
       if (token !== revision || target !== productUrl.value) return;
-      if (!result.text || !result.reviewKey || result.title !== (selection?.title ?? library.get(target))) throw new Error();
+      const expectedTitle = selection?.title ?? library.get(target);
+      if (result.status !== 200 || !result.text || !result.reviewKey || typeof result.title !== 'string' ||
+          !result.title || (expectedTitle !== undefined && result.title !== expectedTitle)) throw new Error();
+      // Restored proof is validated by the Worker against current grant and owner.
+      // The browser does not store or supply the product name for this path.
+      if (selection?.independent && expectedTitle === undefined) {
+        selection.title = result.title;
+        title.value = catalogTitle = result.title;
+      }
       editorialTarget = target;
       preview.textContent = result.text;
       heading.textContent = selection?.independent ? '許諾済み商品仕様に基づく紹介文' : selection ? '本人確認済みの仕様に基づく紹介文' : 'メーカー仕様に基づく紹介文';
@@ -511,6 +519,10 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   form.addEventListener('submit', event => event.preventDefault());
   const table = element('div');
   const earnings = element('div');
+  const officialReport = element('a','Yahoo!公式の成果確認へ');
+  officialReport.href = 'https://shopping.yahoo.co.jp/my/';
+  officialReport.target = '_blank';
+  officialReport.rel = 'noopener noreferrer';
   const dailyLog = element('div');
   function renderDailyHistory() {
     dailyLog.replaceChildren(element('h3','Threads 3投稿の本人確認履歴'));
@@ -759,7 +771,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     const panel = element('section');
     panel.dataset.personalPanel = view;
     panel.append(heading, ...(view === 'prepare' ? [form, note] :
-      view === 'history' ? [historyNote, dailyLog, table] : [earningsNote, earnings, resultsForm]));
+      view === 'history' ? [historyNote, dailyLog, table] : [officialReport, element('p','公式マイページのアフィリエイト → レポートでクリック数・成果報酬を確認してください。確定報酬のみ下に記録します。','meta'), earningsNote, earnings, resultsForm]));
     section.append(panel);
   }
   renderDailyHistory();
@@ -799,7 +811,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     let input;
     try { input = dailyDraft.load(); } catch { note.textContent = '投稿準備を読み込めません。'; return; }
     if (!input) { syncResume(); return; }
-    if (input.input === 'C' && !library.has(input.target)) { note.textContent = '現在はこの商品の根拠を確認できません。'; return; }
+    if (input.input === 'C' && !input.match && !library.has(input.target)) { note.textContent = '現在はこの商品の根拠を確認できません。'; return; }
     resetCard();
     revision++;
     selectedSource = linkSource.value = input.provider;
@@ -811,12 +823,12 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     itemKey = undefined;
     reintroOf = null;
     setCopyFixture(null);
-    title.value = input.input === 'C' ? library.get(input.target) : input.selection?.title ?? input.title;
+    title.value = input.input === 'C' ? (input.match ? '' : library.get(input.target)) : input.selection?.title ?? input.title;
     catalogTitle = null;
     fact.value = input.fact ?? '';
     edited.value = input.edited ?? '';
     confirmed.checked = input.input === 'B';
-    selection = input.selection ?? null;
+    selection = input.match ? {independent:true,match:input.match} : input.selection ?? null;
     updateProductLinks();
     showView('prepare', true);
     if (input.input === 'C' || selection) await generateCard(Boolean(selection));
