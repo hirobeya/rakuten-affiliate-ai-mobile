@@ -6,11 +6,15 @@ const status = find('status');
 const panel = find('panel');
 const selected = new Map();
 const favoriteProducts = new Map();
-const favoriteKey = 'urenavi-free-favorites-v1';
+const personalMode = document.body.dataset.personalFixture;
+const favoriteKey = personalMode === 'true' ? 'urenavi-personal-fixtures-v2' :
+  personalMode === 'false' ? 'urenavi-personal-fixture-favorites-v1' : 'urenavi-free-favorites-v1';
 const codePattern = /^(?:[\w-]{1,64}:[\w-]{1,80}|yahoo\/[\w-]{1,160})$/;
 const formatter = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', timeZone: 'Asia/Tokyo' });
 const yen = value => value.toLocaleString('ja-JP') + '円';
 let currentRequest;
+let personalCandidates = [];
+const randomUsed = new Set();
 const available = {};
 
 function element(tag, content, className) {
@@ -30,7 +34,8 @@ function button(label, action) {
 function savedCodes() {
   try {
     const value = JSON.parse(localStorage.getItem(favoriteKey) || '[]');
-    return Array.isArray(value) ? value.filter(code => typeof code === 'string' && codePattern.test(code)).slice(0, 30) : [];
+    return Array.isArray(value) ? value.filter(code => typeof code === 'string' && codePattern.test(code) &&
+      (personalMode !== 'false' || !/^(?:fixture:|yahoo\/fixture_)/.test(code))).slice(0, 30) : [];
   } catch {
     return [];
   }
@@ -48,6 +53,7 @@ function track(product, event) {
 }
 
 function buyLink(product) {
+  if (!product.productUrl) return element('span', '検証用リンクなし', 'meta');
   if (product.source === 'yahoo') {
     const link = element('a', 'Yahoo!ショッピングで見る', 'buy');
     link.href = product.productUrl;
@@ -127,6 +133,12 @@ function dateLabel(value) {
   return Number.isFinite(Date.parse(value)) ? formatter.format(new Date(value)) + '（日本時間）' : '取得日時不明';
 }
 
+function prepareProduct(product) {
+  dispatchEvent(new CustomEvent('urenavi-personal-select', {detail:{
+    selection:product.selection,source:product.source,title:product.title,itemKey:favoriteCodeFor(product),
+    productUrl:product.productUrl,affiliateUrl:product.affiliateUrl,copyFixtureRef:product.copyFixtureRef
+  }}));
+}
 function renderProduct(product, mode) {
   const card = element('article');
   const source = sourceName(product.source);
@@ -181,6 +193,8 @@ function renderProduct(product, mode) {
   });
   compare.setAttribute('aria-pressed', String(selected.has(product.code)));
   actions.append(button('商品情報', () => detail(product)), favorite, compare, buyLink(product));
+  if (find('personal-section')) actions.append(button('投稿準備', () => prepareProduct(product)));
+
   card.append(actions);
   return card;
 }
@@ -241,6 +255,7 @@ find('compare').addEventListener('click', () => {
 
 async function load(query, title, provider = null) {
   currentRequest?.abort();
+  personalCandidates=[];
   const request = new AbortController();
   currentRequest = request;
   find('results-title').textContent = title;
@@ -259,7 +274,8 @@ async function load(query, title, provider = null) {
     const offset = bar.getBoundingClientRect().height + safeTop + 12;
     window.scrollTo({ top: Math.max(0, window.scrollY + titleNode.getBoundingClientRect().top - offset), behavior: 'instant' });
   });
-  const providers = provider ? [provider] : ['rakuten', 'yahoo'].filter(source => available[source]);
+  const chosen = find('personal-provider')?.value;
+  const providers = provider ? [provider] : chosen ? (available[chosen] ? [chosen] : []) : ['rakuten', 'yahoo'].filter(source => available[source]);
   const summaries = [];
   if (!providers.length) {
     status.textContent = '現在、利用できる商品検索先がありません。';
@@ -279,6 +295,7 @@ async function load(query, title, provider = null) {
     const items = candidates.map((item, index) => ({
       ...item, fetchedAt: data.fetchedAt, displayRank: orderedCandidates ? index + 1 : null
     }));
+    personalCandidates.push(...items);
     const favorites = new Set(savedCodes());
     for (const item of items) {
       const key = favoriteCodeFor(item);
@@ -317,6 +334,7 @@ async function load(query, title, provider = null) {
     }
     status.textContent = summaries.join(' ／ ') + (source !== providers.at(-1) ? ' ／ 次の検索先を取得中…' : '');
   }
+  return !request.signal.aborted;
 }
 
 function search(mode) {
@@ -429,11 +447,38 @@ async function capabilities(path) {
   }
 }
 
+// A deliberate one-tap search: no automatic retries, no repeated requests
+// to find a qualifying product after an empty or failed response.
+const todayButton = find('personal-today');
+if (todayButton) todayButton.addEventListener('click', async () => {
+  if (todayButton.disabled) return;
+  todayButton.disabled=true;
+  const eligible=()=>personalCandidates.filter(p=>p.source==='yahoo' && p.rating>=4.3 && p.reviews>=100 &&
+    (p.selection?.web || p.selection?.api || p.selection?.independent || p.selection?.registered) && !randomUsed.has(p.code));
+  try {
+    let candidates=eligible();
+    if (!candidates.length) {
+      const topics=['掃除 便利グッズ','キッチン 便利グッズ','収納 便利グッズ','洗濯 便利グッズ','デスク 便利グッズ','旅行 便利グッズ','防寒 便利グッズ','水筒'];
+      const keyword=topics[Math.floor(Math.random()*topics.length)];
+      find('keyword').value=keyword;
+      if (!await load({keyword,mode:'popular'},'今日の候補 ｜ '+keyword,'yahoo')) return;
+      candidates=eligible();
+    }
+    if (!candidates.length) {
+      status.textContent+=' ｜ 自動紹介文の条件を満たす商品がありません。候補リストを表示しています。';
+      return;
+    }
+    const product=candidates[Math.floor(Math.random()*candidates.length)];
+    randomUsed.add(product.code);
+    prepareProduct(product);
+  } finally {todayButton.disabled=!available.yahoo;}
+});
 Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([rakuten, yahoo]) => {
   available.rakuten = rakuten.rakuten === true;
   available.yahoo = yahoo.yahoo === true;
+  if (todayButton) todayButton.disabled=!available.yahoo;
   const enabled = ['rakuten', 'yahoo'].filter(source => available[source]);
-  find('search-sources').textContent = enabled.length ? '自動検索：' + enabled.map(sourceName).join('・') : '現在、商品検索は利用できません。';
+  find('search-sources').textContent = enabled.length ? (find('personal-provider') ? '検索先を選択できます。' : '自動検索：' + enabled.map(sourceName).join('・')) : '現在、商品検索は利用できません。';
   if (available.yahoo && !available.rakuten) find('search-sources').textContent += '（楽天市場の商品検索・アプリ内ランキングは現在停止中）';
   if (available.rakuten && !available.yahoo) find('search-sources').textContent += '（Yahoo!ショッピングの商品検索は現在停止中）';
   for (const node of document.querySelectorAll('nav [data-mode]')) {
@@ -446,3 +491,4 @@ Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([r
   }
   if (!available.rakuten && !available.yahoo) status.textContent = '商品データを取得できません。公式ランキングのリンクをご利用ください。';
 });
+

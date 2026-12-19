@@ -1,0 +1,88 @@
+import { permittedFeed, permittedGTINs, validGTIN } from './feed.mjs';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+const verifiedSources = new WeakSet();
+import { plan } from './scenes.mjs';
+// Checked manufacturer specs, 2026-12-16. Marketplace data is never a prompt.
+const bottles = [
+  [350, ['apworld/jnl-s350','w-w-m/jnl-s350','kaden-sakura/jnl-s350-sn-wh']],
+  [500, ['irodorikukan/jnl504','joylight/m7269614','takuhaibin/m7257332','s-martceleble/thm-jnls500','inskagu-y/p7269614']],
+  [600, ['joylight/m7269620','n-chacha/jnl-s600-mlgy']],
+  [750, ['w-w-m/jnl-s750','s-martceleble/thm-jnls750','jerico/thm-jnls750']],
+  [1000, ['livingut/481144','interior-palette/481144']],
+];
+const records = [
+  ...bottles.map(([ml,paths]) => ({
+    paths, title:'サーモス 真空断熱ケータイマグ JNL-S'+ml, brand:'サーモス',
+    maker:'https://www.thermos.jp/product/series/jnl-s00.html',
+    spec:{kind:'bottle', ml, dishwasher:'all', lid:true, gasket:true}
+  })),
+  {
+    paths:['otogizakka/nof627ed7539'], title:'コクヨ ハリナックスプレス 青 SLN-MPH105B',
+    maker:'https://www.kokuyo.com/stationery/category/stapler-punch/stapler/8158/',
+    spec:{kind:'binder', binding:'pressure', staples:false, release:'rub', sheets:5}
+  },
+  {
+    paths:['yamayuu/yj-3398'], title:'山崎実業 ストッパー付マグネットキッチンペーパーホルダー タワー (3398/3399)',
+    maker:'https://www.yamajitsu.co.jp/products/241219',
+    spec:{kind:'paperRoll', stopper:true, oneHand:true, magnet:true, diameterCm:12, heightCm:24}
+  }
+];
+const index = new Map();
+for (const {paths,title,maker,spec,brand} of records) {
+  const draft = plan(spec,title,brand);
+  if (!draft) continue;
+  for (const path of paths) {
+    const target = 'https://store.shopping.yahoo.co.jp/'+path+'.html';
+    if (index.has(target)) throw new Error('Duplicate editorial listing');
+    index.set(target, Object.freeze({ input:'C', origin:'editorial', provider:'yahoo',
+      target, title, maker, fact:draft.fact, text:draft.text }));
+  }
+}
+const listing = /^https:\/\/store\.shopping\.yahoo\.co\.jp\/[\w-]+\/[\w.-]+\.html$/;
+function matchSignature(secret, owner, target, source) {
+  return createHmac('sha256',secret).update(JSON.stringify(['independent-gtin-v1',owner,target,source.gtin,source.grantHash])).digest('hex');
+}
+export function independentMatcher(env, owner) {
+  if (!owner || !env.PERSONAL_GITHUB_CLIENT_SECRET || env.PERSONAL_FIXTURES !== 'false') return () => null;
+  const available = permittedGTINs(env,index);
+  return p => {
+  if (p.source !== 'yahoo' || !listing.test(p.productUrl) || p.lookupCondition !== 'new' ||
+      !validGTIN(p.lookupJAN) || typeof p.title !== 'string' || index.has(p.productUrl)) return null;
+  const source = available.get(p.lookupJAN);
+  if (!source) return null;
+  // Corroborate identity, never copy merchant specifications or seller claims.
+  const title = p.title.normalize('NFKC').toUpperCase();
+  const model = source.model.toUpperCase();
+  const tokens = title.match(/[A-Z0-9-]+/g) ?? [];
+  const brand = source.brand.normalize('NFKC').toUpperCase();
+  const brandMatch = /^[A-Z0-9-]+$/.test(brand) ? tokens.includes(brand) : title.includes(brand);
+  if (!brandMatch || !title.includes(source.category.normalize('NFKC').toUpperCase()) || !tokens.includes(model) ||
+      /交換用|互換|対応機種|専用ケース|中古|ジャンク|部品|セット|いずれか|選べる/.test(title)) return null;
+  return {independent:true,title:source.title,match:{gtin:source.gtin,signature:matchSignature(env.PERSONAL_GITHUB_CLIENT_SECRET,owner,p.productUrl,source)}};
+  };
+}
+export const independentMatch = (p,env,owner) => independentMatcher(env,owner)(p);
+export function editorialSource(body, env, owner) {
+  if (env.PERSONAL_FIXTURES !== 'false' || body.provider !== 'yahoo' ||
+      !['threads','instagram'].includes(body.channel) ||
+      Object.keys(body).some(k => !['input','provider','target','channel','edited','action','reviewKey','match'].includes(k))) return null;
+  let source;
+  if (body.match !== undefined) {
+    const m = body.match;
+    if (!owner || !env.PERSONAL_GITHUB_CLIENT_SECRET || !listing.test(body.target) ||
+        !m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).length !== 2 || !validGTIN(m.gtin) || typeof m.signature !== 'string' || !/^[a-f0-9]{64}$/.test(m.signature)) return null;
+    const record = permittedGTINs(env,index).get(m.gtin);
+    if (!record || !timingSafeEqual(Buffer.from(m.signature,'hex'),Buffer.from(matchSignature(env.PERSONAL_GITHUB_CLIENT_SECRET,owner,body.target,record),'hex'))) return null;
+    source = Object.freeze({...record,target:body.target});
+  } else source = index.get(body.target) ?? permittedFeed(env,index).get(body.target);
+  if (source) verifiedSources.add(source);
+  return source ?? null;
+}
+export function editorialDraft(source) {
+  if (!verifiedSources.has(source)) return null;
+  return source.text;
+}
+export function editorialProducts(env) {
+  return Array.from([...index.values(), ...permittedFeed(env,index).values()], ({title,target}) => ({title,target}));
+}
+
