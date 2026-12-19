@@ -54,7 +54,7 @@ test('ambiguous or unsafe data cannot pass the new generic relation path',async(
 test('the browser auto-selects a signed proof but does not save the API proof as a daily draft',()=>{
   const s=readFileSync(new URL('../public/personal.js',import.meta.url),'utf8');
   assert.match(s,/selection\?\.api \? \{input:'A',sourceProof:selection\.proof/);
-  assert.match(s,/selection\?\.api \? false : dailyDraft\.save/);
+  assert.match(s,/\(selection\?\.api \|\| selection\?\.web\) \? false : dailyDraft\.save/);
 });
 
 test('reserved search supplies the proof and copy reuses it with exactly one simulated product call',async()=>{

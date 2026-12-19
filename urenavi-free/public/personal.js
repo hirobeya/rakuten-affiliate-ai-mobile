@@ -132,7 +132,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   const combined = button('PR文と照合済みリンクをコピー', () => copyReviewed(true));
   const makerEvidence = document.createElement('details');
   const makerFacts = element('p');
-  makerEvidence.append(element('summary', '紹介文の根拠を見る'), makerFacts, maker);
+  const webSources = element('div');
+  makerEvidence.append(element('summary', '紹介文の根拠を見る'), makerFacts, maker, webSources);
   let selection = null;
   const candidatePanel = element('div');
   candidatePanel.hidden = true;
@@ -208,7 +209,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     // accessible there rather than exposing a duplicate publication card.
     card.hidden = true;
     try {
-      const saved = selection?.api ? false : dailyDraft.save(JSON.parse(approvedText.input));
+      const saved = (selection?.api || selection?.web) ? false : dailyDraft.save(JSON.parse(approvedText.input));
       syncResume();
       if (!saved && selection?.independent) note.textContent = '今日の投稿準備を保存できません。';
     }
@@ -229,7 +230,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         button('文章をコピー', () => copyDaily(index)),
         button('Threadsを開く', () => copyDaily(index, true)));
       row.lastElementChild.disabled = info.fixture !== false;
-      if (!info.fixture && !selection?.api) {
+      if (!info.fixture && !selection?.api && !selection?.web) {
         const confirm = button(posted ? '投稿済み（本人確認）' : '投稿済みにする', () => {
           if (!approvedText || daily.hidden || section.hidden) return;
           try {
@@ -317,10 +318,10 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     const target = productUrl.value;
     candidatePanel.hidden = true;
     localFacts.hidden = info.fixture || selectedSource !== 'yahoo' || channel.value === 'room' ||
-      !productUrl.readOnly || library.has(target) || selection?.independent || selection?.api || !target.startsWith('https://store.shopping.yahoo.co.jp/');
+      !productUrl.readOnly || library.has(target) || selection?.independent || selection?.api || selection?.web || !target.startsWith('https://store.shopping.yahoo.co.jp/');
     if (selectedSource !== 'yahoo' || channel.value === 'room') return;
-    if (selection && !selection.local && !selection.independent && !selection.api && channel.value !== info.approvedMedium) clearSelection();
-    if (selection && !selection.independent && !selection.api && !verified) {
+    if (selection && !selection.local && !selection.independent && !selection.api && !selection.web && channel.value !== info.approvedMedium) clearSelection();
+    if (selection && !selection.independent && !selection.api && !selection.web && !verified) {
       details.textContent = selection.title+' ｜ '+(selection.fact ?? (selection.spec.kind === 'generic' ? selection.spec.field.label+' '+selection.spec.field.value : Object.entries(selection.spec).filter(([k])=>k!=='kind')
         .map(([k,v])=>({inches:v+'型',pixels:'解像度 '+v,ml:v+'mL',integrated:'せんとパッキンが一体',lengthCm:'収納時 '+v+'cm',grams:v+'g',ribCm:'親骨 '+v+'cm'})[k]).join('、')));
       candidatePanel.hidden = false;
@@ -330,34 +331,56 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     const token = revision;
     note.textContent = '商品情報から紹介文を作成しています…';
     try {
-      const input = selection?.api ? {input:'A',sourceProof:selection.proof,provider:'yahoo',target,channel:channel.value} : selection?.independent ? {input:'C',match:selection.match,provider:'yahoo',target,channel:channel.value} :
+      if (selection?.web && !selection.proof) {
+        if (selection.attempted) { note.textContent = '仕様検索は実行済みです。再送は行いません。'; return; }
+        const active=selection;
+        active.attempted=true;
+        const found=await request('/api/personal-web-search',{target,lookup:active.lookup});
+        if (found.status===200 && found.proof) active.proof=found.proof;
+        if (token!==revision || target!==productUrl.value || selection!==active) return;
+        if (!active.proof) {
+          note.textContent=found.state==='insufficient'?'複数の情報源で一致する仕様を確認できませんでした。':'無料枠または仕様検索結果を確認できないため停止しました。';
+          localFacts.hidden=false;
+          return;
+        }
+      }
+      const input = selection?.web ? {input:'C',webProof:selection.proof,provider:'yahoo',target,channel:channel.value} : selection?.api ? {input:'A',sourceProof:selection.proof,provider:'yahoo',target,channel:channel.value} : selection?.independent ? {input:'C',match:selection.match,provider:'yahoo',target,channel:channel.value} :
         selection ? {input:'B',selection,confirmed:true,provider:'yahoo',target,channel:channel.value} : {input:'C', provider:'yahoo', target, channel:channel.value};
       const result = await request('/api/personal-copy', input);
       if (token !== revision || target !== productUrl.value) return;
-      const expectedTitle = selection?.api ? title.value.normalize('NFKC').trim() : selection?.title ?? library.get(target);
+      const expectedTitle = selection?.web ? undefined : selection?.api ? title.value.normalize('NFKC').trim() : selection?.title ?? library.get(target);
       if (result.status !== 200 || !result.text || !result.reviewKey || typeof result.title !== 'string' ||
           !result.title || (expectedTitle !== undefined && result.title !== expectedTitle)) throw new Error();
       // Restored proof is validated by the Worker against current grant and owner.
       // The browser does not store or supply the product name for this path.
-      if (selection?.independent && expectedTitle === undefined) {
+      if ((selection?.independent || selection?.web) && expectedTitle === undefined) {
         selection.title = result.title;
         title.value = catalogTitle = result.title;
       }
       editorialTarget = target;
       preview.textContent = result.text;
-      heading.textContent = selection?.api ? '商品情報に基づく紹介文' : selection?.independent ? '許諾済み商品仕様に基づく紹介文' : selection ? '本人確認済みの仕様に基づく紹介文' : 'メーカー仕様に基づく紹介文';
+      heading.textContent = selection?.web ? '複数の情報源から確認した仕様に基づく紹介文' : selection?.api ? '商品情報に基づく紹介文' : selection?.independent ? '許諾済み商品仕様に基づく紹介文' : selection ? '本人確認済みの仕様に基づく紹介文' : 'メーカー仕様に基づく紹介文';
       maker.hidden = !result.maker;
       if (result.maker) maker.href = result.maker;
       else maker.removeAttribute('href');
       makerFacts.textContent = result.evidence;
-      makerEvidence.open = false;
+      webSources.replaceChildren();
+      if (selection?.web && Array.isArray(result.sources)) {
+        maker.hidden=true;
+        for (const [i,url] of result.sources.entries()) {
+          const link=element('a','根拠 '+(i+1)+' を開く');
+          link.href=url; link.target='_blank'; link.rel='noopener noreferrer';
+          webSources.append(link,document.createElement('br'));
+        }
+        }
+      makerEvidence.open = Boolean(selection?.web);
       approvedText = {value:result.text, key:result.reviewKey, plan:result.plan, input:JSON.stringify({...input,edited:result.original})};
       card.hidden = false;
       note.textContent = '';
       syncTransfer();
       syncCombined();
     } catch {
-      if (token === revision) note.textContent = selection?.api ? '商品情報の利用条件または根拠審査を満たせませんでした。再検索で最新の商品情報を取得できます。' : '商品仕様と紹介文の審査結果を確認できません。';
+      if (token === revision) note.textContent = selection?.web ? '仕様検索または根拠審査を完了できませんでした。自動再送は行いません。' : selection?.api ? '商品情報の利用条件または根拠審査を満たせませんでした。再検索で最新の商品情報を取得できます。' : '商品仕様と紹介文の審査結果を確認できません。';
     }
   }
   function clearSelection() {
@@ -732,7 +755,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       }
       const receipt = await request('/api/personal-ledger', {
         action: 'prepare', source: selectedSource,
-        title: selection?.api ? '提供元の商品' : editorialTarget && approvedText && JSON.parse(approvedText.input).target === productUrl.value ? (selection?.title ?? library.get(productUrl.value) ?? title.value) :
+        title: (selection?.api || selection?.web) ? '提供元の商品' : editorialTarget && approvedText && JSON.parse(approvedText.input).target === productUrl.value ? (selection?.title ?? library.get(productUrl.value) ?? title.value) :
           catalogTitle === title.value && !confirmed.checked ? '提供元の商品' : title.value,
         channel: channel.value,
         ...operation, itemKey, reintroOf, reintroConfirmed: reintroOf !== null,
@@ -867,4 +890,5 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   });
   renderLedger().catch(() => { note.textContent = '台帳を読み込めません。'; });
 })().catch(() => {});
+
 

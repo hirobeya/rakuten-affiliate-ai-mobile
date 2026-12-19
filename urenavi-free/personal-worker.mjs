@@ -1,3 +1,4 @@
+import { webAvailable, webLookup, searchWeb, webCopySource } from './personal/web-facts.mjs';
 import { apiCopyAvailable, apiCopyProof } from './personal/api-copy.mjs';
 import { candidate, confirmedSource } from './personal/selection.mjs';
 import { editorialProducts, independentMatcher } from './personal/editorial.mjs';
@@ -150,7 +151,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
       try {
         if (url.pathname === '/api/personal-status' && request.method === 'GET') {
           return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: liveMode(env) ? { ...release, yahoo: { status: '実検索有効', live: true } } : release,
-            apiCopy: apiCopyAvailable(env),
+            apiCopy: apiCopyAvailable(env), webSearch: webAvailable(env),
             editorial: env.PERSONAL_FIXTURES === 'false' ? editorialProducts(env) : [],
             yahooLink: Boolean(yahooReferralSettings(env)),
             approvedMedium: yahooReferralSettings(env)
@@ -158,11 +159,19 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             version: env.WORKER_VERSION?.id ?? null,
             sha: env.WORKER_VERSION?.tag ?? null });
         }
+        if (url.pathname === '/api/personal-web-search' && request.method === 'POST') {
+          if (!webAvailable(env)) return json({state:'closed'},503);
+          const usage = await personalUsage(env,usageFetch);
+          if (usage.state !== 'observed' || usage.monthlyRequests >= usage.reportedLimit) return json({state:'closed'},503);
+          const command = redisCommand(env.URENAVI_FREE_REDIS_URL,env.URENAVI_FREE_REDIS_TOKEN,redisFetch);
+          const result=await searchWeb({body,env,owner,command,send:providerFetch});
+          return json(result,result.state==='completed' ? 200 : result.state==='insufficient' ? 422 : 503);
+        }
         if (url.pathname === '/api/personal-copy' && request.method === 'POST') {
-          const source = body.selection ? confirmedSource(body,env,owner) : resolveCopySource(body, env, owner);
+          const source = body.webProof ? webCopySource(body,env,owner) : body.selection ? confirmedSource(body,env,owner) : resolveCopySource(body, env, owner);
           const output = copyResult(body, source);
           const reviewKey = output?.text ? createHash('sha256').update(JSON.stringify([
-            owner, source.provider, source.origin, ...(source.grantHash ? [source.grantHash] : []), source.target, source.title, source.fact, body.channel, output.text
+            owner, source.provider, source.origin, ...(source.grantHash ? [source.grantHash] : []), source.target, source.title, source.fact, ...(source.sources ?? []), body.channel, output.text
           ])).digest('hex') : null;
           const plan = reviewKey ? threadsPlan(body, output) : null;
           if (body.action === 'copy') {
@@ -214,11 +223,12 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             const data = result.result;
             if (provider !== 'yahoo' || !Array.isArray(data.products)) return json(data);
             const matchIndependent = independentMatcher(env,owner);
+            const known = new Set(editorialProducts(env).map(row=>row.target));
             return json({...data, products:data.products.map(p => {
               const {lookupJAN,lookupCondition,...publicProduct} = p;
               const independent = matchIndependent(p);
               const proof = independent ? null : apiCopyProof(publicProduct,env,owner);
-              const selection = independent ?? (proof ? {api:true,proof} : candidate(publicProduct,env,owner));
+              const selection = (known.has(p.productUrl) ? {registered:true} : null) ?? independent ?? (proof ? {api:true,proof} : webLookup(p,env,owner) ?? candidate(publicProduct,env,owner));
               return selection ? {...publicProduct,selection} : publicProduct;
             })});
           }
@@ -236,6 +246,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const page = (await asset.text())
             .replace('無料・ログイン不要', '本人専用')
             .replace('<body>', '<body data-personal-view="search" data-personal-fixture="' + (env.PERSONAL_FIXTURES === 'true') + '">')
+            .replace('<h1 id="heading">', '<button type="button" id="personal-today" disabled>今日の商品をおまかせ選定</button><h1 id="heading">')
             .replace('</header>', '</header><nav id="personal-nav" class="wrap" aria-label="ウレナビの操作" hidden></nav>')
             .replace('</head>', '<link rel="stylesheet" href="/personal.css"><script src="/personal.js" type="module"></script></head>')
             .replace('<button type="button" id="favorites">', '<button type="button" data-mode="trend" data-provider="yahoo">Yahoo!高評価トレンド</button><button type="button" id="favorites">')
@@ -253,4 +264,5 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
 }
 
 export default personalWorker();
+
 
