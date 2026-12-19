@@ -1,3 +1,4 @@
+import { apiCopyAvailable, apiCopyProof } from './personal/api-copy.mjs';
 import { candidate, confirmedSource } from './personal/selection.mjs';
 import { editorialProducts, independentMatcher } from './personal/editorial.mjs';
 import { createHash } from 'node:crypto';
@@ -149,6 +150,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
       try {
         if (url.pathname === '/api/personal-status' && request.method === 'GET') {
           return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: liveMode(env) ? { ...release, yahoo: { status: '実検索有効', live: true } } : release,
+            apiCopy: apiCopyAvailable(env),
             editorial: env.PERSONAL_FIXTURES === 'false' ? editorialProducts(env) : [],
             yahooLink: Boolean(yahooReferralSettings(env)),
             approvedMedium: yahooReferralSettings(env)
@@ -214,7 +216,9 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             const matchIndependent = independentMatcher(env,owner);
             return json({...data, products:data.products.map(p => {
               const {lookupJAN,lookupCondition,...publicProduct} = p;
-              const selection = matchIndependent(p) ?? candidate(publicProduct,env,owner);
+              const independent = matchIndependent(p);
+              const proof = independent ? null : apiCopyProof(publicProduct,env,owner);
+              const selection = independent ?? (proof ? {api:true,proof} : candidate(publicProduct,env,owner));
               return selection ? {...publicProduct,selection} : publicProduct;
             })});
           }

@@ -1,3 +1,4 @@
+import { apiCopySource } from './api-copy.mjs';
 import { editorialSource } from './editorial.mjs';
 import { createHash } from 'node:crypto';
 import rakuten from '../lib/rakuten.js';
@@ -31,6 +32,7 @@ const copyFixture = Object.freeze({
 export function resolveCopySource(body, env, owner) {
   const { provider, input, fixtureRef } = body;
   if (input === 'C') return editorialSource(body, env, owner);
+  if (input === 'A' && body.sourceProof !== undefined) return apiCopySource(body,env,owner);
   const policy = copyPermissions.affiliate_post;
   if (!Object.hasOwn(policy.api, provider)) return null;
   if (input === 'B') {

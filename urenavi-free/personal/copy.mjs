@@ -1,3 +1,4 @@
+import { explicitApiRelation } from './api-copy.mjs';
 import { editorialDraft } from './editorial.mjs';
 import sourceCopy from '../../lib/urenavi-core/source-purchase-relations.js';
 import safety from '../../public/fact-safety.js';
@@ -25,13 +26,13 @@ function equivalentLine(value) {
 export function copyResult(body, source) {
   if (!source || !channels.has(body.channel)) return null;
   const { input, origin, permissions } = source;
-  if (input === 'A' && (origin !== 'fixture' || !permissions?.analysis || !permissions.generation)) return null;
+  if (input === 'A' && (!['fixture','api'].includes(origin) || !permissions?.analysis || !permissions.generation)) return null;
   if (input === 'B' && origin !== 'owner') return null;
 
   const title = line(source.title);
   const fact = line(source.fact);
-  if (!title || title.length > 120 || !fact || fact.length > 600 ||
-      control.test(title) || editControl.test(fact) || risk.test(title) || risk.test(fact)) return null;
+  if (!title || title.length > 120 || !fact || fact.length > (origin === 'api' ? 4000 : 600) ||
+      control.test(title) || editControl.test(fact) || risk.test(title) || (origin !== 'api' && risk.test(fact))) return null;
 
   const item = { itemName: title, itemCaption: fact };
   if (input === 'C' || source.assisted) {
@@ -45,7 +46,8 @@ export function copyResult(body, source) {
   if (!['A', 'B'].includes(input)) return null;
   const identity = sourceCopy.declaredProductName(item) || (input === 'B' ? title : '');
   const diagnostics = {};
-  const draft = sourceCopy.composeSourceCopy(item, identity, { inputOwner: input === 'B', providerEvidence: input === 'A', diagnostics });
+  const draft = sourceCopy.composeSourceCopy(item, identity, { inputOwner: input === 'B', providerEvidence: input === 'A', diagnostics }) ??
+    (origin === 'api' ? explicitApiRelation(item) : null);
   const original = draft?.text ?? null;
   const edited = body.edited === undefined ? original : line(body.edited);
   const reviewedLines = new Set((original ?? '').split('\n').map(equivalentLine).filter(Boolean));
@@ -57,7 +59,7 @@ export function copyResult(body, source) {
     safety.guardUnsupportedBenefitCopy(item, edited) === edited;
   const publication = input === 'B' || permissions?.social === true;
   return {
-    input, original, draftState: original ? 'generated' : (diagnostics.reviewRejected ? 'review-rejected' : 'insufficient-draft'),
+    input, original, ...(origin === 'api' ? {title, evidence:draft?.proof?.literal?.quote ?? draft?.proof?.benefit?.quote ?? ''} : {}), draftState: original ? 'generated' : (diagnostics.reviewRejected ? 'review-rejected' : 'insufficient-draft'),
     text: acceptable && publication ? publicationText(body, edited) : null
   };
 }
