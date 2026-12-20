@@ -44,56 +44,83 @@ function hostGroup(url) {
 }
 const exact = (text,id) => !id || new RegExp('(?<![A-Z0-9-])'+id+'(?![A-Z0-9-])','i').test(text);
 const generic = [
-  {key:'rate',re:/(?:毎分|1分間(?:に|あたり)?)[ ]*(約)?([1-9][\d,]{1,5})[ ]*回(?:の)?(?:反復回転|往復運動|振動)/g, format:(m)=>'毎分'+(m[1]?'約':'')+m[2].replace(/,/g,'')+'回'+m[0].match(/反復回転|往復運動|振動/)[0], type:'motion'},
+  {key:'rate',re:/(?:毎分|1分間(?:に|あたり)?)[ ]*(約)?([1-9][\d,]{1,5})[ ]*回(?:の)?(?:高速)?(?:反復回転|往復運動|振動)/g, format:(m)=>'毎分'+(m[1]?'約':'')+m[2].replace(/,/g,'')+'回'+m[0].match(/反復回転|往復運動|振動/)[0], type:'motion'},
   {key:'brush',re:/([1-9]\d?)\s*(?:種(?:類)?(?:の)?)\s*(?:の)?ブラシ/g,format:m=>'ブラシ'+m[1]+'種類',type:'attachments'},
-  {key:'pad',re:/([1-9]\d?)\s*種(?:類)?(?:の)?\s*パッド/g,format:m=>'パッド'+m[1]+'種類',type:'attachments'},
-  {key:'capacity',re:/(?:実容量|容量)\s*[:：]?\s*(約)?([1-9]\d{1,3})\s*(?:mL|ml|ML)(?![a-z])/g,format:m=>'容量'+(m[1]?'約':'')+m[2]+'mL',type:'capacity'},
-  {key:'mass',re:/(?:本体重量|本体質量)\s*[:：]?\s*(約)?([1-9]\d{1,3})\s*g(?![a-z]|\s*[〜～])/g,format:m=>'本体重量'+(m[1]?'約':'')+m[2]+'g',type:'weight'}
+  {key:'pad',re:/([1-9]\d?)\s*種(?:類)?(?:の)?\s*(?:スポンジ)?パッド/g,format:m=>'パッド'+m[1]+'種類',type:'attachments'},
+  {key:'capacity',re:/(?:実容量|容量)\s*[:：]?\s*(約)?(\d{1,4}(?:\.\d{1,3})?)\s*(mL|ml|ML|L|リットル)(?![a-z])/g,format:m=>'容量'+(m[1]?'約':'')+String(Number(m[2])*(/^(?:L|リットル)$/.test(m[3])?1000:1))+'mL',type:'capacity'},
+  {key:'mass',re:/(?:本体重量|本体質量)\s*[:：]?\s*(約)?([1-9]\d{1,3})\s*g(?![a-z]|\s*[〜～])/g,format:m=>'本体重量'+(m[1]?'約':'')+m[2]+'g',type:'weight'},
+  {key:'fold',re:/折りたたんで収納(?:できる|できます)/g,format:()=> '折りたたんで収納できる',type:'fold'},
+  {key:'adjust',re:/(高さ|角度)を調整(?:できる|できます)/g,format:m=>m[1]+'を調整できる',type:'adjust'}
 ];
 function factsFrom(r,identity) {
-  const title=norm(r.title), content=norm(r.content);
+  const title=norm(r.title), snippet=norm(r.content), raw=norm(r.raw_content);
   const group=hostGroup(r.url);
-  if (!group || !title || !content || title.length>220 || content.length>16000 ||
-      !exact(title+' '+content,identity.model) || !exact(title+' '+content,identity.gtin) ||
-      blocked.test(title) || /複数機種|機種によ|モデルによ|異なる仕様/u.test(content)) return null;
-  // Only parse sentences which name the exact model/JAN, or product pages
-  // whose heading identifies that model; ignore tables with alternate models.
-  if (!exact(title,identity.model??identity.gtin) && !exact(content,identity.model??identity.gtin)) return null;
-  const modelTokens=[...new Set((title+' '+content).toUpperCase().match(modelPattern)??[])];
+  if (!group || !title || title.length>220 || blocked.test(title)) return null;
+  const primary=identity.model??identity.gtin;
+  const content=[snippet,raw.length<=60000?raw:''].filter(Boolean).join('\n');
+  if (!content || !exact(title+' '+content+' '+r.url,primary) ||
+      /複数機種|機種によ|モデルによ|異なる仕様/u.test(content)) return null;
+  // Model/GTIN in a heading, URL or explicitly labelled identification field
+  // anchors the page. Other model references are accepted only in a clearly
+  // labelled accessory/compatibility sentence, never as specification evidence.
+  const labelled=identity.model && new RegExp('(?:型番|品番|商品番号|型式)\\s*[:：]?\\s*'+identity.model+'(?![A-Z0-9-])','i').test(content);
+  if (!exact(title,primary) && !exact(r.url,primary) && !labelled) return null;
+  const modelTokens=[...new Set(title.toUpperCase().match(modelPattern)??[])];
   if (identity.model && modelTokens.some(m=>m!==identity.model)) return null;
+  const jan=identity.gtin && exact(title+' '+content+' '+r.url,identity.gtin);
+  const otherJAN=[...content.matchAll(/(?:JAN(?:コード)?|GTIN)\s*[:：]?\s*(\d{8}|\d{13})(?!\d)/gi)].map(m=>m[1]).filter(validGTIN);
+  if (identity.gtin && otherJAN.some(v=>v!==identity.gtin)) return null;
+  const segments=content.split(/[。\n！？]/);
+  const related=/替え|交換|専用|対応機種|互換|アクセサリ|付属/u;
+  for (const segment of segments) {
+    const other=(segment.toUpperCase().match(modelPattern)??[]).some(m=>identity.model && m!==identity.model);
+    if (other && !related.test(segment)) return null;
+  }
   const facts=new Map();
   for (const f of generic) {
     const hits=new Set();
-    for (const segment of content.split(/[。\n！？]/)) {
+    for (const segment of segments) {
+      if ((segment.toUpperCase().match(modelPattern)??[]).some(m=>identity.model && m!==identity.model)) continue;
       if (/非対応|できない|できません|ではな|不可|未満|以上|以下|異な|別売|比較|最大|最小|除く|含む|含ま|電池|バッテリー|本体のみ|付属品|変更|場合|オプション|対応機種/u.test(segment) || blocked.test(segment)) continue;
       for (const m of segment.matchAll(f.re)) hits.add(f.format(m));
     }
     if (hits.size>1) facts.set(f.key,{value:null,type:f.type});
     else if (hits.size===1) facts.set(f.key,{value:[...hits][0],type:f.type});
   }
-  return {group,url:r.url,title,facts};
+  return {group,url:r.url,title,facts,jan};
 }
 export function corroborate(results,identity) {
   if (!Array.isArray(results) || !identity.model && !identity.gtin) return null;
-  const sources=results.slice(0,5).map(r=>factsFrom(r,identity)).filter(Boolean);
+  const sources=results.slice(0,10).map(r=>factsFrom(r,identity)).filter(Boolean);
   const verified=[];
   for (const f of generic) {
     const matched=sources.filter(s=>s.facts.has(f.key));
     const values=new Set(matched.map(s=>s.facts.get(f.key).value));
-    if (values.has(null) || values.size!==1 || new Set(matched.map(s=>s.group)).size<2) continue;
+    if (values.has(null) || values.size!==1 || new Set(matched.map(s=>s.group)).size<2 || (identity.gtin && !matched.some(s=>s.jan))) continue;
     verified.push({key:f.key,value:[...values][0],type:f.type,urls:[...new Set(matched.map(s=>s.url))].slice(0,4)});
   }
   if (!verified.length) return null;
   // Product label comes from the independently corroborated identity, never
   // merchant promotional text. Require a shared short name from the headings.
   const id=identity.model??identity.gtin;
-  const names=sources.map(s=>s.title.split(id)[0].replace(/^[【\[ ]+|[】\] ]+$/g,'').trim()).filter(s=>s.length>=3 && s.length<=65);
-  const name=names.find(n=>names.filter(x=>x.includes(n)).length>=2);
+  // Names may occur before or after the identifier and alongside vendor
+  // prefixes; find a shared Japanese label from independently matched pages.
+  const supporting=sources.filter(s=>verified.some(f=>f.urls.includes(s.url)));
+  const headings=supporting.map(s=>({group:s.group,words:s.title.replaceAll(id,' ').match(/[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}ー・＆&]{3,65}/gu)??[]}));
+  const candidates=new Set();
+  for (const h of headings) for (const word of h.words) {
+    for (let size=Math.min(word.length,55);size>=5;size--) for(let i=0;i+size<=word.length;i++){
+      const part=word.slice(i,i+size);
+      if (headings.some(other=>other.group!==h.group&&other.words.some(w=>w.includes(part)))) candidates.add(part);
+    }
+  }
+  const fallback=supporting.map(s=>s.title.split(id)[0].trim()).filter(s=>s.length>=3 && s.length<=65);
+  const name=[...candidates].sort((a,b)=>b.length-a.length)[0]??fallback.find(n=>fallback.filter(x=>x.includes(n)).length>=2);
   if (!name) return null;
   const title=name+' '+id;
   const first=verified[0];
   const evidence=verified.map(f=>f.value).join('。')+'。';
-  const choice=first.type==='motion' && verified.some(f=>f.key==='brush')?'掃除する場所に合わせて、ブラシの種類や電動ブラシの動き方も比べたいところ。':first.type==='motion'?'電動の道具を選ぶときは、動き方も比べておきたいところ。':first.type==='capacity'?'普段使う量に合うか、容量も気になりますね。':first.type==='weight'?'手に取って使う道具なら、重さも選ぶ基準の一つ。':'用途に合わせて使う部品を選びたい方に。';
+  const choice=first.type==='motion' && verified.some(f=>f.key==='brush')?'掃除する場所に合わせて、ブラシの種類や電動ブラシの動き方も比べたいところ。':first.type==='motion'?'電動の道具を選ぶときは、動き方も比べておきたいところ。':first.type==='capacity'?'普段使う量に合うか、容量も気になりますね。':first.type==='weight'?'手に取って使う道具なら、重さも選ぶ基準の一つ。':first.type==='fold'?'使わないときの収納場所も気になりますね。':first.type==='adjust'?'使う場所や姿勢に合わせて、位置を調整したい方に。':'用途に合わせて使う部品を選びたい方に。';
   const text=choice+'\n\n'+title+'\n'+evidence+'\n\n'+(first.type==='motion'?'動き方を重視する方の候補に。':first.type==='capacity'?'いつもの使用量と照らし合わせたい方に。':first.type==='weight'?'持つときの重さを重視する方の候補に。':'使う場所に合わせて道具を選びたい方に。');
   return {title,fact:evidence,text,urls:[...new Set(verified.flatMap(f=>f.urls))].slice(0,5)};
 }
@@ -107,9 +134,9 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
   const operation=JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10)]);
   const result=await withReservation({unit:'tavily-free:'+createHash('sha256').update(env.PERSONAL_TAVILY_KEY).digest('hex'),start,end,remaining:1000,operation,command,now,
     send:async()=>{
-      const response=await send('https://api.tavily.com/search',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),
+      const response=await send('https://api.tavily.com/search',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(18000),
         headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
-        body:JSON.stringify({query:[p.model,p.gtin].filter(Boolean).map(x=>'"'+x+'"').join(' ')+' 商品 仕様 メーカー',search_depth:'basic',auto_parameters:false,max_results:5,include_answer:false,include_raw_content:false})});
+        body:JSON.stringify({query:[p.model,p.gtin].filter(Boolean).map(x=>'"'+x+'"').join(' ')+' 商品 仕様 メーカー',search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'text'})});
       if (!response.ok) throw new Error('search unavailable');
       const data=await response.json();
       if (!Array.isArray(data.results)) throw new Error('unknown result');

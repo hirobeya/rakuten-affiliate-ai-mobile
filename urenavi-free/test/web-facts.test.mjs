@@ -51,3 +51,19 @@ test('other categories, capacity and weight preserve factual units',()=>{
     const r=corroborate(rs,{model:id});assert.ok(r);assert.match(r.fact,new RegExp(expected));
   }
 });
+test('public product specifications with inconsistent heading formats, high-speed terms, and accessory model references',()=>{
+  // Short factual excerpts from distinct source pages, not merchant copy.
+  const identity={model:'NXHT-JP',gtin:'4905382500765'};
+  const real=[
+    {title:'67-6860-18 スーパーソニックスクラバー電動お掃除ブラシ＆パッドセット（電池なし） NXHT-JP 【AXEL】',url:'https://axel.as-1.co.jp/asone/d/67-6860-18/',content:'型番 NXHT-JP。JANコード 4905382500765。',raw_content:'1分間に8000回の高速反復回転。2種のブラシと4種のスポンジパッド。替えパッドは専用ヘッド（NXHT-JP、HALG-JPに付属）。'},
+    {title:'スーパーソニックスクラバー | ソニックスクラバー | NXHT-JP | Joshin webショップ 通販',url:'https://joshinweb.jp/kaden/21115/4905382500765.html',content:'1分間に8,000回の高速反復回転。2種のブラシと4種のパッド。'},
+    {title:'NXHT-JP (ソニックスクラバー)｜清掃用品｜プロツール',url:'https://www.denzaido.com/page/849743/',content:'JANコード 4905382500765。1分間に8000回の高速反復回転。2種のブラシと4種のスポンジパッド。'}
+  ];
+  const r=corroborate(real,identity); assert.ok(r);
+  assert.match(r.title,/スーパーソニックスクラバー/);
+  assert.match(r.fact,/毎分8000回反復回転/);
+  assert.match(r.fact,/ブラシ2種類/);
+  assert.match(r.fact,/パッド4種類/);
+  assert.equal(corroborate([real[0],{...real[1],content:'1分間に9000回の高速反復回転。'}],identity),null);
+  assert.equal(corroborate([real[0],{...real[1],content:'品番 HALG-JP。1分間に8000回の高速反復回転。'}],identity),null);
+});

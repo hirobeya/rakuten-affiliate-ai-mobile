@@ -14,7 +14,7 @@ const facets = [
   { key:'detachment', match:/(?:ふた|カバー|取っ手|仕切り|トレー)を取り外せる/u,
     morning:'道具を選ぶときは、使う動作だけでなく、必要な部品を外す場面も考えておきたいですね。',
     midday:'取り外せる部品がある場合は、外す手順と戻す手順、外した部品の置き場所まで確認しておくと使い方をイメージしやすくなります。' },
-  { key:'weight', match:/の重量は|の重さは/u,
+  { key:'weight', match:/の重量は|の重さは|本体重量/u,
     morning:'毎日使う道具は、機能だけでなく重さも気になるところ。今使っているものが何グラムか、意外と知らないこともありますよね。',
     midday:'重さを比べるときは、付属品込みか本体だけかも確認。使用時の状態で比較すると、数字の違いを理解しやすくなります。' },
   { key:'dimensions', match:/の外寸は/u,
@@ -94,3 +94,4 @@ export function threadsPlan(body, approved) {
     { slot:'evening', text:approved.text }
   ] };
 }
+
