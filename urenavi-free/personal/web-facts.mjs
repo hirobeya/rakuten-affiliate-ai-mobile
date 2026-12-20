@@ -188,8 +188,17 @@ export function corroborate(results,identity,diagnostics={}) {
     }
   }
   const fallback=supporting.map(s=>s.title.split(id)[0].trim()).filter(s=>s.length>=3 && s.length<=65);
-  const officialName=supporting.find(s=>s.official)?.title.match(/真空断熱ボトル|ステンレスボトル|ステンレスマグ|ステンレスクールボトル|マグボトル|電気ケトル|電気ポット|水筒|タンブラー/u)?.[0];
-  const name=officialName ? identity.maker+' '+officialName : [...candidates].sort((a,b)=>b.length-a.length)[0]??fallback.find(n=>fallback.filter(x=>x.includes(n)).length>=2);
+  const authoritative=supporting.filter(s=>s.official);
+  const officialName=authoritative.map(s=>s.title.match(/真空断熱ボトル|ステンレスボトル|ステンレスマグ|ステンレスクールボトル|マグボトル|電気ケトル|電気ポット|水筒|タンブラー/u)?.[0]).find(Boolean)
+    ?? authoritative.map(s=>{
+      const path=new URL(s.url).pathname;
+      if (/\/(?:vacuum-insulated-products|bottle|bottle_tumbler)\//.test(path)) return 'ボトル';
+      if (/\/kettle-pot\//.test(path)) return '湯沸かし用品';
+      return null;
+    }).find(Boolean);
+  // An exact manufacturer model with verified facts is itself a reliable
+  // name. Do not discard it merely because the page title is a series label.
+  const name=authoritative.length ? [identity.maker,officialName].filter(Boolean).join(' ') : [...candidates].sort((a,b)=>b.length-a.length)[0]??fallback.find(n=>fallback.filter(x=>x.includes(n)).length>=2);
   diagnostics.nameMatched=Boolean(name);
   if (!name) return null;
   const title=name+' '+id;

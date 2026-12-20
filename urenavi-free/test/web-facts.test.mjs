@@ -126,3 +126,12 @@ test('official multi-model table accepts unit-bearing headers and exact model ca
   assert.ok(copyResult({provider:'yahoo',channel:'threads'},{...r,input:'C',origin:'web',assisted:true,maker:r.urls[0],sources:r.urls}));
   assert.equal(corroborate([{...official,content:'品番 | SM-SF36 | SM-SF48 | SM-SF60\n実容量（L） | 0.36 | 0.60'}],identity),null);
 });
+test('exact official model and facts survive an abbreviated manufacturer series page title',()=>{
+  const id={model:'MMZ-W035',maker:'タイガー'};
+  const source={title:'MMZ-W035 / W050 / W060 | タイガー魔法瓶',url:'https://www.tiger-corporation.com/ja/jpn/product/vacuum-insulated-products/mmz-w/',content:'品番 | サイズ\nMMZ-W035 | 0.35L\nMMZ-W050 | 0.5L'};
+  const out=corroborate([source],id);assert.ok(out);assert.equal(out.title,'タイガー ボトル MMZ-W035');assert.equal(out.fact,'容量350mL。');
+  const input={provider:'yahoo',channel:'threads'};
+  const reviewed=copyResult(input,{...out,input:'C',origin:'web',assisted:true,maker:out.urls[0],sources:out.urls});
+  assert.ok(reviewed?.text);assert.equal(threadsPlan(input,reviewed)?.posts.length,3);
+  assert.equal(corroborate([{...source,url:'https://unrelated.example.com/product/'}],id),null);
+});
