@@ -135,11 +135,23 @@ function dateLabel(value) {
   return Number.isFinite(Date.parse(value)) ? formatter.format(new Date(value)) + '（日本時間）' : '取得日時不明';
 }
 
-function prepareProduct(product) {
-  dispatchEvent(new CustomEvent('urenavi-personal-select', {detail:{
-    selection:product.selection,source:product.source,title:product.title,itemKey:favoriteCodeFor(product),
-    productUrl:product.productUrl,affiliateUrl:product.affiliateUrl,copyFixtureRef:product.copyFixtureRef
-  }}));
+let preparationBusy=false;
+async function prepareProduct(product,automaticOnly=false) {
+  if (preparationBusy) return {ok:false,outcome:'stopped'};
+  if (document.body.dataset.personalReady!=='true') {
+    status.textContent='投稿準備を読み込み中です。';return {ok:false,outcome:'stopped'};
+  }
+  preparationBusy=true;
+  status.textContent='商品仕様を確認し、紹介文とThreads投稿を作成中です…';
+  try {
+    const result=await new Promise(resolve=>dispatchEvent(new CustomEvent('urenavi-personal-select', {detail:{
+      selection:product.selection,source:product.source,title:product.title,itemKey:favoriteCodeFor(product),
+      productUrl:product.productUrl,affiliateUrl:product.affiliateUrl,copyFixtureRef:product.copyFixtureRef,
+      automaticOnly,finish:(ok,message,outcome)=>resolve({ok,message,outcome})
+    }})));
+    status.textContent=result.ok?'商品紹介文と投稿文を作成しました。':(result.message||'紹介文を作成できませんでした。');
+    return result;
+  } finally {preparationBusy=false;}
 }
 function renderProduct(product, mode) {
   const card = element('article');
@@ -195,7 +207,7 @@ function renderProduct(product, mode) {
   });
   compare.setAttribute('aria-pressed', String(selected.has(product.code)));
   actions.append(button('商品情報', () => detail(product)), favorite, compare, buyLink(product));
-  if (find('personal-section')) actions.append(button('投稿準備', () => prepareProduct(product)));
+  if (find('personal-section')) actions.append(button('投稿準備', () => prepareProduct(product,personalMode==='false' && product.source==='yahoo')));
 
   card.append(actions);
   return card;
@@ -449,14 +461,16 @@ async function capabilities(path) {
   }
 }
 
-// A deliberate one-tap search: no automatic retries, no repeated requests
-// to find a qualifying product after an empty or failed response.
+// A deliberate one-tap search. Try up to three DISTINCT product identities
+// only after a confirmed insufficient result. Never retry a request, and stop
+// on a failed/unconfirmed/quota-blocked response.
 const todayButton = find('personal-today');
 if (todayButton) todayButton.addEventListener('click', async () => {
   if (todayButton.disabled) return;
   todayButton.disabled=true;
+  const identity=p=>p.selection?.modelKey ?? p.code;
   const eligible=()=>personalCandidates.filter(p=>p.source==='yahoo' && p.rating>=4.3 && p.reviews>=100 &&
-    (p.selection?.web && p.selection?.autoModel || p.selection?.api || p.selection?.independent || p.selection?.registered) && !randomUsed.has(p.code));
+    (p.selection?.web && p.selection?.autoModel || p.selection?.api || p.selection?.independent || p.selection?.registered) && !randomUsed.has(identity(p)));
   try {
     let candidates=eligible();
     if (!candidates.length) {
@@ -473,9 +487,14 @@ if (todayButton) todayButton.addEventListener('click', async () => {
       status.textContent+=' ｜ 自動紹介文の条件を満たす商品がありません。候補リストを表示しています。';
       return;
     }
-    const product=candidates[Math.floor(Math.random()*candidates.length)];
-    randomUsed.add(product.code);
-    prepareProduct(product);
+    for(let attempt=0;attempt<3 && candidates.length;attempt++) {
+      const product=candidates[Math.floor(Math.random()*candidates.length)];
+      randomUsed.add(identity(product));
+      const result=await prepareProduct(product,true);
+      if (result.ok || result.outcome!=='insufficient') return;
+      candidates=eligible();
+    }
+    status.textContent='確認できた商品仕様が不足しているため、今回は投稿文を作成できませんでした。通信の再試行は行っていません。';
   } finally {todayButton.disabled=!available.yahoo;}
 });
 Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([rakuten, yahoo]) => {

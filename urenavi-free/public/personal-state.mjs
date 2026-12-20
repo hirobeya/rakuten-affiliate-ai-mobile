@@ -156,6 +156,13 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
     if (!['yahoo','rakuten'].includes(provider)) return null;
     if (input.input === 'C' && provider === 'yahoo' && typeof input.target === 'string' && listing.test(input.target)) {
       const clean = {input:'C',provider,target:input.target,channel:'threads'};
+      if (input.webProof !== undefined) {
+        // Signed, owner-bound independent factual proof only; no API originals,
+        // affiliation URL, credentials, or cached publication text.
+        if (input.match !== undefined || typeof input.webProof !== 'string' ||
+            input.webProof.length>8000 || !/^[\w-]+\.[a-f0-9]{64}$/.test(input.webProof)) return null;
+        return {...clean,webProof:input.webProof};
+      }
       if (input.match === undefined) return clean;
       const m = input.match;
       if (!m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).length !== 2 ||
@@ -242,3 +249,4 @@ export function extractOwnerSpec(note, listingTitle) {
   const spec = {kind:'generic',model,field,...(additional.length ? {additional} : {})};
   return validateGeneric(title,spec) ? {title,spec,fact:ordered.map(f=>f.label+' '+f.value).join('。')} : null;
 }
+

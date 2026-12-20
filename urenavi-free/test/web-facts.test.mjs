@@ -41,7 +41,7 @@ test('one reserved basic search; no raw listing text; signed proof bound to owne
   assert.equal(webCopySource(input,env,'other'),null);
   assert.equal(webCopySource({...input,target:target+'x'},env,'owner'),null);
   assert.equal(webCopySource({...input,webProof:r.proof+'0'},env,'owner'),null);
-  assert.equal(webCopySource(input,env,'owner',Date.now()+61*60000),null);
+  assert.equal(webCopySource(input,env,'owner',Date.now()+25*60*60000),null);
   assert.equal((await searchWeb({body,env,owner:'owner',command,send})).state,'closed'); assert.equal(calls,1);
 });
 test('other categories, capacity and weight preserve factual units',()=>{
@@ -90,4 +90,30 @@ test('ambiguous multi-size listings cannot enter automated copy selection',()=>{
   assert.equal(webLookup({...item,title:'タイガー 水筒 750ml 880ml 0.75L 0.88L',lookupJAN:'4905382500765'},env,'owner'),null);
   assert.equal(webLookup({...item,title:'タイガー 水筒 MKR-W050 0.5L 0.6L'},env,'owner'),null);
   assert.equal(webLookup({...item,title:'タイガー 水筒',lookupJAN:'4905382500765'},env,'owner')?.autoModel,false);
+});
+test('settled independent facts are recovered without another search, including recover-only',async()=>{
+  const lookup=webLookup(item,env,'owner');
+  const body={target,lookup:lookup.lookup};
+  let saved, sends=0;
+  const command=async(script,keys,args)=>{
+    if (script.includes("redis.call('INCR'")) {
+      if (saved) return saved;
+      if (args[6]==='1') return 'stopped';
+      return 'send';
+    }
+    assert.equal(args[3].slice(0,7),'result:');
+    saved=args[3];return 1;
+  };
+  const send=async()=>{sends++;return Response.json({results:facts});};
+  assert.equal((await searchWeb({body:{...body,recoverOnly:true},env,owner:'owner',command,send})).state,'closed');
+  assert.equal(sends,0);
+  const initial=await searchWeb({body,env,owner:'owner',command,send});
+  assert.equal(initial.state,'completed');
+  for(const recovery of [body,{...body,recoverOnly:true}]) {
+    const result=await searchWeb({body:recovery,env,owner:'owner',command,send});
+    assert.equal(result.state,'completed');
+    assert.ok(webCopySource({input:'C',provider:'yahoo',channel:'threads',target,webProof:result.proof},env,'owner'));
+  }
+  assert.equal(sends,1);
+  assert.ok(!saved.includes('raw_content'));
 });

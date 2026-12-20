@@ -41,7 +41,7 @@ export function webLookup(product,env,owner,now=Date.now()) {
   // purchasable variant, even when the provider reports one JAN.
   const capacities=new Set([...title.matchAll(/(\d+(?:\.\d+)?)\s*(ml|l|リットル)(?![a-z])/gi)].map(m=>Math.round(Number(m[1])*(/^ml$/i.test(m[2])?1:1000))));
   if (models.length>1 || (!gtin && models.length!==1) || capacities.size>1) return null;
-  return {web:true,autoModel:models.length===1,lookup:seal(env,{kind:'lookup',owner,target:product.productUrl,model:models[0]??null,gtin,maker,until:now+15*60000})};
+  return {web:true,autoModel:models.length===1,modelKey:createHash('sha256').update(models[0]??gtin).digest('hex'),lookup:seal(env,{kind:'lookup',owner,target:product.productUrl,model:models[0]??null,gtin,maker,until:now+15*60000})};
 }
 function hostGroup(url) {
   try {
@@ -185,14 +185,14 @@ export function corroborate(results,identity,diagnostics={}) {
   return {title,fact:evidence,text,urls:[...new Set(verified.flatMap(f=>f.urls))].slice(0,5)};
 }
 export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now()}) {
-  const {target,lookup}=body;
+  const {target,lookup,recoverOnly=false}=body;
   const p=open(env,lookup,owner,target,'lookup',now);
-  if (!p || Object.keys(body).some(k=>!['target','lookup'].includes(k))) return {state:'closed'};
+  if (!p || typeof recoverOnly!=='boolean' || Object.keys(body).some(k=>!['target','lookup','recoverOnly'].includes(k))) return {state:'closed'};
   const date=new Date(now);
   const start=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),1)/1000;
   const end=Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,1)/1000;
   const operation=JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10)]);
-  const result=await withReservation({unit:'tavily-free:'+createHash('sha256').update(env.PERSONAL_TAVILY_KEY).digest('hex'),start,end,remaining:1000,operation,command,now,
+  const result=await withReservation({unit:'tavily-free:'+createHash('sha256').update(env.PERSONAL_TAVILY_KEY).digest('hex'),start,end,remaining:1000,operation,command,now,recover:true,recoverOnly,
     send:async()=>{
       const response=await send('https://api.tavily.com/search',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(18000),
         headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
@@ -205,7 +205,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
     }});
   if (result.state!=='completed') return {state:result.state};
   if (!result.result?.match) return {state:'insufficient',diagnostics:result.result?.diagnostics};
-  return {state:'completed',proof:seal(env,{kind:'facts',owner,target,until:now+60*60000,...result.result.match})};
+  return {state:'completed',proof:seal(env,{kind:'facts',owner,target,until:now+24*60*60000,...result.result.match})};
 }
 export function webCopySource(body,env,owner,now=Date.now()) {
   if (body.input!=='C' || body.provider!=='yahoo' || !['threads','instagram'].includes(body.channel) ||

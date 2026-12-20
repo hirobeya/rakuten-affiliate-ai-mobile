@@ -209,11 +209,16 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     // accessible there rather than exposing a duplicate publication card.
     card.hidden = true;
     try {
-      const saved = (selection?.api || selection?.web) ? false : dailyDraft.save(JSON.parse(approvedText.input));
+      const saved = selection?.api ? false : dailyDraft.save(JSON.parse(approvedText.input));
       syncResume();
       if (!saved && selection?.independent) note.textContent = '今日の投稿準備を保存できません。';
     }
     catch { note.textContent = '今日の投稿準備を端末に保存できません。'; }
+    if (approvedText?.original) {
+      const description = element('p',approvedText.original);
+      description.style.whiteSpace='pre-wrap';
+      daily.append(element('h3','商品紹介文'),description);
+    }
     daily.append(element('h3', '今日のThreads投稿（3本）'),
       element('p', '朝・昼は商品を宣伝しない投稿。夜はPRと公式リンクで紹介します。投稿前に内容を確認し、必要ならThreadsで編集してください。広告にあたる内容を追加する際はPR表記を付けてください。', 'meta'));
     const labels = ['朝｜共感', '昼｜役立つ情報', '夜｜商品紹介（PR）'];
@@ -313,7 +318,9 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     const dailyLink = daily.querySelector('[data-daily-link]');
     if (dailyLink) dailyLink.hidden = combined.hidden;
   }
+  let generationOutcome='stopped';
   async function generateCard(verified = false) {
+    generationOutcome='stopped';
     resetCard();
     const target = productUrl.value;
     candidatePanel.hidden = true;
@@ -332,13 +339,19 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     note.textContent = '商品情報から紹介文を作成しています…';
     try {
       if (selection?.web && !selection.proof) {
-        if (selection.attempted) { note.textContent = '仕様検索は実行済みです。再送は行いません。'; return; }
         const active=selection;
+        // An interrupted response may only be recovered from the settled receipt.
+        // Never send another provider request for that operation.
+        const recoverOnly=Boolean(active.attempted);
         active.attempted=true;
-        const found=await request('/api/personal-web-search',{target,lookup:active.lookup});
+        if (!active.inflight) active.inflight=request('/api/personal-web-search',{target,lookup:active.lookup,...(recoverOnly?{recoverOnly:true}:{})});
+        const flight=active.inflight;
+        let found;
+        try { found=await flight; } finally { if(active.inflight===flight) active.inflight=null; }
         if (found.status===200 && found.proof) active.proof=found.proof;
         if (token!==revision || target!==productUrl.value || selection!==active) return;
         if (!active.proof) {
+          generationOutcome=found.state==='insufficient'?'insufficient':'stopped';
           note.textContent=found.state==='insufficient'?'商品仕様の根拠を確認できませんでした。'+(found.diagnostics ? '（仕様確認：'+found.diagnostics.factDomains+'サイト、一致：'+found.diagnostics.matchedFacts+'項目）' : ''):'無料枠または仕様検索結果を確認できないため停止しました。';
           localFacts.hidden=false;
           return;
@@ -374,11 +387,16 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         }
         }
       makerEvidence.open = Boolean(selection?.web);
-      approvedText = {value:result.text, key:result.reviewKey, plan:result.plan, input:JSON.stringify({...input,edited:result.original})};
+      approvedText = {value:result.text, original:result.original, key:result.reviewKey, plan:result.plan, input:JSON.stringify({...input,edited:result.original})};
       card.hidden = false;
       note.textContent = '';
       syncTransfer();
       syncCombined();
+      if (channel.value === 'threads' && result.plan?.posts?.length !== 3) {
+        note.textContent='紹介文は完成しましたが、Threadsの3投稿に必要な根拠が不足しています。';
+        generationOutcome='insufficient';return false;
+      }
+      generationOutcome='completed';return true;
     } catch {
       if (token === revision) note.textContent = selection?.web ? '仕様検索または根拠審査を完了できませんでした。自動再送は行いません。' : selection?.api ? '商品情報の利用条件または根拠審査を満たせませんでした。再検索で最新の商品情報を取得できます。' : '商品仕様と紹介文の審査結果を確認できません。';
     }
@@ -584,7 +602,13 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   }
   for (const [view, label, target] of tools) {
     if (view !== 'search') target.tabIndex = -1;
-    const entry = button(label, () => showView(view, true));
+    const entry = button(label, () => {
+      if (view==='prepare' && !approvedText && !selection) {
+        try { if(dailyDraft.load()) { void restoreDaily(); return; } } catch {}
+      }
+      showView(view,true);
+      if (view==='prepare' && !approvedText && !selection && !note.textContent) note.textContent='「商品を探す」から商品を選ぶと、紹介文とThreads投稿を自動生成します。';
+    });
     navButtons.set(view, entry);
     navigation.append(entry);
   }
@@ -802,8 +826,10 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   renderDailyHistory();
   navigation.hidden = false;
   showView('search');
-  addEventListener('urenavi-personal-select', event => {
-    if (pendingBlocksChanges()) return;
+  addEventListener('urenavi-personal-select', async event => {
+    const finish=event.detail.finish ?? (()=>{});
+    try {
+    if (pendingBlocksChanges()) {finish(false,note.textContent);return;}
     selectedSource = linkSource.value = event.detail.source;
     yahooHelp.hidden = selectedSource !== 'yahoo';
     productUrl.value = event.detail.productUrl ?? '';
@@ -816,7 +842,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     reintroOf = null;
     revision++;
     note.textContent = '';
-    if (selectedSource === 'yahoo') channel.value = info.approvedMedium || 'threads';
+    if (selectedSource === 'yahoo') channel.value = 'threads';
     title.value = library.get(productUrl.value) ?? event.detail.title;
     selection = !info.fixture && !library.has(productUrl.value) ? event.detail.selection ?? null : null;
     catalogTitle = info.fixture || library.has(productUrl.value) ? null : title.value;
@@ -827,16 +853,30 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     updateProductLinks();
     linkDetails.open = Boolean(affiliateUrl.value);
     if (!linkDetails.hidden && affiliateUrl.value) void matchLink();
-    void generateCard();
-    if (!selection && selectedSource === 'yahoo' && !library.has(productUrl.value)) note.textContent = info.apiCopy ? '自動生成に必要な商品情報を取得できませんでした。' : 'この商品の自動生成用データの利用条件が未成立です。';
+    const automatic=selectedSource==='yahoo' && !info.fixture && (library.has(productUrl.value) || selection?.web || selection?.api || selection?.independent);
+    if (automatic) {
+      const ready=await generateCard();
+      if (ready) showView('prepare',true);
+      else if (!selection?.inflight) clearSelection();
+      finish(Boolean(ready),note.textContent || '紹介文とThreads投稿を生成できませんでした。',generationOutcome);
+      return;
+    }
+    if (event.detail.automaticOnly) {
+      finish(false,'この商品は自動生成用の根拠を確認できません。','insufficient');
+      return;
+    }
+    await generateCard();
+    if (!selection && selectedSource === 'yahoo' && !library.has(productUrl.value)) note.textContent = 'この商品は自動生成に必要な根拠が取得できていません。';
     showView('prepare', true);
+    finish(Boolean(approvedText),note.textContent);
+    } catch { finish(false,'投稿準備を完了できませんでした。'); }
   });
   async function restoreDaily() {
     if (pendingBlocksChanges() || section.hidden) return;
     let input;
     try { input = dailyDraft.load(); } catch { note.textContent = '投稿準備を読み込めません。'; return; }
     if (!input) { syncResume(); return; }
-    if (input.input === 'C' && !input.match && !library.has(input.target)) { note.textContent = '現在はこの商品の根拠を確認できません。'; return; }
+    if (input.input === 'C' && !input.match && !input.webProof && !library.has(input.target)) { note.textContent = '現在はこの商品の根拠を確認できません。'; return; }
     resetCard();
     revision++;
     selectedSource = linkSource.value = input.provider;
@@ -848,12 +888,12 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     itemKey = undefined;
     reintroOf = null;
     setCopyFixture(null);
-    title.value = input.input === 'C' ? (input.match ? '' : library.get(input.target)) : input.selection?.title ?? input.title;
+    title.value = input.input === 'C' ? (input.match || input.webProof ? '' : library.get(input.target)) : input.selection?.title ?? input.title;
     catalogTitle = null;
     fact.value = input.fact ?? '';
     edited.value = input.edited ?? '';
     confirmed.checked = input.input === 'B';
-    selection = input.match ? {independent:true,match:input.match} : input.selection ?? null;
+    selection = input.webProof ? {web:true,proof:input.webProof} : input.match ? {independent:true,match:input.match} : input.selection ?? null;
     updateProductLinks();
     showView('prepare', true);
     if (input.input === 'C' || selection) await generateCard(Boolean(selection));
@@ -873,7 +913,9 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       if (current.owner !== info.owner || lockedRevision !== revision || document.hidden) return;
       if (storage.pending()) note.textContent = '前回の登録は保存結果を照会できます。';
       section.hidden = false;
-      if (productUrl.readOnly && !fact.value && !edited.value) void generateCard(selection?.local === true);
+      if (productUrl.readOnly && !fact.value && !edited.value) {
+        if (await generateCard(selection?.local === true)) showView('prepare');
+      }
       else if (confirmed.checked && edited.value && fact.value) void review(true);
       await renderLedger();
     } catch { section.hidden = true; }
@@ -888,6 +930,10 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     if (document.hidden) lockView();
     else void restoreView();
   });
+  document.body.dataset.personalReady='true';
+  // Restore same-day approved posts on a fresh load, using the Worker review
+  // of the signed evidence without contacting the external search provider.
+  try { if (dailyDraft.load()) void restoreDaily(); } catch {}
   renderLedger().catch(() => { note.textContent = '台帳を読み込めません。'; });
 })().catch(() => {});
 

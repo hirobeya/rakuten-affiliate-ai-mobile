@@ -95,3 +95,16 @@ test('daily draft is owner scoped, expires at Japanese midnight and excludes pro
   d.clear();
   assert.equal(d.load(),null);
 });
+
+test('same-day independent web proof survives reload without storing publication or accepting arbitrary proof format',()=>{
+  const memory=new Map();
+  const storage={getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+  let time=Date.parse('2026-12-20T08:00:00Z');
+  const d=threadsDraft(storage,'owner',false,()=>time);
+  const input={input:'C',provider:'yahoo',channel:'threads',target:'https://store.shopping.yahoo.co.jp/shop/item.html',webProof:'aBc-_.'.concat('a'.repeat(64)),edited:'not stored'};
+  assert.ok(d.save(input));
+  assert.deepEqual(d.load(),{input:'C',provider:'yahoo',channel:'threads',target:input.target,webProof:input.webProof});
+  assert.equal(threadsDraft(storage,'other',false,()=>time).load(),null);
+  assert.equal(d.save({...input,webProof:'not-a-proof'}),false);
+  time+=86400000;assert.equal(d.load(),null);
+});
