@@ -85,3 +85,9 @@ test('manufacturer source isolates exact model capacity in a multi-model table',
   const input={channel:'threads',provider:'yahoo'};
   assert.ok(copyResult(input,{...r,input:'C',origin:'web',assisted:true,maker:r.urls[0],sources:r.urls}));
 });
+test('ambiguous multi-size listings cannot enter automated copy selection',()=>{
+  const ref=webLookup({...item,title:'タイガー 水筒 MKR-W050 500ml 0.5L'},env,'owner');assert.ok(ref?.autoModel);
+  assert.equal(webLookup({...item,title:'タイガー 水筒 750ml 880ml 0.75L 0.88L',lookupJAN:'4905382500765'},env,'owner'),null);
+  assert.equal(webLookup({...item,title:'タイガー 水筒 MKR-W050 0.5L 0.6L'},env,'owner'),null);
+  assert.equal(webLookup({...item,title:'タイガー 水筒',lookupJAN:'4905382500765'},env,'owner')?.autoModel,false);
+});

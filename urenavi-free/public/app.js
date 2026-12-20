@@ -456,7 +456,7 @@ if (todayButton) todayButton.addEventListener('click', async () => {
   if (todayButton.disabled) return;
   todayButton.disabled=true;
   const eligible=()=>personalCandidates.filter(p=>p.source==='yahoo' && p.rating>=4.3 && p.reviews>=100 &&
-    (p.selection?.web || p.selection?.api || p.selection?.independent || p.selection?.registered) && !randomUsed.has(p.code));
+    (p.selection?.web && p.selection?.autoModel || p.selection?.api || p.selection?.independent || p.selection?.registered) && !randomUsed.has(p.code));
   try {
     let candidates=eligible();
     if (!candidates.length) {

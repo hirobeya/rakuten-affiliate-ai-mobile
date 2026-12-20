@@ -37,8 +37,11 @@ export function webLookup(product,env,owner,now=Date.now()) {
   const gtin=validGTIN(product.lookupJAN)?product.lookupJAN:null;
   const brands=makers.filter(m=>m.re.test(title));
   const maker=brands.length===1 ? brands[0].brand : null;
-  if (models.length>1 || (!gtin && models.length!==1)) return null;
-  return {web:true,lookup:seal(env,{kind:'lookup',owner,target:product.productUrl,model:models[0]??null,gtin,maker,until:now+15*60000})};
+  // Listings that combine multiple capacities do not identify a specific
+  // purchasable variant, even when the provider reports one JAN.
+  const capacities=new Set([...title.matchAll(/(\d+(?:\.\d+)?)\s*(ml|l|リットル)(?![a-z])/gi)].map(m=>Math.round(Number(m[1])*(/^ml$/i.test(m[2])?1:1000))));
+  if (models.length>1 || (!gtin && models.length!==1) || capacities.size>1) return null;
+  return {web:true,autoModel:models.length===1,lookup:seal(env,{kind:'lookup',owner,target:product.productUrl,model:models[0]??null,gtin,maker,until:now+15*60000})};
 }
 function hostGroup(url) {
   try {
