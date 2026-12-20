@@ -149,6 +149,7 @@ async function prepareProduct(product,automaticOnly=false) {
       productUrl:product.productUrl,affiliateUrl:product.affiliateUrl,copyFixtureRef:product.copyFixtureRef,
       automaticOnly,finish:(ok,message,outcome)=>resolve({ok,message,outcome})
     }})));
+    if (!result.ok) randomUsed.add(product.selection?.modelKey ?? product.code);
     status.textContent=result.ok?'商品紹介文と投稿文を作成しました。':(result.message||'紹介文を作成できませんでした。');
     return result;
   } finally {preparationBusy=false;}
@@ -465,9 +466,15 @@ async function capabilities(path) {
 // only after a confirmed insufficient result. Never retry a request, and stop
 // on a failed/unconfirmed/quota-blocked response.
 const todayButton = find('personal-today');
+const todayProgress = todayButton ? element('p','','meta') : null;
+if (todayProgress) {
+  todayProgress.setAttribute('role','status');
+  todayButton.after(todayProgress);
+}
 if (todayButton) todayButton.addEventListener('click', async () => {
   if (todayButton.disabled) return;
   todayButton.disabled=true;
+  todayProgress.textContent='商品を選び、Threads投稿文を作成しています…';
   const identity=p=>p.selection?.modelKey ?? p.code;
   const eligible=()=>personalCandidates.filter(p=>p.source==='yahoo' && p.rating>=4.3 && p.reviews>=100 &&
     (p.selection?.web && p.selection?.autoModel || p.selection?.api || p.selection?.independent || p.selection?.registered) && !randomUsed.has(identity(p)));
@@ -480,21 +487,23 @@ if (todayButton) todayButton.addEventListener('click', async () => {
       const keyword=discoveryRound++===0 ? topics[0] : topics[Math.floor(Math.random()*topics.length)];
       try {localStorage.setItem('urenavi-personal-discovery-started','1');} catch {}
       find('keyword').value=keyword;
-      if (!await load({keyword,mode:'search'},'今日の候補 ｜ '+keyword,'yahoo')) return;
+      if (!await load({keyword,mode:'search'},'今日の候補 ｜ '+keyword,'yahoo')) { todayProgress.textContent=status.textContent; return; }
       candidates=eligible();
     }
     if (!candidates.length) {
       status.textContent+=' ｜ 自動紹介文の条件を満たす商品がありません。候補リストを表示しています。';
+      todayProgress.textContent='条件を満たす商品がありません。別のキーワードで探せます。';
       return;
     }
     for(let attempt=0;attempt<3 && candidates.length;attempt++) {
       const product=candidates[Math.floor(Math.random()*candidates.length)];
       randomUsed.add(identity(product));
       const result=await prepareProduct(product,true);
-      if (result.ok || result.outcome!=='insufficient') return;
+      if (result.ok || result.outcome!=='insufficient') {todayProgress.textContent=result.ok?'投稿文を作成しました。':status.textContent;return;}
       candidates=eligible();
     }
     status.textContent='確認できた商品仕様が不足しているため、今回は投稿文を作成できませんでした。通信の再試行は行っていません。';
+    todayProgress.textContent=status.textContent;
   } finally {todayButton.disabled=!available.yahoo;}
 });
 Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([rakuten, yahoo]) => {

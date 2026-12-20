@@ -19,7 +19,7 @@ function simulate(automaticOnly, outcome) {
     selection:null,catalogTitle:null,fact:{},edited:{},confirmed:{},approvedText:null,persist:()=>{},
     updateProductLinks:()=>{},linkDetails:{hidden:true},showView:view=>views.push(view),
     generateCard:async()=>{ctx.note.textContent='作成中';await pending;ctx.note.textContent=outcome?'':'根拠不足';ctx.generationOutcome=outcome?'completed':'insufficient';return outcome;},
-    clearSelection:()=>{ctx.selection=null;},generationOutcome:'stopped'
+    clearSelection:()=>{ctx.selection=null;},generationOutcome:'stopped',generationBusy:false,generationFailed:false,syncCreatePosts:()=>{}
   };
   vm.runInNewContext(handler,ctx);
   const action=listener({detail:{source:'yahoo',title:'商品 A',productUrl:'https://example.test/a',selection:{web:true},automaticOnly,finish:(...args)=>results.push(args)}});
@@ -46,4 +46,33 @@ test('random selection opens prepare only on a successful generation',async()=>{
     assert.deepEqual(h.views,outcome?['prepare']:[]);
     assert.equal(h.results[0][0],outcome);
   }
+});
+
+test('post preparation always exposes a primary action until three posts exist',async()=>{
+  const body=source.slice(source.indexOf('  let generationBusy=false;'),source.indexOf('  function restorePostControls()'));
+  let action, tap=0, currentRuns=0;
+  let control;
+  const ctx={button:(label,fn)=>(action=fn,control={textContent:label}),form:{prepend:()=>{}},
+    note:{},daily:{},approvedText:null,selectedSource:'yahoo',channel:{value:'threads'},library:new Map(),
+    productUrl:{value:'https://example.test/a'},selection:null,pendingBlocksChanges:()=>false,
+    find:()=>({disabled:false,click:()=>tap++}),showView:()=>{},generateCard:async()=>currentRuns++};
+  vm.createContext(ctx);
+  vm.runInContext(body,ctx);
+  assert.equal(control.hidden,false);
+  assert.equal(control.textContent,'別の商品でThreads投稿文を作成');
+  await action();
+  assert.equal(tap,1);
+  ctx.selection={web:true};
+  vm.runInContext('syncCreatePosts()',ctx);
+  assert.equal(control.textContent,'Threads投稿文を作成');
+  await action();
+  assert.equal(currentRuns,1);
+  vm.runInContext('generationBusy=true; syncCreatePosts()',ctx);
+  assert.equal(control.disabled,true);
+  await action();assert.equal(currentRuns,1);
+  vm.runInContext('generationBusy=false; generationFailed=true; syncCreatePosts()',ctx);
+  await action();assert.equal(tap,2);
+  ctx.approvedText={plan:{posts:[1,2,3]}};
+  vm.runInContext('syncCreatePosts()',ctx);
+  assert.equal(control.hidden,true);
 });

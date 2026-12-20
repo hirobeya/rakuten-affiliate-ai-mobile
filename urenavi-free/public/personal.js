@@ -191,7 +191,38 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   form.prepend(resumeDaily);
   syncResume();
   direct.before(localFacts, candidatePanel, card, transfer);
-  form.prepend(note,daily);
+  // The primary action stays above the optional product/verification fields.
+  // A failed lookup is not a reason to leave the user without a next action.
+  let generationBusy=false;
+  let generationFailed=false;
+  const createPosts=button('Threads投稿文を作成',async()=>{
+    if (generationBusy || pendingBlocksChanges()) return;
+    if (canGenerateCurrent() && !generationFailed) {
+      await generateCard(Boolean(selection?.local));
+      return;
+    }
+    const discover=find('personal-today');
+    if (!discover || discover.disabled) {
+      note.textContent='現在、自動商品選定を利用できません。通信の再送は行いません。';
+      return;
+    }
+    showView('search',true);
+    discover.click();
+  });
+  function canGenerateCurrent() {
+    return selectedSource==='yahoo' && channel.value==='threads' &&
+      (library.has(productUrl.value) || selection?.web || selection?.api ||
+        selection?.independent || selection?.local);
+  }
+  function syncCreatePosts() {
+    createPosts.hidden=Boolean(approvedText?.plan?.posts?.length===3);
+    createPosts.disabled=generationBusy;
+    createPosts.textContent=generationBusy?'Threads投稿文を作成中…':
+      (generationFailed || (productUrl.value && !canGenerateCurrent()))?
+      '別の商品でThreads投稿文を作成':'Threads投稿文を作成';
+  }
+  form.prepend(note,createPosts,daily);
+  syncCreatePosts();
   function restorePostControls() {
     // Reparent existing controls, preserving event handlers and authorization state.
     card.insertBefore(makerEvidence, card.querySelector('button'));
@@ -300,6 +331,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   function syncTransfer() {
     transfer.hidden = !threadsIntent(approvedText?.value, channel.value, info.fixture);
     syncDaily();
+    syncCreatePosts();
     compose.hidden = !daily.hidden;
     transfer.querySelector('p').hidden = !daily.hidden;
   }
@@ -313,6 +345,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     daily.hidden = true;
     restorePostControls();
     daily.replaceChildren();
+    syncCreatePosts();
   }
   function syncCombined() {
     combined.hidden = !(approvedLink && editorialTarget && info.approvedMedium === channel.value);
@@ -321,6 +354,20 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   }
   let generationOutcome='stopped';
   async function generateCard(verified = false) {
+    if (generationBusy) return false;
+    generationBusy=true;
+    generationFailed=false;
+    syncCreatePosts();
+    try {
+      const ready=await generateCardInternal(verified);
+      generationFailed=!ready;
+      return ready;
+    } finally {
+      generationBusy=false;
+      syncCreatePosts();
+    }
+  }
+  async function generateCardInternal(verified = false) {
     generationOutcome='stopped';
     resetCard();
     const target = productUrl.value;
@@ -545,6 +592,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       if (affiliateUrl.value && !linkDetails.hidden) void matchLink();
     }
     persist();
+    syncCreatePosts();
   });
   async function matchLink() {
     approvedLink = null;
@@ -609,7 +657,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         try { if(dailyDraft.load()) { void restoreDaily(); return; } } catch {}
       }
       showView(view,true);
-      if (view==='prepare' && !approvedText && !selection && !note.textContent) note.textContent='「商品を探す」から商品を選ぶと、紹介文とThreads投稿を自動生成します。';
+      if (view==='prepare' && !approvedText && !selection && !note.textContent) note.textContent='下のボタンを押すと、商品を選び、紹介文と朝・昼・夜の投稿文を作成します。';
     });
     navButtons.set(view, entry);
     navigation.append(entry);
@@ -836,6 +884,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       finish(false,note.textContent);return;
     }
     if (section.hidden) {finish(false,'本人認証を復元中です。','stopped');return;}
+    if (generationBusy) {finish(false,'現在の投稿文を作成中です。','stopped');return;}
+    generationFailed=false;
     selectedSource = linkSource.value = event.detail.source;
     yahooHelp.hidden = selectedSource !== 'yahoo';
     productUrl.value = event.detail.productUrl ?? '';
@@ -871,6 +921,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       const ready=await generateCard();
       if (ready && event.detail.automaticOnly) showView('prepare',true);
       else if (!ready && !selection?.inflight) clearSelection();
+      syncCreatePosts();
       if (!ready && !note.textContent) note.textContent='この商品の紹介文を作成できませんでした。別の商品を選んでください。';
       finish(Boolean(ready),note.textContent || '紹介文とThreads投稿を生成できませんでした。',generationOutcome);
       return;
@@ -881,8 +932,11 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     }
     await generateCard();
     if (!selection && selectedSource === 'yahoo' && !library.has(productUrl.value)) note.textContent = 'この商品は自動生成に必要な根拠が取得できていません。';
+    syncCreatePosts();
     finish(Boolean(approvedText),note.textContent);
     } catch {
+      generationFailed=true;
+      syncCreatePosts();
       note.textContent='投稿準備を完了できませんでした。自動再送は行いません。';
       if (!event.detail.automaticOnly && !section.hidden) showView('prepare',true);
       finish(false,note.textContent,'stopped');
