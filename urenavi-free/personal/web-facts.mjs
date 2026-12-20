@@ -113,10 +113,16 @@ function officialFacts(r,identity) {
   const u=new URL(r.url), title=norm(r.title);
   if (!title || blocked.test(title) || /(?:^|\/)en(?:\/|$)/.test(u.pathname)) return null;
   const passages=[norm(r.content),norm(r.raw_content)].filter(x=>x.length&&x.length<=60000);
-  const values=new Set();
-  const cap = v => {
-    const m=v.match(/^\[?\s*(\d{1,4}(?:\.\d{1,3})?)\s*(mL|ml|ML|L|リットル)\s*\]?$/);
-    if (m) values.add('容量'+String(Math.round(Number(m[1])*(/^(L|リットル)$/.test(m[2])?1000:1)))+'mL');
+  const values=new Map([['capacity',new Set()],['mass',new Set()]]);
+  const add=(key,v,label='')=>{
+    const m=v.match(/^\[?\s*(\d{1,4}(?:\.\d{1,3})?)\s*(mL|ml|ML|L|リットル|kg|g)?\s*\]?$/);
+    if (!m || !Number(m[1])) return;
+    const unit=m[2]??label.match(/(?:mL|ml|ML|L|kg|g|リットル)(?=\)?$)/)?.[0];
+    if(key==='capacity' && /^(?:mL|ml|ML|L|リットル)$/.test(unit??'')){
+      values.get(key).add('容量'+String(Math.round(Number(m[1])*(/^(L|リットル)$/.test(unit)?1000:1)))+'mL');
+    } else if(key==='mass' && /^(?:kg|g)$/.test(unit??'')){
+      values.get(key).add('本体重量'+(/約/.test(label)?'約':'')+String(Math.round(Number(m[1])*(unit==='kg'?1000:1)))+'g');
+    }
   };
   for(const passage of passages) {
     let header;
@@ -124,20 +130,29 @@ function officialFacts(r,identity) {
       const cells=row.replace(/^\s*\||\|\s*$/g,'').split('|').map(x=>x.trim());
       if(cells.length<2) {header=undefined;continue;}
       if (/^(?:品番|型番|型式|商品番号|モデル)$/.test(cells[0])) {
-        const matches=cells.map((v,i)=>v.toUpperCase()===identity.model?i:-1).filter(i=>i>0);
-        header=matches.length===1?{index:matches[0],count:cells.length}:undefined;
+        const models=cells.slice(1).filter(Boolean);
+        const matches=models.map((v,i)=>v.toUpperCase()===identity.model?i:-1).filter(i=>i>=0);
+        header=matches.length===1 && models.every(v=>/^[A-Z0-9-]{3,30}$/i.test(v))?{index:matches[0],count:models.length}:undefined;
       } else if (cells[0].toUpperCase()===identity.model && cells.length===2) {
-        // Exact model/size table: require a capacity unit, not a free-text feature.
-        cap(cells[1]);
-      } else if (header && cells.length===header.count && /^(?:実容量|容量)(?:\s*\[?L\]?)?$/.test(cells[0])) cap(cells[header.index]);
+        add('capacity',cells[1]);
+      } else if (header) {
+        const vals=cells.slice(1).filter(Boolean);
+        if(vals.length!==header.count)continue;
+        const label=cells[0];
+        if(/^(?:実容量|容量)(?:\s*\(?\[?(?:mL|ml|L|リットル)\]?\)?)?$/.test(label)) add('capacity',vals[header.index],label);
+        if(/^(?:本体重量|本体質量)(?:\s*\(?約?\s*(?:kg|g)\)?)?$/.test(label)) add('mass',vals[header.index],label);
+      }
     }
   }
   const single=factsFrom(r,identity);
   const facts=single?.facts??new Map();
-  if (values.size>1) facts.set('capacity',{value:null,type:'capacity'});
-  if (values.size===1) {
-    const value=[...values][0];
-    facts.set('capacity',{value:facts.has('capacity')&&facts.get('capacity').value!==value?null:value,type:'capacity'});
+  for (const [key,observed] of values) {
+    const type=key==='mass'?'weight':'capacity';
+    if(observed.size>1) facts.set(key,{value:null,type});
+    if(observed.size===1){
+      const value=[...observed][0];
+      facts.set(key,{value:facts.has(key)&&facts.get(key).value!==value?null:value,type});
+    }
   }
   if (!facts.size) return null;
   return {group:maker.domain,url:r.url,title,facts,jan:single?.jan??false,official:true};
@@ -173,7 +188,7 @@ export function corroborate(results,identity,diagnostics={}) {
     }
   }
   const fallback=supporting.map(s=>s.title.split(id)[0].trim()).filter(s=>s.length>=3 && s.length<=65);
-  const officialName=supporting.find(s=>s.official)?.title.match(/真空断熱ボトル|ステンレスボトル|マグボトル|電気ケトル|電気ポット|水筒|タンブラー/u)?.[0];
+  const officialName=supporting.find(s=>s.official)?.title.match(/真空断熱ボトル|ステンレスボトル|ステンレスマグ|ステンレスクールボトル|マグボトル|電気ケトル|電気ポット|水筒|タンブラー/u)?.[0];
   const name=officialName ? identity.maker+' '+officialName : [...candidates].sort((a,b)=>b.length-a.length)[0]??fallback.find(n=>fallback.filter(x=>x.includes(n)).length>=2);
   diagnostics.nameMatched=Boolean(name);
   if (!name) return null;

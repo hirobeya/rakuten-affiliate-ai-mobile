@@ -117,3 +117,12 @@ test('settled independent facts are recovered without another search, including 
   assert.equal(sends,1);
   assert.ok(!saved.includes('raw_content'));
 });
+test('official multi-model table accepts unit-bearing headers and exact model capacity/weight columns',()=>{
+  const identity={model:'SM-SF48',maker:'象印'};
+  const official={title:'ステンレスボトル SM-SF型 商品情報 象印',url:'https://www.zojirushi.co.jp/syohin/bottle/smsf/',content:'品番 | SM-SF36 | SM-SF48 | SM-SF60\n実容量（L） | 0.36 | 0.48 | 0.60\n本体質量（約kg） | 0.170 | 0.205 | 0.235'};
+  const r=corroborate([official],identity);
+  assert.ok(r);assert.match(r.fact,/容量480mL/);assert.match(r.fact,/本体重量約205g/);
+  assert.doesNotMatch(r.fact,/360mL|600mL|170g|235g/);
+  assert.ok(copyResult({provider:'yahoo',channel:'threads'},{...r,input:'C',origin:'web',assisted:true,maker:r.urls[0],sources:r.urls}));
+  assert.equal(corroborate([{...official,content:'品番 | SM-SF36 | SM-SF48 | SM-SF60\n実容量（L） | 0.36 | 0.60'}],identity),null);
+});

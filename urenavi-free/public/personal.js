@@ -190,7 +190,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   }
   form.prepend(resumeDaily);
   syncResume();
-  direct.before(note, localFacts, candidatePanel, card, daily, transfer);
+  direct.before(localFacts, candidatePanel, card, transfer);
+  form.prepend(note,daily);
   function restorePostControls() {
     // Reparent existing controls, preserving event handlers and authorization state.
     card.insertBefore(makerEvidence, card.querySelector('button'));
@@ -393,6 +394,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       syncTransfer();
       syncCombined();
       if (channel.value === 'threads' && result.plan?.posts?.length !== 3) {
+        resetCard();
         note.textContent='紹介文は完成しましたが、Threadsの3投稿に必要な根拠が不足しています。';
         generationOutcome='insufficient';return false;
       }
