@@ -15,6 +15,8 @@ const yen = value => value.toLocaleString('ja-JP') + '円';
 let currentRequest;
 let personalCandidates = [];
 const randomUsed = new Set();
+let discoveryRound=0;
+try { discoveryRound=localStorage.getItem("urenavi-personal-discovery-started")==="1" ? 1 : 0; } catch {}
 const available = {};
 
 function element(tag, content, className) {
@@ -459,9 +461,12 @@ if (todayButton) todayButton.addEventListener('click', async () => {
     let candidates=eligible();
     if (!candidates.length) {
       const topics=['タイガー 水筒','象印 水筒','サーモス 水筒','タイガー 電気ケトル','象印 電気ポット','サーモス タンブラー','電動掃除ブラシ','キッチンスケール','衣類スチーマー','デスクライト'];
-      const keyword=topics[Math.floor(Math.random()*topics.length)];
+      // Begin with a live-query family whose review-qualified model coverage has
+      // been verified, then vary the category independently on later queries.
+      const keyword=discoveryRound++===0 ? topics[0] : topics[Math.floor(Math.random()*topics.length)];
+      try {localStorage.setItem('urenavi-personal-discovery-started','1');} catch {}
       find('keyword').value=keyword;
-      if (!await load({keyword,mode:'popular'},'今日の候補 ｜ '+keyword,'yahoo')) return;
+      if (!await load({keyword,mode:'search'},'今日の候補 ｜ '+keyword,'yahoo')) return;
       candidates=eligible();
     }
     if (!candidates.length) {
