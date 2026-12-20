@@ -24,14 +24,21 @@ function open(env,token,owner,target,kind,now) {
     return p.kind===kind && p.owner===owner && p.target===target && Number.isSafeInteger(p.until) && p.until>now ? p : null;
   } catch { return null; }
 }
+const makers=[
+  {brand:'タイガー',domain:'tiger-corporation.com',re:/タイガー|TIGER/i},
+  {brand:'象印',domain:'zojirushi.co.jp',re:/象印|ZOJIRUSHI/i},
+  {brand:'サーモス',domain:'thermos.jp',re:/サーモス|THERMOS/i},
+];
 export function webLookup(product,env,owner,now=Date.now()) {
   const title=norm(product?.title);
   if (!gate(env) || !owner || product?.source!=='yahoo' || !listing.test(product.productUrl) ||
       (product.lookupCondition && product.lookupCondition!=='new') || !title || title.length>120 || blocked.test(title)) return null;
   const models=[...new Set(title.toUpperCase().match(modelPattern)??[])];
   const gtin=validGTIN(product.lookupJAN)?product.lookupJAN:null;
+  const brands=makers.filter(m=>m.re.test(title));
+  const maker=brands.length===1 ? brands[0].brand : null;
   if (models.length>1 || (!gtin && models.length!==1)) return null;
-  return {web:true,lookup:seal(env,{kind:'lookup',owner,target:product.productUrl,model:models[0]??null,gtin,until:now+15*60000})};
+  return {web:true,lookup:seal(env,{kind:'lookup',owner,target:product.productUrl,model:models[0]??null,gtin,maker,until:now+15*60000})};
 }
 function hostGroup(url) {
   try {
@@ -94,9 +101,47 @@ function factsFrom(r,identity) {
   }
   return {group,url:r.url,title,facts,jan};
 }
+// A manufacturer's own exact model entries are primary specification evidence.
+// For a multi-model table, use only an exact model row or the matching column;
+// never associate neighbouring variants' values with the selected model.
+function officialFacts(r,identity) {
+  const maker=makers.find(m=>m.brand===identity.maker);
+  if (!maker || !identity.model || hostGroup(r.url)!==maker.domain) return null;
+  const u=new URL(r.url), title=norm(r.title);
+  if (!title || blocked.test(title) || /(?:^|\/)en(?:\/|$)/.test(u.pathname)) return null;
+  const passages=[norm(r.content),norm(r.raw_content)].filter(x=>x.length&&x.length<=60000);
+  const values=new Set();
+  const cap = v => {
+    const m=v.match(/^\[?\s*(\d{1,4}(?:\.\d{1,3})?)\s*(mL|ml|ML|L|リットル)\s*\]?$/);
+    if (m) values.add('容量'+String(Math.round(Number(m[1])*(/^(L|リットル)$/.test(m[2])?1000:1)))+'mL');
+  };
+  for(const passage of passages) {
+    let header;
+    for (const row of passage.split('\n')) {
+      const cells=row.replace(/^\s*\||\|\s*$/g,'').split('|').map(x=>x.trim());
+      if(cells.length<2) {header=undefined;continue;}
+      if (/^(?:品番|型番|型式|商品番号|モデル)$/.test(cells[0])) {
+        const matches=cells.map((v,i)=>v.toUpperCase()===identity.model?i:-1).filter(i=>i>0);
+        header=matches.length===1?{index:matches[0],count:cells.length}:undefined;
+      } else if (cells[0].toUpperCase()===identity.model && cells.length===2) {
+        // Exact model/size table: require a capacity unit, not a free-text feature.
+        cap(cells[1]);
+      } else if (header && cells.length===header.count && /^(?:実容量|容量)(?:\s*\[?L\]?)?$/.test(cells[0])) cap(cells[header.index]);
+    }
+  }
+  const single=factsFrom(r,identity);
+  const facts=single?.facts??new Map();
+  if (values.size>1) facts.set('capacity',{value:null,type:'capacity'});
+  if (values.size===1) {
+    const value=[...values][0];
+    facts.set('capacity',{value:facts.has('capacity')&&facts.get('capacity').value!==value?null:value,type:'capacity'});
+  }
+  if (!facts.size) return null;
+  return {group:maker.domain,url:r.url,title,facts,jan:single?.jan??false,official:true};
+}
 export function corroborate(results,identity,diagnostics={}) {
   if (!Array.isArray(results) || !identity.model && !identity.gtin) return null;
-  const sources=results.slice(0,10).map(r=>factsFrom(r,identity)).filter(Boolean);
+  const sources=results.slice(0,10).map(r=>officialFacts(r,identity)??factsFrom(r,identity)).filter(Boolean);
   diagnostics.results=results.length;
   diagnostics.eligibleDomains=new Set(sources.map(s=>s.group)).size;
   diagnostics.factDomains=new Set(sources.filter(s=>s.facts.size).map(s=>s.group)).size;
@@ -104,7 +149,8 @@ export function corroborate(results,identity,diagnostics={}) {
   for (const f of generic) {
     const matched=sources.filter(s=>s.facts.has(f.key));
     const values=new Set(matched.map(s=>s.facts.get(f.key).value));
-    if (values.has(null) || values.size!==1 || new Set(matched.map(s=>s.group)).size<2 || (identity.gtin && !matched.some(s=>s.jan))) continue;
+    const official=matched.some(s=>s.official);
+    if (values.has(null) || values.size!==1 || (!official && (new Set(matched.map(s=>s.group)).size<2 || (identity.gtin && !matched.some(s=>s.jan))))) continue;
     verified.push({key:f.key,value:[...values][0],type:f.type,urls:[...new Set(matched.map(s=>s.url))].slice(0,4)});
   }
   diagnostics.matchedFacts=verified.length;
@@ -124,7 +170,8 @@ export function corroborate(results,identity,diagnostics={}) {
     }
   }
   const fallback=supporting.map(s=>s.title.split(id)[0].trim()).filter(s=>s.length>=3 && s.length<=65);
-  const name=[...candidates].sort((a,b)=>b.length-a.length)[0]??fallback.find(n=>fallback.filter(x=>x.includes(n)).length>=2);
+  const officialName=supporting.find(s=>s.official)?.title.match(/真空断熱ボトル|ステンレスボトル|マグボトル|電気ケトル|電気ポット|水筒|タンブラー/u)?.[0];
+  const name=officialName ? identity.maker+' '+officialName : [...candidates].sort((a,b)=>b.length-a.length)[0]??fallback.find(n=>fallback.filter(x=>x.includes(n)).length>=2);
   diagnostics.nameMatched=Boolean(name);
   if (!name) return null;
   const title=name+' '+id;
@@ -146,7 +193,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
     send:async()=>{
       const response=await send('https://api.tavily.com/search',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(18000),
         headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
-        body:JSON.stringify({query:[p.model,p.gtin].filter(Boolean).map(x=>'"'+x+'"').join(' ')+' 商品 仕様 メーカー',search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'text'})});
+        body:JSON.stringify({query:(p.model?[p.model]:[p.gtin]).filter(Boolean).map(x=>'"'+x+'"').join(' ')+(p.maker?' '+p.maker:'')+' 商品 仕様 メーカー',search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'text'})});
       if (!response.ok) throw new Error('search unavailable');
       const data=await response.json();
       if (!Array.isArray(data.results)) throw new Error('unknown result');

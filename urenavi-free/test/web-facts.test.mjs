@@ -74,3 +74,14 @@ test('bounded search passages exclude unrelated full-page product lists; diagnos
   assert.deepEqual(diagnostics,{results:2,eligibleDomains:2,factDomains:2,matchedFacts:3,nameMatched:true});
   assert.equal(corroborate(sources.map(r=>({...r,content:'品番 HT-123。毎分8000回反復回転。'})),{model:'NXHT-JP'}),null);
 });
+test('manufacturer source isolates exact model capacity in a multi-model table',()=>{
+  const identity={model:'MKR-W050',maker:'タイガー'};
+  const official={title:'真空断熱ボトル MKR-W035/W050/W060 - タイガー魔法瓶',url:'https://www.tiger-corporation.com/ja/jpn/product/vacuum-insulated-products/mkr-w/',content:'品番 | サイズ\n--- | ---\nMKR-W035 | [0.35L]\nMKR-W050 | [0.5L]\nMKR-W060 | [0.6L]'};
+  const r=corroborate([official],identity);assert.ok(r);assert.equal(r.fact,'容量500mL。');assert.equal(r.title,'タイガー 真空断熱ボトル MKR-W050');assert.equal(r.urls.length,1);
+  assert.equal(corroborate([{...official,url:'https://unrelated.example.com/a'}],identity),null);
+  assert.equal(corroborate([official],{...identity,model:'MKR-W999'}),null);
+  assert.equal(corroborate([{...official,raw_content:'MKR-W050 | 0.6L'}],identity),null);
+  assert.equal(corroborate([{...official,content:'品番 | MKR-W035 | MKR-W050 | MKR-W060\n実容量 | 0.35L | 0.5L | 0.6L'}],identity)?.fact,'容量500mL。');
+  const input={channel:'threads',provider:'yahoo'};
+  assert.ok(copyResult(input,{...r,input:'C',origin:'web',assisted:true,maker:r.urls[0],sources:r.urls}));
+});

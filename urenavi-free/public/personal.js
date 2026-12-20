@@ -339,7 +339,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         if (found.status===200 && found.proof) active.proof=found.proof;
         if (token!==revision || target!==productUrl.value || selection!==active) return;
         if (!active.proof) {
-          note.textContent=found.state==='insufficient'?'複数の情報源で一致する仕様を確認できませんでした。'+(found.diagnostics ? '（仕様確認：'+found.diagnostics.factDomains+'サイト、一致：'+found.diagnostics.matchedFacts+'項目）' : ''):'無料枠または仕様検索結果を確認できないため停止しました。';
+          note.textContent=found.state==='insufficient'?'商品仕様の根拠を確認できませんでした。'+(found.diagnostics ? '（仕様確認：'+found.diagnostics.factDomains+'サイト、一致：'+found.diagnostics.matchedFacts+'項目）' : ''):'無料枠または仕様検索結果を確認できないため停止しました。';
           localFacts.hidden=false;
           return;
         }
@@ -359,7 +359,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       }
       editorialTarget = target;
       preview.textContent = result.text;
-      heading.textContent = selection?.web ? '複数の情報源から確認した仕様に基づく紹介文' : selection?.api ? '商品情報に基づく紹介文' : selection?.independent ? '許諾済み商品仕様に基づく紹介文' : selection ? '本人確認済みの仕様に基づく紹介文' : 'メーカー仕様に基づく紹介文';
+      heading.textContent = selection?.web ? '確認済みの商品仕様に基づく紹介文' : selection?.api ? '商品情報に基づく紹介文' : selection?.independent ? '許諾済み商品仕様に基づく紹介文' : selection ? '本人確認済みの仕様に基づく紹介文' : 'メーカー仕様に基づく紹介文';
       maker.hidden = !result.maker;
       if (result.maker) maker.href = result.maker;
       else maker.removeAttribute('href');

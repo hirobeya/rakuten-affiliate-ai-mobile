@@ -458,7 +458,7 @@ if (todayButton) todayButton.addEventListener('click', async () => {
   try {
     let candidates=eligible();
     if (!candidates.length) {
-      const topics=['電動掃除ブラシ','電気ケトル','キッチンスケール','衣類スチーマー','デスクライト','充電器','水筒','電気毛布','ハンディクリーナー','折りたたみ傘'];
+      const topics=['タイガー 水筒','象印 水筒','サーモス 水筒','タイガー 電気ケトル','象印 電気ポット','サーモス タンブラー','電動掃除ブラシ','キッチンスケール','衣類スチーマー','デスクライト'];
       const keyword=topics[Math.floor(Math.random()*topics.length)];
       find('keyword').value=keyword;
       if (!await load({keyword,mode:'popular'},'今日の候補 ｜ '+keyword,'yahoo')) return;
