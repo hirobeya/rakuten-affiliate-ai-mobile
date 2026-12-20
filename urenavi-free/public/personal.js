@@ -831,7 +831,11 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   addEventListener('urenavi-personal-select', async event => {
     const finish=event.detail.finish ?? (()=>{});
     try {
-    if (pendingBlocksChanges()) {finish(false,note.textContent);return;}
+    if (pendingBlocksChanges()) {
+      if (!event.detail.automaticOnly && !section.hidden) showView('prepare',true);
+      finish(false,note.textContent);return;
+    }
+    if (section.hidden) {finish(false,'本人認証を復元中です。','stopped');return;}
     selectedSource = linkSource.value = event.detail.source;
     yahooHelp.hidden = selectedSource !== 'yahoo';
     productUrl.value = event.detail.productUrl ?? '';
@@ -856,10 +860,18 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     linkDetails.open = Boolean(affiliateUrl.value);
     if (!linkDetails.hidden && affiliateUrl.value) void matchLink();
     const automatic=selectedSource==='yahoo' && !info.fixture && (library.has(productUrl.value) || selection?.web || selection?.api || selection?.independent);
+    // A deliberate card tap must navigate immediately, independent of network
+    // latency or whether sufficient source facts can be obtained. Random
+    // selection alone waits for a reviewed result before changing views.
+    if (!event.detail.automaticOnly) {
+      note.textContent = '商品仕様を確認し、紹介文とThreads投稿を作成中です…';
+      showView('prepare',true);
+    }
     if (automatic) {
       const ready=await generateCard();
-      if (ready) showView('prepare',true);
-      else if (!selection?.inflight) clearSelection();
+      if (ready && event.detail.automaticOnly) showView('prepare',true);
+      else if (!ready && !selection?.inflight) clearSelection();
+      if (!ready && !note.textContent) note.textContent='この商品の紹介文を作成できませんでした。別の商品を選んでください。';
       finish(Boolean(ready),note.textContent || '紹介文とThreads投稿を生成できませんでした。',generationOutcome);
       return;
     }
@@ -869,9 +881,12 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     }
     await generateCard();
     if (!selection && selectedSource === 'yahoo' && !library.has(productUrl.value)) note.textContent = 'この商品は自動生成に必要な根拠が取得できていません。';
-    showView('prepare', true);
     finish(Boolean(approvedText),note.textContent);
-    } catch { finish(false,'投稿準備を完了できませんでした。'); }
+    } catch {
+      note.textContent='投稿準備を完了できませんでした。自動再送は行いません。';
+      if (!event.detail.automaticOnly && !section.hidden) showView('prepare',true);
+      finish(false,note.textContent,'stopped');
+    }
   });
   async function restoreDaily() {
     if (pendingBlocksChanges() || section.hidden) return;
