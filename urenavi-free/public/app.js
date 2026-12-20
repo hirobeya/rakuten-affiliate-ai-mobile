@@ -458,7 +458,7 @@ if (todayButton) todayButton.addEventListener('click', async () => {
   try {
     let candidates=eligible();
     if (!candidates.length) {
-      const topics=['掃除 便利グッズ','キッチン 便利グッズ','収納 便利グッズ','洗濯 便利グッズ','デスク 便利グッズ','旅行 便利グッズ','防寒 便利グッズ','水筒'];
+      const topics=['電動掃除ブラシ','電気ケトル','キッチンスケール','衣類スチーマー','デスクライト','充電器','水筒','電気毛布','ハンディクリーナー','折りたたみ傘'];
       const keyword=topics[Math.floor(Math.random()*topics.length)];
       find('keyword').value=keyword;
       if (!await load({keyword,mode:'popular'},'今日の候補 ｜ '+keyword,'yahoo')) return;

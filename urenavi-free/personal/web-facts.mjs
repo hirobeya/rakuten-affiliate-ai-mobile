@@ -58,8 +58,7 @@ function factsFrom(r,identity) {
   if (!group || !title || title.length>220 || blocked.test(title)) return null;
   const primary=identity.model??identity.gtin;
   const content=[snippet,raw.length<=60000?raw:''].filter(Boolean).join('\n');
-  if (!content || !exact(title+' '+content+' '+r.url,primary) ||
-      /複数機種|機種によ|モデルによ|異なる仕様/u.test(content)) return null;
+  if (!content || !exact(title+' '+content+' '+r.url,primary)) return null;
   // Model/GTIN in a heading, URL or explicitly labelled identification field
   // anchors the page. Other model references are accepted only in a clearly
   // labelled accessory/compatibility sentence, never as specification evidence.
@@ -67,15 +66,21 @@ function factsFrom(r,identity) {
   if (!exact(title,primary) && !exact(r.url,primary) && !labelled) return null;
   const modelTokens=[...new Set(title.toUpperCase().match(modelPattern)??[])];
   if (identity.model && modelTokens.some(m=>m!==identity.model)) return null;
-  const jan=identity.gtin && exact(title+' '+content+' '+r.url,identity.gtin);
-  const otherJAN=[...content.matchAll(/(?:JAN(?:コード)?|GTIN)\s*[:：]?\s*(\d{8}|\d{13})(?!\d)/gi)].map(m=>m[1]).filter(validGTIN);
-  if (identity.gtin && otherJAN.some(v=>v!==identity.gtin)) return null;
-  const segments=content.split(/[。\n！？]/);
+
   const related=/替え|交換|専用|対応機種|互換|アクセサリ|付属/u;
-  for (const segment of segments) {
-    const other=(segment.toUpperCase().match(modelPattern)??[]).some(m=>identity.model && m!==identity.model);
-    if (other && !related.test(segment)) return null;
-  }
+  const foreign = segment => (segment.toUpperCase().match(modelPattern)??[]).some(m=>identity.model && m!==identity.model) && !related.test(segment);
+  const foreignJAN = segment => identity.gtin && [...segment.matchAll(/(?:JAN(?:コード)?|GTIN)\s*[:：]?\s*(\d{8}|\d{13})(?!\d)/gi)].map(m=>m[1]).filter(validGTIN).some(v=>v!==identity.gtin);
+  // Search passages are bounded to the source heading; full-page navigation,
+  // related-product lists and tables with competing models are not evidence.
+  // A multi-model passage is never used, even if it has the desired value.
+  const safePassage = passage => passage && !/複数機種|機種によ|モデルによ|異なる仕様/u.test(passage) && !passage.split(/[。\n！？]/).some(x=>foreign(x)||foreignJAN(x));
+  const passages=[];
+  const anchored=exact(title,primary)||exact(r.url,primary);
+  if (anchored && safePassage(snippet)) passages.push(snippet);
+  if (raw.length<=60000 && safePassage(raw) && (anchored || exact(raw,primary))) passages.push(raw);
+  if (!passages.length) return null;
+  const jan=identity.gtin && exact(title+' '+passages.join(' ')+' '+r.url,identity.gtin);
+  const segments=passages.join('\n').split(/[。\n！？]/);
   const facts=new Map();
   for (const f of generic) {
     const hits=new Set();
@@ -89,9 +94,12 @@ function factsFrom(r,identity) {
   }
   return {group,url:r.url,title,facts,jan};
 }
-export function corroborate(results,identity) {
+export function corroborate(results,identity,diagnostics={}) {
   if (!Array.isArray(results) || !identity.model && !identity.gtin) return null;
   const sources=results.slice(0,10).map(r=>factsFrom(r,identity)).filter(Boolean);
+  diagnostics.results=results.length;
+  diagnostics.eligibleDomains=new Set(sources.map(s=>s.group)).size;
+  diagnostics.factDomains=new Set(sources.filter(s=>s.facts.size).map(s=>s.group)).size;
   const verified=[];
   for (const f of generic) {
     const matched=sources.filter(s=>s.facts.has(f.key));
@@ -99,6 +107,7 @@ export function corroborate(results,identity) {
     if (values.has(null) || values.size!==1 || new Set(matched.map(s=>s.group)).size<2 || (identity.gtin && !matched.some(s=>s.jan))) continue;
     verified.push({key:f.key,value:[...values][0],type:f.type,urls:[...new Set(matched.map(s=>s.url))].slice(0,4)});
   }
+  diagnostics.matchedFacts=verified.length;
   if (!verified.length) return null;
   // Product label comes from the independently corroborated identity, never
   // merchant promotional text. Require a shared short name from the headings.
@@ -116,6 +125,7 @@ export function corroborate(results,identity) {
   }
   const fallback=supporting.map(s=>s.title.split(id)[0].trim()).filter(s=>s.length>=3 && s.length<=65);
   const name=[...candidates].sort((a,b)=>b.length-a.length)[0]??fallback.find(n=>fallback.filter(x=>x.includes(n)).length>=2);
+  diagnostics.nameMatched=Boolean(name);
   if (!name) return null;
   const title=name+' '+id;
   const first=verified[0];
@@ -140,11 +150,12 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
       if (!response.ok) throw new Error('search unavailable');
       const data=await response.json();
       if (!Array.isArray(data.results)) throw new Error('unknown result');
-      return corroborate(data.results,p);
+      const diagnostics={};
+      return {match:corroborate(data.results,p,diagnostics),diagnostics};
     }});
   if (result.state!=='completed') return {state:result.state};
-  if (!result.result) return {state:'insufficient'};
-  return {state:'completed',proof:seal(env,{kind:'facts',owner,target,until:now+60*60000,...result.result})};
+  if (!result.result?.match) return {state:'insufficient',diagnostics:result.result?.diagnostics};
+  return {state:'completed',proof:seal(env,{kind:'facts',owner,target,until:now+60*60000,...result.result.match})};
 }
 export function webCopySource(body,env,owner,now=Date.now()) {
   if (body.input!=='C' || body.provider!=='yahoo' || !['threads','instagram'].includes(body.channel) ||

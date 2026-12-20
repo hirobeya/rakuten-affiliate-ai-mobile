@@ -67,3 +67,10 @@ test('public product specifications with inconsistent heading formats, high-spee
   assert.equal(corroborate([real[0],{...real[1],content:'1分間に9000回の高速反復回転。'}],identity),null);
   assert.equal(corroborate([real[0],{...real[1],content:'品番 HALG-JP。1分間に8000回の高速反復回転。'}],identity),null);
 });
+test('bounded search passages exclude unrelated full-page product lists; diagnostics contain counts only',()=>{
+  const diagnostics={};
+  const sources=facts.map(r=>({...r,raw_content:'別モデル HT-123。毎分9000回反復回転。'}));
+  assert.ok(corroborate(sources,{model:'NXHT-JP'},diagnostics));
+  assert.deepEqual(diagnostics,{results:2,eligibleDomains:2,factDomains:2,matchedFacts:3,nameMatched:true});
+  assert.equal(corroborate(sources.map(r=>({...r,content:'品番 HT-123。毎分8000回反復回転。'})),{model:'NXHT-JP'}),null);
+});
