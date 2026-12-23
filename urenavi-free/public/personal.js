@@ -920,7 +920,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     if (automatic) {
       const ready=await generateCard();
       if (ready && event.detail.automaticOnly) showView('prepare',true);
-      else if (!ready && !selection?.inflight) clearSelection();
+      // Preserve the selected product and evidence after a failed generation.
+      // Existing generation guards still control subsequent requests.
       syncCreatePosts();
       if (!ready && !note.textContent) note.textContent='この商品の紹介文を作成できませんでした。別の商品を選んでください。';
       finish(Boolean(ready),note.textContent || '紹介文とThreads投稿を生成できませんでした。',generationOutcome);
