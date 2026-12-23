@@ -130,13 +130,21 @@ export function threadsHistory(storage, owner, fixture, now = Date.now) {
   return {
     list,
     date,
-    confirm(reviewKey, slot, text) {
-      if (fixture !== false || !/^[a-f0-9]{64}$/.test(reviewKey) ||
-          !['morning','midday','evening'].includes(slot) || typeof text !== 'string' ||
-          !text.trim() || [...text].length > 500) return false;
+    confirm(reviewKey, slot, text, {metadataOnly=false,editorialKey} = {}) {
+      if (fixture !== false || typeof metadataOnly !== 'boolean' || !/^[a-f0-9]{64}$/.test(reviewKey) ||
+          !['morning','midday','evening'].includes(slot) ||
+          (editorialKey!==undefined && (slot==='evening' || typeof editorialKey!=='string' || !/^[a-f0-9]{64}$/.test(editorialKey))) ||
+          (!metadataOnly && (typeof text !== 'string' || !text.trim() || [...text].length > 500))) return false;
       const records = list();
-      if (records.some(r=>r.date===date() && r.reviewKey===reviewKey && r.slot===slot)) return true;
-      storage.setItem(key, JSON.stringify([{date:date(),reviewKey,slot,text}, ...records].slice(0, 180)));
+      const day=date();
+      if (records.some(r=>r.date===day && r.reviewKey===reviewKey && r.slot===slot)) return true;
+      // API/web-derived results can record the owner's act of confirmation
+      // without persisting provider content, title, URL or publication text.
+      const entry=metadataOnly ? {date:day,reviewKey,slot,metadataOnly:true} : {date:day,reviewKey,slot,text};
+      // Only the independently written, non-advertising morning/midday
+      // text gets a digest; do not persist a fingerprint of the PR itself.
+      if (editorialKey!==undefined) entry.editorialKey=editorialKey;
+      storage.setItem(key, JSON.stringify([entry, ...records].slice(0, 180)));
       return true;
     }
   };

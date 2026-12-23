@@ -74,12 +74,15 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   const officialProduct = element('a', '公式商品ページを開く');
   officialProduct.target = '_blank';
   officialProduct.rel = 'noopener noreferrer';
-  const linkUnavailable = element('p', 'Yahoo!のリンク照合は、登録済みInstagramの提携設定後に利用できます。', 'meta');
+  const linkUnavailable = element('p', '現在の媒体ではValueCommerceの自動リンク照合を利用できません。', 'meta');
+  const linkState=element('p','', 'meta');
+  linkState.role='status';
+  linkState.hidden=true;
   const direct = element('details');
   direct.append(element('summary', 'アフィリエイトリンクの発行手順'),
-    element('p', '① 公式商品ページで商品とYahoo! JAPAN IDを確認し、「アフィリエイトで紹介する」からリンクをコピーします。'),
-    element('p', '② ウレナビに戻り、夜のPR投稿の「Threadsを開く」を押します（3投稿がない場合は「PR文を入れてThreadsを開く」）。リンクはクリップボードに残ります。'),
-    element('p', '③ 登録済みアカウントの新規投稿で、本文末にリンクを貼り付けて確認します。返信欄には掲載しないでください。'),
+    element('p', '① Yahoo!の商品ページのアフィリエイト共有機能で、商品と本人のIDを確認してリンクをコピー。'),
+    element('p', '② ウレナビに戻り、夜の「Threadsを開く」を押す。他の文章コピーを挟まず、取得したリンクを本文末に貼り付け。'),
+    element('p', '③ Yahoo!に登録済みのThreadsアカウントの新規投稿で、本文とリンク先を確認して投稿。返信欄には掲載しない。'),
     element('p', '短縮URLのリンク先と報酬の受取先はウレナビで照合できません。短縮URLは履歴にも保存しません。', 'meta'));
   function updateProductLinks() {
     yahooHelp.hidden = selectedSource !== 'yahoo';
@@ -96,6 +99,9 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         officialProduct.hidden = false;
       }
     } catch {}
+    officialProduct.textContent=selectedSource==='yahoo' && channel.value==='threads'?'Yahoo!公式商品ページでリンクを取得':'公式商品ページを開く';
+    linkState.hidden=info.fixture || officialProduct.hidden || selectedSource!=='yahoo' || channel.value!=='threads';
+    linkState.textContent=linkState.hidden?'':'正規リンク：未照合（Yahoo!公式発行リンクを本人が取得・確認）';
     direct.hidden = info.fixture || officialProduct.hidden || selectedSource !== 'yahoo' || channel.value !== 'threads';
     if (selectedSource === "yahoo" && channel.value === "threads") linkUnavailable.hidden = true;
   }
@@ -105,7 +111,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   yahooHelp.target = '_blank';
   yahooHelp.rel = 'noopener noreferrer';
   yahooHelp.hidden = selectedSource !== 'yahoo';
-  form.append(direct, officialProduct, yahooHelp, linkUnavailable, linkDetails, evidence);
+  form.append(linkState, direct, officialProduct, yahooHelp, linkUnavailable, linkDetails, evidence);
   updateProductLinks();
 
   const library = new Map((info.editorial ?? []).map(row => [row.target, row.title]));
@@ -226,7 +232,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   function restorePostControls() {
     // Reparent existing controls, preserving event handlers and authorization state.
     card.insertBefore(makerEvidence, card.querySelector('button'));
-    for (const control of [direct, officialProduct, yahooHelp]) form.insertBefore(control, linkUnavailable);
+    for (const control of [linkState, direct, officialProduct, yahooHelp]) form.insertBefore(control, linkUnavailable);
   }
   function syncDaily() {
     restorePostControls();
@@ -260,19 +266,23 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       let records = [];
       try { records = dailyHistory.list(); } catch {}
       const posted = records.some(r=>r.date===dailyHistory.date() && r.reviewKey===approvedText.key && r.slot===post.slot);
-      const previouslyUsed = index !== 2 && records.some(r=>r.text===post.text);
+      const previouslyUsed = index !== 2 && records.some(r=>r.text===post.text || (post.editorialKey && r.editorialKey===post.editorialKey));
       if (previouslyUsed && !posted) row.append(element('p','同じ文章が過去に投稿済みです。Threadsで内容を変えてから投稿してください。','meta'));
       const text = element('p', post.text);
       text.style.whiteSpace = 'pre-wrap';
-      row.append(element('strong', labels[index]), text,
-        button('文章をコピー', () => copyDaily(index)),
-        button('Threadsを開く', () => copyDaily(index, true)));
-      row.lastElementChild.disabled = info.fixture !== false;
-      if (!info.fixture && !selection?.api && !selection?.web) {
+      const approval=approvedText;
+      const copyButton=button('文章をコピー', () => copyDaily(index));
+      const openButton=button('Threadsを開く', () => copyDaily(index, true));
+      // A confirmed post is not a new posting candidate.
+      copyButton.disabled=posted;
+      openButton.disabled=posted || info.fixture !== false;
+      row.append(element('strong', labels[index]), text, copyButton, openButton);
+      if (info.fixture === false) {
+        const metadataOnly=Boolean(selection?.api || selection?.web);
         const confirm = button(posted ? '投稿済み（本人確認）' : '投稿済みにする', () => {
-          if (!approvedText || daily.hidden || section.hidden) return;
+          if (approvedText!==approval || daily.hidden || section.hidden || document.hidden) return;
           try {
-            if (!dailyHistory.confirm(approvedText.key, post.slot, post.text)) throw new Error();
+            if (!dailyHistory.confirm(approval.key, post.slot, metadataOnly ? undefined : post.text, {metadataOnly,editorialKey:post.editorialKey})) throw new Error();
             syncDaily();
             renderDailyHistory();
           } catch { note.textContent = '端末に投稿確認を保存できません。'; }
@@ -283,14 +293,15 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       if (index === 2) {
         const withLink = button('PR文と照合済みリンクをコピー', () => copyReviewed(true));
         withLink.dataset.dailyLink = '';
+        withLink.disabled=posted;
         withLink.hidden = !(approvedLink && editorialTarget && info.approvedMedium === channel.value);
         row.append(withLink);
         if (editorialTarget) row.append(makerEvidence);
         if (!officialProduct.hidden) {
           const links = element('div', '', 'personal-post-links');
-          links.append(officialProduct);
+          links.append(linkState,officialProduct);
           if (!direct.hidden) {
-            links.append(element('p', '公式商品ページでリンクを発行 → 夜のThreadsを開く → 本文末に貼り付け。', 'meta'), direct, yahooHelp);
+            links.append(direct, yahooHelp);
           } else {
             links.append(element('p', '照合済みリンクがない場合は、公式発行リンクを確認して夜の投稿に貼り付けてください。', 'meta'));
           }
@@ -350,6 +361,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   }
   function syncCombined() {
     combined.hidden = !(approvedLink && editorialTarget && info.approvedMedium === channel.value);
+    if (!linkState.hidden) linkState.textContent=approvedLink && editorialTarget && info.approvedMedium===channel.value ? '正規リンク：照合済み' : '正規リンク：未照合（Yahoo!公式発行リンクを本人が取得・確認）';
     const dailyLink = daily.querySelector('[data-daily-link]');
     if (dailyLink) dailyLink.hidden = combined.hidden;
   }
@@ -628,7 +640,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       for (const entry of records) {
         const label = {morning:'朝',midday:'昼',evening:'夜（PR）'}[entry.slot];
         const detail = element('details');
-        detail.append(element('summary',entry.date+' ｜ '+label+' ｜ 本人確認済み'),element('p',entry.text));
+        detail.append(element('summary',entry.date+' ｜ '+label+' ｜ 本人確認済み'),element('p',entry.metadataOnly?'投稿済みの確認のみ保存（本文・リンクは保存していません）。':entry.text));
         dailyLog.append(detail);
       }
     } catch { dailyLog.append(element('p','端末の投稿確認履歴を読み込めません。')); }

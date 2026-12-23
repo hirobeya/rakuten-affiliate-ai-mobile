@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // The approved PR is the sole input. Editorial facets describe decisions and
 // usage situations, not products or brands. The first two posts make no
 // assertion about the listed product, and never borrow its sales language.
@@ -105,7 +106,8 @@ export function threadsPlan(body, approved) {
   const texts = [variant.morning.trim(),variant.midday.trim()];
   if (texts.some(t=>!lengthOK(t) || noLink.test(t) || risk.test(t)) || texts[0]===texts[1]) return null;
   return { topic:topic.key, posts:[
-    { slot:'morning', text:texts[0] }, { slot:'midday', text:texts[1] },
+    { slot:'morning', text:texts[0], editorialKey:createHash('sha256').update(texts[0]).digest('hex') },
+    { slot:'midday', text:texts[1], editorialKey:createHash('sha256').update(texts[1]).digest('hex') },
     { slot:'evening', text:approved.text }
   ] };
 }

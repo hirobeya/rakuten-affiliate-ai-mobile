@@ -108,3 +108,31 @@ test('same-day independent web proof survives reload without storing publication
   assert.equal(d.save({...input,webProof:'not-a-proof'}),false);
   time+=86400000;assert.equal(d.load(),null);
 });
+
+test('web and API confirmations preserve only owner-local posting metadata and editorial digest',()=>{
+  const memory=new Map();
+  const storage={getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v)};
+  const now=()=>Date.parse('2026-12-24T08:00:00+09:00');
+  const history=threadsHistory(storage,'owner',false,now);
+  const key='a'.repeat(64), editorialKey='b'.repeat(64);
+  assert.equal(history.confirm(key,'morning','original must not be stored',{metadataOnly:true,editorialKey}),true);
+  assert.equal(history.confirm(key,'morning','different',{metadataOnly:true,editorialKey}),true);
+  assert.equal(history.confirm(key,'evening','private PR link https://example.test',{metadataOnly:true}),true);
+  assert.equal(history.confirm(key,'evening',undefined,{metadataOnly:true,editorialKey}),false);
+  assert.deepEqual(history.list().map(({slot,metadataOnly,text})=>({slot,metadataOnly,text})),[
+    {slot:'evening',metadataOnly:true,text:undefined},{slot:'morning',metadataOnly:true,text:undefined}
+  ]);
+  assert.equal(history.list()[1].editorialKey,editorialKey);
+  assert.doesNotMatch([...memory.values()].join(' '),/original|private PR|example\.test|different/);
+  assert.deepEqual(threadsHistory(storage,'other',false,now).list(),[]);
+  assert.equal(threadsHistory(storage,'owner',true,now).confirm(key,'evening',undefined,{metadataOnly:true}),false);
+});
+test('only neutral editorial slots receive an exact duplicate detection digest',()=>{
+  const original='水筒。容量600mL。';
+  const plan=threadsPlan({channel:'threads'},{original,title:'水筒',text:'PR\n'+original});
+  assert.equal(plan?.posts.length,3);
+  assert.match(plan.posts[0].editorialKey,/^[a-f0-9]{64}$/);
+  assert.match(plan.posts[1].editorialKey,/^[a-f0-9]{64}$/);
+  assert.notEqual(plan.posts[0].editorialKey,plan.posts[1].editorialKey);
+  assert.equal(plan.posts[2].editorialKey,undefined);
+});

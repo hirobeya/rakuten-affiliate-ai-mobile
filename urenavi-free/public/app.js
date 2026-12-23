@@ -16,8 +16,24 @@ let currentRequest;
 let personalCandidates = [];
 const randomUsed = new Set();
 const discoveryKeywords = new Set();
-let discoveryRound=0;
-try { discoveryRound=localStorage.getItem("urenavi-personal-discovery-started")==="1" ? 1 : 0; } catch {}
+const discoveryTopics=['水筒','電気ケトル','電動掃除ブラシ','キッチンスケール','衣類スチーマー','デスクライト','折りたたみ傘','収納ボックス','モバイルモニター','携帯工具'];
+const discoveryDate=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date());
+let discoveryDay=discoveryDate();
+function nextDiscoveryTopic() {
+  const day=discoveryDate();
+  if (day!==discoveryDay) {discoveryDay=day;discoveryKeywords.clear();}
+  // Only app-authored search topics are stored, not catalogue products or proof.
+  try {
+    const history=JSON.parse(localStorage.getItem('urenavi-personal-discovery-topics-v1')||'null');
+    if(history?.day===day && Array.isArray(history.topics)) for(const topic of history.topics) if(discoveryTopics.includes(topic)) discoveryKeywords.add(topic);
+  } catch {}
+  const remaining=discoveryTopics.filter(topic=>!discoveryKeywords.has(topic));
+  if(!remaining.length) return null;
+  const keyword=remaining[Math.floor(Math.random()*remaining.length)];
+  discoveryKeywords.add(keyword);
+  try {localStorage.setItem('urenavi-personal-discovery-topics-v1',JSON.stringify({day,topics:[...discoveryKeywords]}));} catch {}
+  return keyword;
+}
 const available = {};
 
 function element(tag, content, className) {
@@ -310,7 +326,7 @@ async function load(query, title, provider = null) {
     const rankedMode = ['ranking', 'realtime', 'rising', 'trend', 'popular', 'commission', 'rate'].includes(sourceQuery.mode);
     const candidates = rankedMode ? data.products.slice(0, 10) : data.products;
     const items = candidates.map((item, index) => ({
-      ...item, fetchedAt: data.fetchedAt, displayRank: orderedCandidates ? index + 1 : null
+      ...item, fetchedAt: data.fetchedAt, receivedAt: Date.now(), displayRank: orderedCandidates ? index + 1 : null
     }));
     personalCandidates.push(...items);
     const favorites = new Set(savedCodes());
@@ -481,18 +497,15 @@ if (todayButton) todayButton.addEventListener('click', async () => {
   todayProgress.textContent='商品を選び、Threads投稿文を作成しています…';
   const identity=p=>p.selection?.modelKey ?? p.code;
   const eligible=()=>personalCandidates.filter(p=>p.source==='yahoo' && p.rating>=4.3 && p.reviews>=100 &&
+    Number.isFinite(p.receivedAt) && Date.now()-p.receivedAt>=0 && Date.now()-p.receivedAt<14*60*1000 &&
     (p.selection?.web || p.selection?.api || p.selection?.independent || p.selection?.registered) && !randomUsed.has(identity(p)));
   try {
     let candidates=eligible();
     if (!candidates.length) {
-      const topics=['タイガー 水筒','象印 水筒','サーモス 水筒','タイガー 電気ケトル','象印 電気ポット','サーモス タンブラー','電動掃除ブラシ','キッチンスケール','衣類スチーマー','デスクライト'];
-      // Begin with a live-query family whose review-qualified model coverage has
-      // been verified, then vary the category independently on later queries.
-      const remaining=topics.filter(topic=>!discoveryKeywords.has(topic));
-      if (!remaining.length) { todayProgress.textContent='今回の自動検索候補を確認済みです。別のキーワードで探してください。'; return; }
-      const keyword=discoveryRound++===0 ? remaining[0] : remaining[Math.floor(Math.random()*remaining.length)];
-      discoveryKeywords.add(keyword);
-      try {localStorage.setItem('urenavi-personal-discovery-started','1');} catch {}
+      // Select a distinct genre, not several searches of the same bottle family.
+      // Stale signed product proofs never enter the automatic candidate pool.
+      const keyword=nextDiscoveryTopic();
+      if (!keyword) { todayProgress.textContent='本日の自動検索候補を確認済みです。別のキーワードで探してください。'; return; }
       find('keyword').value=keyword;
       if (!await load({keyword,mode:'search'},'今日の候補 ｜ '+keyword,'yahoo')) { todayProgress.textContent=status.textContent; return; }
       candidates=eligible();
