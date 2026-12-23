@@ -59,6 +59,10 @@ const generic = [
   {key:'pad',re:/([1-9]\d?)\s*種(?:類)?(?:の)?\s*(?:スポンジ)?パッド/g,format:m=>'パッド'+m[1]+'種類',type:'attachments'},
   {key:'capacity',re:/(?:実容量|容量)\s*[:：]?\s*(約)?(\d{1,4}(?:\.\d{1,3})?)\s*(mL|ml|ML|L|リットル)(?![a-z])/g,format:m=>'容量'+(m[1]?'約':'')+String(Number(m[2])*(/^(?:L|リットル)$/.test(m[3])?1000:1))+'mL',type:'capacity'},
   {key:'mass',re:/(?:本体重量|本体質量)\s*[:：]?\s*(約)?([1-9]\d{1,3})\s*g(?![a-z]|\s*[〜～])/g,format:m=>'本体重量'+(m[1]?'約':'')+m[2]+'g',type:'weight'},
+  {key:'dishwasher',re:/(?:せん|栓|フタ|ふた|キャップ)[・、と ]*(?:本体)(?:とも|も|まで)?[^。\n]{0,12}(?:食器洗い乾燥機|食洗機)(?:に対応|対応|OK)|本体[・、と ]*(?:せん|栓|フタ|ふた|キャップ)(?:とも|も|まで)?[^。\n]{0,12}(?:食器洗い乾燥機|食洗機)(?:に対応|対応|OK)/gi,format:()=> 'せんと本体が食洗機対応',type:'maintenance'},
+  {key:'gasket',re:/パッキン(?:と|・|が)(?:せん|栓|フタ|ふた|キャップ)(?:が|と)?一体(?:化|型)?|(?:せん|栓|フタ|ふた|キャップ)(?:と|・|が)パッキン(?:が|と)?一体(?:化|型)?|パッキン一体型(?:の)?(?:せん|栓|フタ|ふた|キャップ)/g,format:()=> 'せんとパッキンが一体',type:'maintenance'},
+  {key:'detach',re:/(ふた|カバー|取っ手|仕切り|トレー)を取り外せ(?:る|ます)/g,format:m=>m[1]+'を取り外せる',type:'detach'},
+  {key:'visibility',re:/左右(?:どちら側)?から(?:でも)?(水量|残量|温度|充電残量)を確認(?:できる|できます)/g,format:m=>'左右から'+m[1]+'を確認できる',type:'visibility'},
   {key:'fold',re:/折りたたんで収納(?:できる|できます)/g,format:()=> '折りたたんで収納できる',type:'fold'},
   {key:'adjust',re:/(高さ|角度)を調整(?:できる|できます)/g,format:m=>m[1]+'を調整できる',type:'adjust'}
 ];
@@ -117,6 +121,7 @@ function officialFacts(r,identity) {
   if (!title || blocked.test(title) || /(?:^|\/)en(?:\/|$)/.test(u.pathname)) return null;
   const passages=[norm(r.content),norm(r.raw_content)].filter(x=>x.length&&x.length<=60000);
   const values=new Map([['capacity',new Set()],['mass',new Set()]]);
+  const unlabelledCapacity=new Set();
   const add=(key,v,label='')=>{
     const m=v.match(/^\[?\s*(\d{1,4}(?:\.\d{1,3})?)\s*(mL|ml|ML|L|リットル|kg|g)?\s*\]?$/);
     if (!m || !Number(m[1])) return;
@@ -128,25 +133,33 @@ function officialFacts(r,identity) {
     }
   };
   for(const passage of passages) {
-    let header;
+    let header, modelRows=false;
     for (const row of passage.split('\n')) {
       const cells=row.replace(/^\s*\||\|\s*$/g,'').split('|').map(x=>x.trim());
-      if(cells.length<2) {header=undefined;continue;}
+      if(cells.length<2) {header=undefined;modelRows=false;continue;}
       if (/^(?:品番|型番|型式|商品番号|モデル)$/.test(cells[0])) {
-        const models=cells.slice(1).filter(Boolean);
+        modelRows=cells.length===2 && /^(?:サイズ|容量|実容量)$/.test(cells[1]);
+        const models=cells.slice(1);
         const matches=models.map((v,i)=>v.toUpperCase()===identity.model?i:-1).filter(i=>i>=0);
         header=matches.length===1 && models.every(v=>/^[A-Z0-9-]{3,30}$/i.test(v))?{index:matches[0],count:models.length}:undefined;
-      } else if (cells[0].toUpperCase()===identity.model && cells.length===2) {
+      } else if (modelRows && cells[0].toUpperCase()===identity.model && cells.length===2) {
         add('capacity',cells[1]);
+      } else if (cells[0].toUpperCase()===identity.model && cells.length===2) {
+        // A bare model/measurement row is not positive evidence. If its
+        // explicitly unit-bearing value conflicts with a labelled table,
+        // fail the whole source rather than ignore the contradiction.
+        const m=cells[1].match(/^\s*(\d+(?:\.\d+)?)\s*(mL|ml|ML|L|リットル)\s*$/u);
+        if(m) unlabelledCapacity.add('容量'+String(Math.round(Number(m[1])*(/^(?:L|リットル)$/.test(m[2])?1000:1)))+'mL');
       } else if (header) {
-        const vals=cells.slice(1).filter(Boolean);
-        if(vals.length!==header.count)continue;
+        const vals=cells.slice(1);
+        if(vals.length!==header.count || !vals[header.index])continue;
         const label=cells[0];
         if(/^(?:実容量|容量)(?:\s*\(?\[?(?:mL|ml|L|リットル)\]?\)?)?$/.test(label)) add('capacity',vals[header.index],label);
-        if(/^(?:本体重量|本体質量)(?:\s*\(?約?\s*(?:kg|g)\)?)?$/.test(label)) add('mass',vals[header.index],label);
+        if(/^(?:本体重量|本体質量|質量|重量)(?:\s*\(?約?\s*(?:kg|g)?\)?)?$/.test(label)) add('mass',vals[header.index],label);
       }
     }
   }
+  if(values.get('capacity').size && [...unlabelledCapacity].some(v=>!values.get('capacity').has(v))) for(const v of unlabelledCapacity) values.get('capacity').add(v);
   const single=factsFrom(r,identity);
   const facts=single?.facts??new Map();
   for (const [key,observed] of values) {
@@ -155,6 +168,31 @@ function officialFacts(r,identity) {
     if(observed.size===1){
       const value=[...observed][0];
       facts.set(key,{value:facts.has(key)&&facts.get(key).value!==value?null:value,type});
+    }
+  }
+  // Only a manufacturer page with the selected model verified in its own
+  // spec table may contribute shared series features. Ignore product lists,
+  // accessories, variant-specific features and unbounded navigation.
+  if ([...values.values()].some(v=>v.size===1)) {
+    const sharedFields=generic.filter(f=>['dishwasher','gasket','detach','visibility','fold','adjust'].includes(f.key));
+    for (const passage of passages) {
+      const start=passage.search(/(?:^|\n)\s*#{0,6}\s*(?:特長|特徴|商品特長)\s*(?=\n|$)/u);
+      if (start<0) continue;
+      const rest=passage.slice(start).replace(/^\s+/,'');
+      const lines=rest.split('\n');
+      const end=lines.findIndex((l,i)=>i>0 && /^\s*#{0,6}\s*(?:仕様|製品仕様|商品仕様|消耗品|関連商品|ラインアップ|使い方|取扱説明書)\s*$/u.test(l));
+      const section=lines.slice(1,end<0?undefined:end).join('\n');
+      if (!section || section.length>18000 || /機種によ|モデルによ|機種別|モデル別|容量別|サイズ別|タイプ別|一部機種|一部モデル|画像は別|対象外|関連商品|別売|非対応|使用不可|使用できな|対応していな|対応しな|取り外せな|取り外し不可|一体ではな/u.test(section) ||
+          (section.toUpperCase().match(modelPattern)??[]).some(m=>m!==identity.model)) continue;
+      for (const f of sharedFields) {
+        const hits=new Set();
+        for (const segment of section.split(/[。\n！？]/)) {
+          if (/場合|比較|異なる|のみ|除く|できない|できません|不可|ではな|注意|最大|最小/u.test(segment)) continue;
+          for (const m of segment.matchAll(f.re)) hits.add(f.format(m));
+        }
+        if (hits.size>1 || (hits.size===1 && facts.has(f.key) && facts.get(f.key).value!==[...hits][0])) facts.set(f.key,{value:null,type:f.type});
+        else if(hits.size===1) facts.set(f.key,{value:[...hits][0],type:f.type});
+      }
     }
   }
   if (!facts.size) return null;
@@ -207,11 +245,52 @@ export function corroborate(results,identity,diagnostics={}) {
   diagnostics.nameMatched=Boolean(name);
   if (!name) return null;
   const title=name+' '+id;
-  const first=verified[0];
   const evidence=verified.map(f=>f.value).join('。')+'。';
-  const choice=first.type==='motion' && verified.some(f=>f.key==='brush')?'掃除する場所に合わせて、ブラシの種類や電動ブラシの動き方も比べたいところ。':first.type==='motion'?'電動の道具を選ぶときは、動き方も比べておきたいところ。':first.type==='capacity'?'普段使う量に合うか、容量も気になりますね。':first.type==='weight'?'手に取って使う道具なら、重さも選ぶ基準の一つ。':first.type==='fold'?'使わないときの収納場所も気になりますね。':first.type==='adjust'?'使う場所や姿勢に合わせて、位置を調整したい方に。':'用途に合わせて使う部品を選びたい方に。';
-  const text=choice+'\n\n'+title+'\n'+evidence+'\n\n'+(first.type==='motion'?'動き方を重視する方の候補に。':first.type==='capacity'?'いつもの使用量と照らし合わせたい方に。':first.type==='weight'?'持つときの重さを重視する方の候補に。':'使う場所に合わせて道具を選びたい方に。');
+  const text=renderWebCopy(title,evidence);
+  if (!text) return null;
   return {title,fact:evidence,text,urls:[...new Set(verified.flatMap(f=>f.urls))].slice(0,5)};
+}
+// Render only canonical reviewed facts. Context is a buyer's situation, not
+// new claims about the product; no fabricated experience or comparative claim.
+export function renderWebCopy(title,evidence) {
+  const fields=evidence.split('。').filter(Boolean);
+  const has=value=>fields.includes(value);
+  const get=re=>fields.find(v=>re.test(v));
+  const capacity=get(/^容量(?:約)?\d+(?:\.\d+)?mL$/);
+  const mass=get(/^本体重量(?:約)?\d+g$/);
+  const motion=get(/^毎分(?:約)?\d+回(?:反復回転|往復運動|振動)$/);
+  const brush=get(/^ブラシ\d+種類$/);
+  const pad=get(/^パッド\d+種類$/);
+  const bottle=/水筒|ボトル|ステンレスマグ|タンブラー/u.test(title);
+  const kettle=/ケトル|電気ポット|湯沸かし/u.test(title);
+  const paragraph=(...lines)=>lines.filter(Boolean).join('\n\n');
+  const specs=fields.join('。')+'。';
+  if (bottle && has('せんと本体が食洗機対応')) {
+    return paragraph('仕事から帰って、お弁当箱は食洗機へ。でも水筒だけ手洗いするのは、少し面倒ですよね。',
+      title+'。'+(capacity?' '+capacity+'。':'')+(mass?' '+mass+'。':''),
+      'せんと本体が食洗機対応。'+(has('せんとパッキンが一体')?'せんとパッキンが一体なので、洗うときにパッキンを外さずに済みます。':''),
+      '毎日水筒を持って通勤・通学する方や、帰宅後の洗い物を食洗機で済ませたい方に。');
+  }
+  if (bottle && has('せんとパッキンが一体')) {
+    return paragraph('朝、水筒を用意する時に、洗ったパッキンが見当たらない。そんな小さな困りごとが気になる方へ。',
+      title+'。'+specs,'せんとパッキンが一体なので、洗うときにパッキンを外す手順が不要です。毎日水筒を持って出かける方に。');
+  }
+  if (bottle && capacity) {
+    const match=capacity.match(/\d+(?:\.\d+)?/);
+    const amount=Number(match?.[0]);
+    const lead=amount>=500?'職場や外出先で飲むお茶、水筒を持っていても途中で足りなくなることはありませんか？':'ちょっとした散歩や近所への外出に、大きな水筒を持っていくほどでもない日がありますよね。';
+    return paragraph(lead,title+'。'+specs,
+      amount>=500?'外出先で補充できない日や、普段の飲み物の量に合わせて水筒を選びたい方に。':'短時間の外出で、必要な分だけ飲み物を入れて持ち歩きたい方に。');
+  }
+  if (kettle && capacity) return paragraph('朝のコーヒーやお茶、何杯分のお湯を一度に用意していますか？',title+'。'+specs,'一度に用意する湯量を基準に、普段のカップの数と容量を比べたい方に。');
+  if (motion && (brush || pad)) return paragraph('細いすき間と広い面、掃除する場所によって使いたい道具は違いますよね。',title+'。'+specs,'電動ブラシの動き方と付属部品の種類を重視して、掃除する場所に合う道具を探している方に。');
+  const capability=get(/を(?:調整できる|取り外せる|確認できる)$/);
+  if (capability) return paragraph('道具を毎日使うなら、使う場所や作業の手順に合う機能があるか気になりますね。', title+'。'+specs,capability+'ことを重視する方に。');
+  if (has('折りたたんで収納できる')) return paragraph('使い終わった道具を出しっぱなしにせず、片付けたい。', title+'。'+specs,'使う時だけ広げ、普段は収納しておきたい方に。');
+  if (mass) return paragraph('手に持って作業する道具は、機能だけでなく使う時の重さも気になりますよね。',title+'。'+specs,'バッグに入れて出かける方や、手持ちの道具と重さを比べて選びたい方に。');
+  if (capacity) return paragraph('一度に入れておく量と、途中で足せるかどうか。普段の使い方に合わせて考えたいですね。',title+'。'+specs,'普段一度に使う量に合う容量のものを探している方に。');
+  if (motion || brush || pad) return paragraph('道具を選ぶ前に、普段どの場所で使うのか考えてみたいですね。',title+'。'+specs,'作業する場所に合わせ、動き方や部品を基準に道具を選びたい方に。');
+  return null;
 }
 export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now()}) {
   const {target,lookup,recoverOnly=false}=body;
@@ -240,5 +319,6 @@ export function webCopySource(body,env,owner,now=Date.now()) {
   if (body.input!=='C' || body.provider!=='yahoo' || !['threads','instagram'].includes(body.channel) ||
       Object.keys(body).some(k=>!['input','provider','target','channel','webProof','edited','action','reviewKey'].includes(k))) return null;
   const p=open(env,body.webProof,owner,body.target,'facts',now);
-  return p?{input:'C',origin:'web',provider:'yahoo',target:body.target,title:p.title,fact:p.fact,text:p.text,maker:p.urls[0],sources:p.urls,assisted:true}:null;
+  const text=p && renderWebCopy(p.title,p.fact);
+  return text?{input:'C',origin:'web',provider:'yahoo',target:body.target,title:p.title,fact:p.fact,text,maker:p.urls[0],sources:p.urls,assisted:true}:null;
 }

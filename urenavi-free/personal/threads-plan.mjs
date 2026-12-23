@@ -96,7 +96,10 @@ export function threadsPlan(body, approved) {
   if (body.channel !== 'threads' || !approved?.text || !/^PR\n{1,2}\S/u.test(approved.text) || !lengthOK(approved.text) || /https?:\/\/|www\./iu.test(approved.text)) return null;
   const original = approved.original;
   if (typeof original !== 'string') return null;
-  const topic = facets.find(({match}) => match.test(original)) ?? relationFallback(original,approved.title);
+  // A verified distinctive maintenance feature takes precedence over incidental
+  // measurements in the same PR, so the editorial posts support the main reason.
+  const maintenance = /食洗機対応|食器洗い乾燥機に対応|パッキンが一体/u.test(approved.evidence??'') ? facets.find(f=>f.key==='maintenance' && f.match.test(original)) : null;
+  const topic = maintenance ?? facets.find(({match}) => match.test(original)) ?? relationFallback(original,approved.title);
   if (!topic) return null;
   const variant = topic.variants?.find(({when})=>when.test(original)) ?? topic;
   const texts = [variant.morning.trim(),variant.midday.trim()];

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {webLookup,webAvailable,searchWeb,webCopySource,corroborate} from '../personal/web-facts.mjs';
+import {webLookup,webAvailable,searchWeb,webCopySource,corroborate,renderWebCopy} from '../personal/web-facts.mjs';
 import {copyResult} from '../personal/copy.mjs';
 import {threadsPlan} from '../personal/threads-plan.mjs';
 const env={PERSONAL_FIXTURES:'false',URENAVI_FREE_YAHOO_TERMS_CONFIRMED:'true',PERSONAL_TAVILY_FREE_CONFIRMED:'true',PERSONAL_TAVILY_KEY:'test-key',PERSONAL_GITHUB_CLIENT_SECRET:'test-secret'};
@@ -154,4 +154,32 @@ test('JAN-only undiscovered listings use exact labelled identity and reviewed ou
 });
 test('contradiction on one corroborated field blocks copy even when another field agrees',()=>{
   assert.equal(corroborate([facts[0],{...facts[1],content:'毎分9000回反復回転。2種類のブラシ。4種類のパッド。'}],{model:'NXHT-JP'}),null);
+});
+
+test('manufacturer series features and exact variant weight are combined into useful buyer copy',()=>{
+  const identity={model:'MMZ-W060',maker:'タイガー'};
+  const src={url:'https://www.tiger-corporation.com/ja/jpn/product/vacuum-insulated-products/mmz-w/',title:'真空断熱ボトル MMZ-W035/W050/W060 - タイガー魔法瓶',
+    content:'品番 | サイズ\nMMZ-W035 | 0.35L\nMMZ-W060 | 0.6L',
+    raw_content:'特長\nパッキンとせんが一体化。せん・本体とも食器洗い乾燥機に対応。\n仕様\n品番 | MMZ-W035 | MMZ-W050 | MMZ-W060\n容量 | 0.35L | 0.5L | 0.6L\n質量 (約) | 0.14kg | 0.19kg | 0.22kg'};
+  const r=corroborate([src],identity);assert.ok(r);
+  assert.match(r.fact,/容量600mL/);assert.match(r.fact,/本体重量約220g/);
+  assert.match(r.fact,/せんと本体が食洗機対応/);assert.match(r.fact,/せんとパッキンが一体/);
+  assert.doesNotMatch(r.fact,/350mL|500mL|140g|190g/);
+  assert.match(r.text,/帰って/);assert.match(r.text,/通勤・通学/);assert.match(r.text,/パッキンを外さず/);
+  const input={provider:'yahoo',channel:'threads'};
+  const copy=copyResult(input,{...r,input:'C',origin:'web',assisted:true, sources:r.urls});
+  assert.ok(copy?.text);const plan=threadsPlan(input,copy);assert.equal(plan?.posts.length,3);
+  assert.match(plan.posts[0].text,/洗い物|片付け/);
+  assert.equal(plan.posts[2].text,copy.text);
+  const other=corroborate([{...src,raw_content:src.raw_content.replace('特長','関連商品')}],identity);
+  assert.doesNotMatch(other.fact,/食洗機|パッキン/);
+  const variant=corroborate([{...src,raw_content:src.raw_content.replace('パッキンとせんが一体化','MMZ-W035のみパッキンとせんが一体化')}],identity);
+  assert.doesNotMatch(variant.fact,/食洗機|パッキン/);
+  const negated=corroborate([{...src,raw_content:src.raw_content.replace('食器洗い乾燥機に対応','食器洗い乾燥機に対応していない')}],identity);
+  assert.doesNotMatch(negated.fact,/食洗機|パッキン/);
+});
+test('old normalized capacity proof is rendered with a concrete buyer scene, never invented specifications',()=>{
+  const text=renderWebCopy('タイガー 真空断熱ボトル MMZ-W060','容量600mL。');
+  assert.match(text,/職場|外出先/);assert.match(text,/600mL/);
+  assert.doesNotMatch(text,/食洗機|パッキン|220g/);
 });
