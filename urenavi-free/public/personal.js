@@ -183,7 +183,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   const daily = element('section');
   daily.className = 'personal-daily';
   daily.hidden = true;
-  const resumeDaily = button('今日の3投稿を再開', () => restoreDaily());
+  const resumeDaily = button('今日の投稿準備を再開', () => restoreDaily());
   function syncResume() {
     try { resumeDaily.hidden = !dailyDraft.load(); }
     catch { resumeDaily.hidden = true; }
@@ -233,6 +233,13 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     daily.replaceChildren();
     const plan = approvedText?.plan;
     daily.hidden = channel.value !== 'threads' || !plan?.posts || plan.posts.length !== 3;
+    if (approvedText?.value && channel.value === 'threads' && !selection?.api) {
+      try {
+        const saved = selection?.api ? false : dailyDraft.save(JSON.parse(approvedText.input));
+        syncResume();
+        if (!saved && selection?.independent) note.textContent = '今日の投稿準備を保存できません。';
+      } catch { note.textContent = '今日の投稿準備を端末に保存できません。'; }
+    }
     if (daily.hidden) {
       card.hidden = !(editorialTarget && approvedText?.value);
       return;
@@ -240,12 +247,6 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     // The night draft already contains the exact reviewed PR. Keep its evidence
     // accessible there rather than exposing a duplicate publication card.
     card.hidden = true;
-    try {
-      const saved = selection?.api ? false : dailyDraft.save(JSON.parse(approvedText.input));
-      syncResume();
-      if (!saved && selection?.independent) note.textContent = '今日の投稿準備を保存できません。';
-    }
-    catch { note.textContent = '今日の投稿準備を端末に保存できません。'; }
     if (approvedText?.original) {
       const description = element('p',approvedText.original);
       description.style.whiteSpace='pre-wrap';
@@ -441,9 +442,10 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       syncTransfer();
       syncCombined();
       if (channel.value === 'threads' && result.plan?.posts?.length !== 3) {
-        resetCard();
-        note.textContent='紹介文は完成しましたが、Threadsの3投稿に必要な根拠が不足しています。';
-        generationOutcome='insufficient';return false;
+        // A reviewed introduction is useful even when the editorial plan fails.
+        // Do not discard it or automatically switch to a different product.
+        note.textContent='紹介文は完成しました。Threadsの朝・昼・夜の投稿に必要な根拠が不足しているため、3投稿は作成していません。';
+        generationOutcome='partial';return false;
       }
       generationOutcome='completed';return true;
     } catch {
@@ -594,7 +596,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     persist();
     syncCreatePosts();
   });
-  async function matchLink() {
+  async function matchLink(preserveNote = false) {
     approvedLink = null;
     syncCombined();
     const reviewing = revision;
@@ -605,9 +607,10 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       if (reviewing !== revision) return;
       approvedLink = result.link ?? null;
       syncCombined();
-      note.textContent = approvedLink ? '公式リンクの商品先が一致しました。' :
+      const message = approvedLink ? '公式リンクの商品先が一致しました。' :
         (selectedSource === 'yahoo' ? '本人のValueCommerce発行元と商品先を確認できません。照合できない短縮リンクは使用できません。' : '公式リンクの商品先を確認できません。');
-    } catch { note.textContent = 'リンクの確認結果を取得できません。'; }
+      note.textContent = preserveNote && note.textContent ? note.textContent+' '+message : message;
+    } catch { if (reviewing === revision) note.textContent = (preserveNote && note.textContent ? note.textContent+' ' : '')+'リンクの確認結果を取得できません。'; }
   }
   form.addEventListener('submit', event => event.preventDefault());
   const table = element('div');
@@ -845,7 +848,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   }
   evidence.append(button('初稿を作成', () => review(false)), button('編集後を審査', () => review(true)),
     button('PR付き文章をコピー', copyReviewed));
-  linkDetails.append(button('リンクを照合', matchLink), button('確認済みリンクをコピー', async () => {
+  linkDetails.append(button('リンクを照合', () => matchLink()), button('確認済みリンクをコピー', async () => {
       if (!approvedLink) { note.textContent = '先にリンクを照合してください。'; return; }
       try { await navigator.clipboard.writeText(approvedLink); note.textContent = 'リンクをコピーしました。'; }
       catch { note.textContent = 'クリップボードを利用できません。'; }
@@ -908,33 +911,32 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     persist();
     updateProductLinks();
     linkDetails.open = Boolean(affiliateUrl.value);
-    if (!linkDetails.hidden && affiliateUrl.value) void matchLink();
     const automatic=selectedSource==='yahoo' && !info.fixture && (library.has(productUrl.value) || selection?.web || selection?.api || selection?.independent);
-    // A deliberate card tap must navigate immediately, independent of network
-    // latency or whether sufficient source facts can be obtained. Random
-    // selection alone waits for a reviewed result before changing views.
-    if (!event.detail.automaticOnly) {
-      note.textContent = '商品仕様を確認し、紹介文とThreads投稿を作成中です…';
-      showView('prepare',true);
-    }
+    // Show the selected product and progress immediately, including random selection.
+    note.textContent = '商品仕様を確認し、紹介文とThreads投稿を作成中です…';
+    showView('prepare',true);
     if (automatic) {
       const ready=await generateCard();
-      if (ready && event.detail.automaticOnly) showView('prepare',true);
       // Preserve the selected product and evidence after a failed generation.
       // Existing generation guards still control subsequent requests.
       syncCreatePosts();
+      if (!linkDetails.hidden && affiliateUrl.value && (ready || generationOutcome==='partial')) await matchLink(true);
       if (!ready && !note.textContent) note.textContent='この商品の紹介文を作成できませんでした。別の商品を選んでください。';
       finish(Boolean(ready),note.textContent || '紹介文とThreads投稿を生成できませんでした。',generationOutcome);
       return;
     }
     if (event.detail.automaticOnly) {
-      finish(false,'この商品は自動生成用の根拠を確認できません。','insufficient');
+      note.textContent='この商品は自動生成用の根拠を確認できません。';
+      generationFailed=true;
+      syncCreatePosts();
+      finish(false,note.textContent,'insufficient');
       return;
     }
     await generateCard();
     if (!selection && selectedSource === 'yahoo' && !library.has(productUrl.value)) note.textContent = 'この商品は自動生成に必要な根拠が取得できていません。';
     syncCreatePosts();
-    finish(Boolean(approvedText),note.textContent);
+    if (!linkDetails.hidden && affiliateUrl.value) await matchLink(true);
+    finish(Boolean(approvedText),note.textContent,generationOutcome);
     } catch {
       generationFailed=true;
       syncCreatePosts();
@@ -986,7 +988,10 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       if (storage.pending()) note.textContent = '前回の登録は保存結果を照会できます。';
       section.hidden = false;
       if (productUrl.readOnly && !fact.value && !edited.value) {
-        if (await generateCard(selection?.local === true)) showView('prepare');
+        if ((!generationFailed || generationOutcome==='partial') && await generateCard(selection?.local === true)) {
+          showView('prepare');
+          if (!linkDetails.hidden && affiliateUrl.value) await matchLink(true);
+        }
       }
       else if (confirmed.checked && edited.value && fact.value) void review(true);
       await renderLedger();

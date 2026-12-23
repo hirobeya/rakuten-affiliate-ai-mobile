@@ -15,6 +15,7 @@ const yen = value => value.toLocaleString('ja-JP') + '円';
 let currentRequest;
 let personalCandidates = [];
 const randomUsed = new Set();
+const discoveryKeywords = new Set();
 let discoveryRound=0;
 try { discoveryRound=localStorage.getItem("urenavi-personal-discovery-started")==="1" ? 1 : 0; } catch {}
 const available = {};
@@ -292,6 +293,7 @@ async function load(query, title, provider = null) {
   const chosen = find('personal-provider')?.value;
   const providers = provider ? [provider] : chosen ? (available[chosen] ? [chosen] : []) : ['rakuten', 'yahoo'].filter(source => available[source]);
   const summaries = [];
+  let failed = false;
   if (!providers.length) {
     status.textContent = '現在、利用できる商品検索先がありません。';
     return;
@@ -345,11 +347,13 @@ async function load(query, title, provider = null) {
     results.append(...items.map(item => renderProduct(item, sourceQuery.mode)));
     } catch (error) {
       if (request.signal.aborted) return;
+      failed = true;
       summaries.push(sourceName(source) + '：' + (error instanceof SyntaxError ? '商品情報を読み込めませんでした。' : error.message));
+      if (personalMode === 'false') { status.textContent = summaries.join(' ／ '); return false; }
     }
     status.textContent = summaries.join(' ／ ') + (source !== providers.at(-1) ? ' ／ 次の検索先を取得中…' : '');
   }
-  return !request.signal.aborted;
+  return !request.signal.aborted && !failed;
 }
 
 function search(mode) {
@@ -477,14 +481,17 @@ if (todayButton) todayButton.addEventListener('click', async () => {
   todayProgress.textContent='商品を選び、Threads投稿文を作成しています…';
   const identity=p=>p.selection?.modelKey ?? p.code;
   const eligible=()=>personalCandidates.filter(p=>p.source==='yahoo' && p.rating>=4.3 && p.reviews>=100 &&
-    (p.selection?.web && p.selection?.autoModel || p.selection?.api || p.selection?.independent || p.selection?.registered) && !randomUsed.has(identity(p)));
+    (p.selection?.web || p.selection?.api || p.selection?.independent || p.selection?.registered) && !randomUsed.has(identity(p)));
   try {
     let candidates=eligible();
     if (!candidates.length) {
       const topics=['タイガー 水筒','象印 水筒','サーモス 水筒','タイガー 電気ケトル','象印 電気ポット','サーモス タンブラー','電動掃除ブラシ','キッチンスケール','衣類スチーマー','デスクライト'];
       // Begin with a live-query family whose review-qualified model coverage has
       // been verified, then vary the category independently on later queries.
-      const keyword=discoveryRound++===0 ? topics[0] : topics[Math.floor(Math.random()*topics.length)];
+      const remaining=topics.filter(topic=>!discoveryKeywords.has(topic));
+      if (!remaining.length) { todayProgress.textContent='今回の自動検索候補を確認済みです。別のキーワードで探してください。'; return; }
+      const keyword=discoveryRound++===0 ? remaining[0] : remaining[Math.floor(Math.random()*remaining.length)];
+      discoveryKeywords.add(keyword);
       try {localStorage.setItem('urenavi-personal-discovery-started','1');} catch {}
       find('keyword').value=keyword;
       if (!await load({keyword,mode:'search'},'今日の候補 ｜ '+keyword,'yahoo')) { todayProgress.textContent=status.textContent; return; }

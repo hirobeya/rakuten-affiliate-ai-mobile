@@ -72,13 +72,16 @@ function factsFrom(r,identity) {
   // Model/GTIN in a heading, URL or explicitly labelled identification field
   // anchors the page. Other model references are accepted only in a clearly
   // labelled accessory/compatibility sentence, never as specification evidence.
-  const labelled=identity.model && new RegExp('(?:型番|品番|商品番号|型式)\\s*[:：]?\\s*'+identity.model+'(?![A-Z0-9-])','i').test(content);
+  const labelledModel=identity.model && new RegExp('(?:型番|品番|商品番号|型式)\\s*[:：]?\\s*'+identity.model+'(?![A-Z0-9-])','i').test(content);
+  const labelledGTIN=identity.gtin && new RegExp('(?:JAN(?:コード)?|GTIN)\\s*[:：]?\\s*'+identity.gtin+'(?![0-9])','i');
+  const labelled=labelledModel || (!identity.model && labelledGTIN?.test(content));
   if (!exact(title,primary) && !exact(r.url,primary) && !labelled) return null;
   const modelTokens=[...new Set(title.toUpperCase().match(modelPattern)??[])];
-  if (identity.model && modelTokens.some(m=>m!==identity.model)) return null;
+  if (identity.model ? modelTokens.some(m=>m!==identity.model) : modelTokens.length>1) return null;
 
   const related=/替え|交換|専用|対応機種|互換|アクセサリ|付属/u;
-  const foreign = segment => (segment.toUpperCase().match(modelPattern)??[]).some(m=>identity.model && m!==identity.model) && !related.test(segment);
+  const expectedModel=identity.model??modelTokens[0];
+  const foreign = segment => (segment.toUpperCase().match(modelPattern)??[]).some(m=>expectedModel ? m!==expectedModel : !identity.model) && !related.test(segment);
   const foreignJAN = segment => identity.gtin && [...segment.matchAll(/(?:JAN(?:コード)?|GTIN)\s*[:：]?\s*(\d{8}|\d{13})(?!\d)/gi)].map(m=>m[1]).filter(validGTIN).some(v=>v!==identity.gtin);
   // Search passages are bounded to the source heading; full-page navigation,
   // related-product lists and tables with competing models are not evidence.
@@ -86,8 +89,8 @@ function factsFrom(r,identity) {
   const safePassage = passage => passage && !/複数機種|機種によ|モデルによ|異なる仕様/u.test(passage) && !passage.split(/[。\n！？]/).some(x=>foreign(x)||foreignJAN(x));
   const passages=[];
   const anchored=exact(title,primary)||exact(r.url,primary);
-  if (anchored && safePassage(snippet)) passages.push(snippet);
-  if (raw.length<=60000 && safePassage(raw) && (anchored || exact(raw,primary))) passages.push(raw);
+  if ((anchored || (!identity.model && labelledGTIN?.test(snippet))) && safePassage(snippet)) passages.push(snippet);
+  if (raw.length<=60000 && safePassage(raw) && (anchored || (identity.model ? exact(raw,primary) : labelledGTIN?.test(raw)))) passages.push(raw);
   if (!passages.length) return null;
   const jan=identity.gtin && exact(title+' '+passages.join(' ')+' '+r.url,identity.gtin);
   const segments=passages.join('\n').split(/[。\n！？]/);
@@ -102,7 +105,7 @@ function factsFrom(r,identity) {
     if (hits.size>1) facts.set(f.key,{value:null,type:f.type});
     else if (hits.size===1) facts.set(f.key,{value:[...hits][0],type:f.type});
   }
-  return {group,url:r.url,title,facts,jan};
+  return {group,url:r.url,title,facts,jan,model:expectedModel};
 }
 // A manufacturer's own exact model entries are primary specification evidence.
 // For a multi-model table, use only an exact model row or the matching column;
@@ -160,6 +163,7 @@ function officialFacts(r,identity) {
 export function corroborate(results,identity,diagnostics={}) {
   if (!Array.isArray(results) || !identity.model && !identity.gtin) return null;
   const sources=results.slice(0,10).map(r=>officialFacts(r,identity)??factsFrom(r,identity)).filter(Boolean);
+  if (!identity.model && new Set(sources.map(s=>s.model).filter(Boolean)).size>1) return null;
   diagnostics.results=results.length;
   diagnostics.eligibleDomains=new Set(sources.map(s=>s.group)).size;
   diagnostics.factDomains=new Set(sources.filter(s=>s.facts.size).map(s=>s.group)).size;
@@ -168,7 +172,8 @@ export function corroborate(results,identity,diagnostics={}) {
     const matched=sources.filter(s=>s.facts.has(f.key));
     const values=new Set(matched.map(s=>s.facts.get(f.key).value));
     const official=matched.some(s=>s.official);
-    if (values.has(null) || values.size!==1 || (!official && (new Set(matched.map(s=>s.group)).size<2 || (identity.gtin && !matched.some(s=>s.jan))))) continue;
+    if (values.has(null) || values.size>1) return null;
+    if (values.size!==1 || (!official && (new Set(matched.map(s=>s.group)).size<2 || (identity.gtin && !matched.some(s=>s.jan))))) continue;
     verified.push({key:f.key,value:[...values][0],type:f.type,urls:[...new Set(matched.map(s=>s.url))].slice(0,4)});
   }
   diagnostics.matchedFacts=verified.length;

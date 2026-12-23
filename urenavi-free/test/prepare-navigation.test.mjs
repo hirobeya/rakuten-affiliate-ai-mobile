@@ -18,7 +18,7 @@ function simulate(automaticOnly, outcome) {
     approvedLink:null,itemKey:null,reintroOf:null,revision:0,channel:{},title:{},library:new Map(),
     selection:null,catalogTitle:null,fact:{},edited:{},confirmed:{},approvedText:null,persist:()=>{},
     updateProductLinks:()=>{},linkDetails:{hidden:true},showView:view=>views.push(view),
-    generateCard:async()=>{ctx.note.textContent='作成中';await pending;ctx.note.textContent=outcome?'':'根拠不足';ctx.generationOutcome=outcome?'completed':'insufficient';return outcome;},
+    generateCard:async()=>{ctx.note.textContent='作成中';await pending;ctx.note.textContent=outcome?'':'根拠不足';ctx.generationOutcome=outcome==='partial'?'partial':outcome?'completed':'insufficient';return outcome===true;},
     clearSelection:()=>{ctx.selection=null;},generationOutcome:'stopped',generationBusy:false,generationFailed:false,syncCreatePosts:()=>{}
   };
   vm.runInNewContext(handler,ctx);
@@ -38,12 +38,13 @@ test('individual product button enters prepare immediately before provider resol
     if(!outcome) assert.equal(h.ctx.note.textContent,'根拠不足');
   }
 });
-test('random selection opens prepare only on a successful generation',async()=>{
+test('random selection shows preparation immediately and keeps the selected product on failure',async()=>{
   for(const outcome of [true,false]){
     const h=simulate(true,outcome);
-    assert.deepEqual(h.views,[]);
+    assert.deepEqual(h.views,['prepare']);
     h.resolve();await h.action;
-    assert.deepEqual(h.views,outcome?['prepare']:[]);
+    assert.deepEqual(h.views,['prepare']);
+    assert.equal(h.ctx.selection.web,true);
     assert.equal(h.results[0][0],outcome);
   }
 });
@@ -75,4 +76,29 @@ test('post preparation always exposes a primary action until three posts exist',
   ctx.approvedText={plan:{posts:[1,2,3]}};
   vm.runInContext('syncCreatePosts()',ctx);
   assert.equal(control.hidden,true);
+});
+
+test('random selection returns partial review without requesting another product',async()=>{
+  const h=simulate(true,'partial');
+  h.resolve();await h.action;
+  assert.deepEqual(h.views,['prepare']);
+  assert.equal(h.results[0][0],false);
+  assert.equal(h.results[0][2],'partial');
+  assert.equal(h.ctx.selection.web,true);
+  assert.match(app,/result\.outcome!=='insufficient'/);
+});
+test('reviewed introduction remains when Threads plan is insufficient',()=>{
+  const block=source.slice(source.indexOf("      if (channel.value === 'threads' && result.plan"),source.indexOf("      generationOutcome='completed';return true;"));
+  assert.ok(block.includes("generationOutcome='partial'"));
+  assert.doesNotMatch(block,/resetCard\(|clearSelection\(|approvedText\s*=/);
+});
+test('random selection accepts a signed JAN-only web route and retains review thresholds',async()=>{
+  const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
+  const item={source:'yahoo',rating:4.4,reviews:110,code:'qualified',selection:{web:true,autoModel:false,modelKey:'jan'}};
+  const chosen=[]; let action;
+  const ctx={todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{},
+    personalCandidates:[{...item,code:'weak',rating:4.2,selection:{web:true,modelKey:'weak'}}, {...item,code:'unverified',selection:null},item],
+    randomUsed:new Set(),available:{yahoo:true},prepareProduct:async(p)=>{chosen.push(p.code);return {ok:true,outcome:'completed'};}};
+  vm.runInNewContext(block,ctx);await action();
+  assert.deepEqual(chosen,['qualified']);
 });

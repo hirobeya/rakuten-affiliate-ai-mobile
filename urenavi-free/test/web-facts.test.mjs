@@ -135,3 +135,23 @@ test('exact official model and facts survive an abbreviated manufacturer series 
   assert.ok(reviewed?.text);assert.equal(threadsPlan(input,reviewed)?.posts.length,3);
   assert.equal(corroborate([{...source,url:'https://unrelated.example.com/product/'}],id),null);
 });
+
+test('JAN-only undiscovered listings use exact labelled identity and reviewed output across categories',async()=>{
+  for(const [name,measure] of [['携帯ボトル','容量500mL。'],['携帯工具','本体重量250g。']]){
+    const gtin='4905382500765';
+    const selection=webLookup({...item,title:name,lookupJAN:gtin},env,'owner');
+    assert.ok(selection?.web);assert.equal(selection.autoModel,false);
+    const results=[result('https://maker.example.com/product','JANコード '+gtin+'。'+measure,name),
+      result('https://supplier.example.jp/product','JAN '+gtin+'。'+measure,name)];
+    const r=corroborate(results,{gtin});assert.ok(r);
+    assert.ok(r.title.includes(name));
+    const input={provider:'yahoo',channel:'threads'};
+    const copy=copyResult(input,{...r,input:'C',origin:'web',assisted:true,maker:r.urls[0],sources:r.urls});
+    assert.ok(copy?.text);assert.equal(threadsPlan(input,copy)?.posts.length,3);
+    assert.equal(corroborate([results[0],{...results[1],content:'JAN 4905382500765。JAN 4905382500772。'+measure}],{gtin}),null);
+    assert.equal(corroborate([results[0],{...results[1],content:measure}],{gtin}),null);
+  }
+});
+test('contradiction on one corroborated field blocks copy even when another field agrees',()=>{
+  assert.equal(corroborate([facts[0],{...facts[1],content:'毎分9000回反復回転。2種類のブラシ。4種類のパッド。'}],{model:'NXHT-JP'}),null);
+});
