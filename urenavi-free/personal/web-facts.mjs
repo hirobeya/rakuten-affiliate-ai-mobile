@@ -4,6 +4,13 @@ import { validGTIN } from './feed.mjs';
 import { withReservation } from './reservation.mjs';
 const listing = /^https:\/\/store\.shopping\.yahoo\.co\.jp\/[\w-]+\/[\w.-]+\.html$/u;
 const modelPattern = /(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9]{2,15}(?:-[A-Z0-9]{1,8})?(?![A-Z0-9-])/g;
+// Only explicit labels can introduce a model without a hyphen. Avoid treating
+// arbitrary marketing words, dimensions or standalone numbers as identifiers.
+const labelledModelPattern = /(?:型番|品番|型式|商品番号|モデル)\s*[:：]?\s*([A-Z0-9]{4,24})(?![A-Z0-9-])/gi;
+function modelTokens(value) {
+  const text=value.toUpperCase();
+  return [...new Set([...(text.match(modelPattern)??[]),...Array.from(text.matchAll(labelledModelPattern),m=>m[1]).filter(m=>/[A-Z]/.test(m)&&/\d/.test(m))])];
+}
 const blocked = /中古|互換|交換用|専用ケース|対応機種|ジャンク|別モデル|選べる|関連商品|別売|オプション|医療|治療|薬品/u;
 const norm = v => typeof v==='string' ? v.normalize('NFKC').trim() : '';
 const sign = (env,p) => createHmac('sha256',env.PERSONAL_GITHUB_CLIENT_SECRET).update('independent-web-v1:'+p).digest('hex');
@@ -32,8 +39,8 @@ const makers=[
 export function webLookup(product,env,owner,now=Date.now()) {
   const title=norm(product?.title);
   if (!gate(env) || !owner || product?.source!=='yahoo' || !listing.test(product.productUrl) ||
-      (product.lookupCondition && product.lookupCondition!=='new') || !title || title.length>120 || blocked.test(title)) return null;
-  const models=[...new Set(title.toUpperCase().match(modelPattern)??[])];
+      (product.lookupCondition && product.lookupCondition!=='new') || !title || title.length>300 || blocked.test(title)) return null;
+  const models=modelTokens(title);
   const gtin=validGTIN(product.lookupJAN)?product.lookupJAN:null;
   const brands=makers.filter(m=>m.re.test(title));
   const maker=brands.length===1 ? brands[0].brand : null;
@@ -64,6 +71,9 @@ const generic = [
   {key:'detach',re:/(ふた|カバー|取っ手|仕切り|トレー)を取り外せ(?:る|ます)/g,format:m=>m[1]+'を取り外せる',type:'detach'},
   {key:'visibility',re:/左右(?:どちら側)?から(?:でも)?(水量|残量|温度|充電残量)を確認(?:できる|できます)/g,format:m=>'左右から'+m[1]+'を確認できる',type:'visibility'},
   {key:'fold',re:/折りたたんで収納(?:できる|できます)/g,format:()=> '折りたたんで収納できる',type:'fold'},
+  {key:'resolution',re:/(?:画面解像度|解像度)\s*[:：]?\s*(\d{3,4})\s*[×xX]\s*(\d{3,4})(?:\s*(?:ピクセル|画素|px))?(?![\d×])/g,format:m=>'画面解像度'+m[1]+'×'+m[2],type:'display'},
+  {key:'precision',re:/(?:最小表示|計量単位)\s*[:：]?\s*(0\.\d{1,3}|[1-9]\d?)\s*g(?![a-z\d])/g,format:m=>'計量単位'+m[1]+'g',type:'precision'},
+  {key:'brightness',re:/明るさを(?:[1-9]\d?段階で)?調整(?:できる|できます)/g,format:m=>m[0].replace(/できます$/,'できる'),type:'brightness'},
   {key:'adjust',re:/(高さ|角度)を調整(?:できる|できます)/g,format:m=>m[1]+'を調整できる',type:'adjust'}
 ];
 function factsFrom(r,identity) {
@@ -80,12 +90,12 @@ function factsFrom(r,identity) {
   const labelledGTIN=identity.gtin && new RegExp('(?:JAN(?:コード)?|GTIN)\\s*[:：]?\\s*'+identity.gtin+'(?![0-9])','i');
   const labelled=labelledModel || (!identity.model && labelledGTIN?.test(content));
   if (!exact(title,primary) && !exact(r.url,primary) && !labelled) return null;
-  const modelTokens=[...new Set(title.toUpperCase().match(modelPattern)??[])];
-  if (identity.model ? modelTokens.some(m=>m!==identity.model) : modelTokens.length>1) return null;
+  const observedModels=modelTokens(title);
+  if (identity.model ? observedModels.some(m=>m!==identity.model) : observedModels.length>1) return null;
 
   const related=/替え|交換|専用|対応機種|互換|アクセサリ|付属/u;
-  const expectedModel=identity.model??modelTokens[0];
-  const foreign = segment => (segment.toUpperCase().match(modelPattern)??[]).some(m=>expectedModel ? m!==expectedModel : !identity.model) && !related.test(segment);
+  const expectedModel=identity.model??observedModels[0];
+  const foreign = segment => modelTokens(segment).some(m=>expectedModel ? m!==expectedModel : !identity.model) && !related.test(segment);
   const foreignJAN = segment => identity.gtin && [...segment.matchAll(/(?:JAN(?:コード)?|GTIN)\s*[:：]?\s*(\d{8}|\d{13})(?!\d)/gi)].map(m=>m[1]).filter(validGTIN).some(v=>v!==identity.gtin);
   // Search passages are bounded to the source heading; full-page navigation,
   // related-product lists and tables with competing models are not evidence.
@@ -102,7 +112,7 @@ function factsFrom(r,identity) {
   for (const f of generic) {
     const hits=new Set();
     for (const segment of segments) {
-      if ((segment.toUpperCase().match(modelPattern)??[]).some(m=>identity.model && m!==identity.model)) continue;
+      if (modelTokens(segment).some(m=>identity.model && m!==identity.model)) continue;
       if (/非対応|できない|できません|ではな|不可|未満|以上|以下|異な|別売|比較|最大|最小|除く|含む|含ま|電池|バッテリー|本体のみ|付属品|変更|場合|オプション|対応機種/u.test(segment) || blocked.test(segment)) continue;
       for (const m of segment.matchAll(f.re)) hits.add(f.format(m));
     }
@@ -183,7 +193,7 @@ function officialFacts(r,identity) {
       const end=lines.findIndex((l,i)=>i>0 && /^\s*#{0,6}\s*(?:仕様|製品仕様|商品仕様|消耗品|関連商品|ラインアップ|使い方|取扱説明書)\s*$/u.test(l));
       const section=lines.slice(1,end<0?undefined:end).join('\n');
       if (!section || section.length>18000 || /機種によ|モデルによ|機種別|モデル別|容量別|サイズ別|タイプ別|一部機種|一部モデル|画像は別|対象外|関連商品|別売|非対応|使用不可|使用できな|対応していな|対応しな|取り外せな|取り外し不可|一体ではな/u.test(section) ||
-          (section.toUpperCase().match(modelPattern)??[]).some(m=>m!==identity.model)) continue;
+          modelTokens(section).some(m=>m!==identity.model)) continue;
       for (const f of sharedFields) {
         const hits=new Set();
         for (const segment of section.split(/[。\n！？]/)) {
@@ -284,6 +294,12 @@ export function renderWebCopy(title,evidence) {
   }
   if (kettle && capacity) return paragraph('朝のコーヒーやお茶、何杯分のお湯を一度に用意していますか？',title+'。'+specs,'一度に用意する湯量を基準に、普段のカップの数と容量を比べたい方に。');
   if (motion && (brush || pad)) return paragraph('細いすき間と広い面、掃除する場所によって使いたい道具は違いますよね。',title+'。'+specs,'電動ブラシの動き方と付属部品の種類を重視して、掃除する場所に合う道具を探している方に。');
+  const resolution=get(/^画面解像度\d+×\d+$/);
+  if (resolution && /モニター|ディスプレイ/u.test(title)) return paragraph('外出先でも資料を見ながら作業したいとき、画面の見え方は選ぶ基準になりますよね。',title+'。'+specs,'文字や画像を扱う方に。手持ちの画面の解像度と比べて選びたい一台です。');
+  const precision=get(/^計量単位[\d.]+g$/);
+  if (precision && /スケール|はかり/u.test(title)) return paragraph('お菓子作りや料理では、材料を少しずつ足して量りたい場面がありますね。',title+'。'+specs,'レシピに合わせて、どの単位で量れるかを重視する方に。');
+  const brightness=get(/^明るさを(?:\d+段階で)?調整できる$/);
+  if (brightness && /ライト|照明/u.test(title)) return paragraph('机で読書や書き物をするとき、時間帯によって欲しい明るさは変わりますよね。',title+'。'+specs,'読書やデスク作業に合わせて明るさを選びたい方に。');
   const capability=get(/を(?:調整できる|取り外せる|確認できる)$/);
   if (capability) return paragraph('道具を毎日使うなら、使う場所や作業の手順に合う機能があるか気になりますね。', title+'。'+specs,capability+'ことを重視する方に。');
   if (has('折りたたんで収納できる')) return paragraph('使い終わった道具を出しっぱなしにせず、片付けたい。', title+'。'+specs,'使う時だけ広げ、普段は収納しておきたい方に。');
