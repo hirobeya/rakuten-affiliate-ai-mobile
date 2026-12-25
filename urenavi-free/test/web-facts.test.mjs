@@ -223,3 +223,14 @@ test('new fact types do not accept incompatible labels, conflicting values or ne
   assert.equal(corroborate([a,{...b,content:'明るさを3段階で調整できない。'}],id),null);
   assert.equal(corroborate([a,{...b,content:'型番 ZZ9999。明るさを3段階で調整できる。'}],id),null);
 });
+
+
+test('minimum display is an exact labelled scale specification without accepting ranges or contradictions',()=>{
+  const identity={model:'KF-200'};
+  const a=result('https://maker.example.com/a','最小表示 1g。','キッチンスケール KF-200');
+  const b=result('https://supplier.example.jp/b','最小目盛 | 1 g。','キッチンスケール KF-200');
+  const out=corroborate([a,b],identity);assert.ok(out);assert.equal(out.fact,'計量単位1g。');
+  for(const content of ['最小表示1g以上。','最小表示1g〜2g。','最小表示1gではない。','最小表示2g。','最小表示1gの場合。']){
+    assert.equal(corroborate([a,{...b,content}],identity),null,content);
+  }
+});
