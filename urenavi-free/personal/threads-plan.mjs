@@ -3,6 +3,12 @@ import { createHash } from 'node:crypto';
 // usage situations, not products or brands. The first two posts make no
 // assertion about the listed product, and never borrow its sales language.
 const facets = [
+  {key:'precision',match:/計量単位[\d.]+g/u,
+    morning:'料理の途中で材料を少しずつ足すとき、どのくらい入れたか分かりにくいことがありますね。レシピによって必要な計量の細かさも違います。',
+    midday:'キッチンスケールを比べるなら、計量単位と計量できる範囲を確認。普段使う容器の重さも含めて選びたいですね。'},
+  {key:'brightness',match:/明るさを(?:\d+段階で)?調整できる/u,
+    morning:'朝と夜では、机で読み書きするときに欲しい明るさも変わりますよね。普段どの時間帯に何をするか考えて照明を選びたいところです。',
+    midday:'デスクライトを比べるときは、明るさの調整方法と照らす範囲を確認。机の広さや置き場所も合わせて考えると選びやすくなります。'},
   {key:'motion',match:/毎分\d+回|反復回転|往復運動|振動/u,
     morning:'電動の掃除道具を選ぶとき、力の強さだけでなく、普段どこを掃除したいかも大事ですよね。細かい場所と広い面では、使う道具が違ってきます。',
     midday:'電動ブラシを比較するときは、動き方、使える面、交換部品の種類を確認。掃除したい場所に合わせて選ぶと、候補を絞りやすくなります。'},
