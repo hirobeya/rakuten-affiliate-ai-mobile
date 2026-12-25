@@ -234,3 +234,25 @@ test('minimum display is an exact labelled scale specification without accepting
     assert.equal(corroborate([a,{...b,content}],identity),null,content);
   }
 });
+
+
+test('search listing pages and generic shopping site headings are not product evidence or labels',()=>{
+  const id={model:'DKE-100'};
+  const a=result('https://maker.example.com/p/123','容量1L。','通販サイト 電気ケトル DKE-100');
+  const b=result('https://supplier.example.jp/p/456','容量1L。','通販サイト 電気ケトル DKE-100');
+  assert.match(corroborate([a,b],id).title,/電気ケトル/);
+  assert.doesNotMatch(corroborate([a,b],id).title,/通販サイト/);
+  const generic=[{...a,title:'通販サイト DKE-100'},{...b,title:'通販サイト DKE-100'}];
+  assert.equal(corroborate(generic,id),null);
+  for(const url of ['https://search.example.jp/dke-100','https://example.jp/search/dke-100','https://example.jp/?q=DKE-100']){
+    assert.equal(corroborate([a,{...b,url}],id),null,url);
+  }
+});
+
+
+test('previously settled search listing proof is rejected without sending again',async()=>{
+  const lookup=webLookup(item,env,'owner');let sends=0;
+  const command=async()=> 'result:'+JSON.stringify({match:{title:'通販サイト NXHT-JP',fact:'容量500mL。',urls:['https://search.example.com/nxht-jp']}});
+  const r=await searchWeb({body:{target,lookup:lookup.lookup},env,owner:'owner',command,send:async()=>{sends++;throw Error('must not send');}});
+  assert.equal(r.state,'insufficient');assert.equal(sends,0);
+});
