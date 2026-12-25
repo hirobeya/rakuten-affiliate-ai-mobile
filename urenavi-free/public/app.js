@@ -482,9 +482,8 @@ async function capabilities(path) {
   }
 }
 
-// A deliberate one-tap search. Try up to three DISTINCT product identities
-// only after a confirmed insufficient result. Never retry a request, and stop
-// on a failed/unconfirmed/quota-blocked response.
+// A deliberate one-tap search selects one product only; never retry a
+// request or switch candidates automatically after a failed result.
 const todayButton = find('personal-today');
 const todayProgress = todayButton ? element('p','','meta') : null;
 if (todayProgress) {
@@ -517,7 +516,11 @@ if (todayButton) todayButton.addEventListener('click', async () => {
     }
     // One user action selects exactly one candidate. Insufficient evidence
     // is a settled result, not permission to search another product.
-    const product=candidates[Math.floor(Math.random()*candidates.length)];
+    // Prefer an explicit model or an already verified source, but keep
+    // JAN-only lookup eligible when no stronger identity is available.
+    const identifiable=candidates.filter(p=>p.selection?.autoModel===true || p.selection?.api || p.selection?.independent || p.selection?.registered);
+    const pool=identifiable.length?identifiable:candidates;
+    const product=pool[Math.floor(Math.random()*pool.length)];
     randomUsed.add(identity(product));
     const result=await prepareProduct(product,true);
     todayProgress.textContent=result.ok?'投稿文を作成しました。':status.textContent;
