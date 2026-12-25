@@ -72,7 +72,7 @@ const generic = [
   {key:'visibility',re:/左右(?:どちら側)?から(?:でも)?(水量|残量|温度|充電残量)を確認(?:できる|できます)/g,format:m=>'左右から'+m[1]+'を確認できる',type:'visibility'},
   {key:'fold',re:/折りたたんで収納(?:できる|できます)/g,format:()=> '折りたたんで収納できる',type:'fold'},
   {key:'resolution',re:/(?:画面解像度|解像度)\s*[:：]?\s*(\d{3,4})\s*[×xX]\s*(\d{3,4})(?:\s*(?:ピクセル|画素|px))?(?![\d×])/g,format:m=>'画面解像度'+m[1]+'×'+m[2],type:'display'},
-  {key:'precision',re:/(?:最小表示|計量単位)\s*[:：]?\s*(0\.\d{1,3}|[1-9]\d?)\s*g(?![a-z\d])/g,format:m=>'計量単位'+m[1]+'g',type:'precision'},
+  {key:'precision',re:/(?:最小表示|計量単位|最小目盛)\s*(?:[:：|]\s*)?(0\.\d{1,3}|[1-9]\d?)\s*g(?![a-z\d]|\s*(?:[〜～]|以上|以下|未満|超))/g,format:m=>'計量単位'+m[1]+'g',type:'precision'},
   {key:'brightness',re:/明るさを(?:[1-9]\d?段階で)?調整(?:できる|できます)/g,format:m=>m[0].replace(/できます$/,'できる'),type:'brightness'},
   {key:'adjust',re:/(高さ|角度)を調整(?:できる|できます)/g,format:m=>m[1]+'を調整できる',type:'adjust'}
 ];
@@ -113,7 +113,11 @@ function factsFrom(r,identity) {
     const hits=new Set();
     for (const segment of segments) {
       if (modelTokens(segment).some(m=>identity.model && m!==identity.model)) continue;
-      if (/非対応|できない|できません|ではな|不可|未満|以上|以下|異な|別売|比較|最大|最小|除く|含む|含ま|電池|バッテリー|本体のみ|付属品|変更|場合|オプション|対応機種/u.test(segment) || blocked.test(segment)) continue;
+      // A labelled minimum display is an exact specification, not a
+      // lower-bound claim. Remove only the label for this field; all
+      // other range, condition, and negation checks remain mandatory.
+      const guard = f.key==='precision' ? segment.replace(/最小表示|最小目盛/g,'') : segment;
+      if (/非対応|できない|できません|ではな|不可|未満|以上|以下|異な|別売|比較|最大|最小|除く|含む|含ま|電池|バッテリー|本体のみ|付属品|変更|場合|オプション|対応機種/u.test(guard) || blocked.test(segment)) continue;
       for (const m of segment.matchAll(f.re)) hits.add(f.format(m));
     }
     if (hits.size>1) facts.set(f.key,{value:null,type:f.type});
