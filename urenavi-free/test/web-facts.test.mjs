@@ -183,3 +183,43 @@ test('old normalized capacity proof is rendered with a concrete buyer scene, nev
   assert.match(text,/職場|外出先/);assert.match(text,/600mL/);
   assert.doesNotMatch(text,/食洗機|パッキン|220g/);
 });
+
+test('labelled unhyphenated model and long listing names can enter web route without sending listing text',()=>{
+  const title='デスクライト 品番 DL1234 '+ '商品説明 '.repeat(20);
+  assert.ok(webLookup({...item,title},env,'owner')?.web);
+  assert.equal(webLookup({...item,title:'デスクライト DL1234'},env,'owner'),null);
+  assert.equal(webLookup({...item,title:'デスクライト 品番 DL1234 型番 DL5678'},env,'owner'),null);
+  assert.equal(webLookup({...item,title:'デスクライト 品番 DL1234 交換用'},env,'owner'),null);
+});
+
+test('unregistered products in three more genres reach reviewed introduction and distinct Threads posts',()=>{
+  const cases=[
+    ['DL1234','デスクライト','明るさを3段階で調整できる。','明るさ'],
+    ['KS1234','キッチンスケール','計量単位0.1g。','計量単位'],
+    ['MD-123','モバイルモニター','画面解像度1920×1080。','画面解像度']
+  ];
+  for(const [id,name,content,expected] of cases){
+    const identity={model:id};
+    const rs=[result('https://maker.example.com/a',content,name+' '+id),result('https://supplier.example.jp/b',content,name+' '+id)];
+    const r=corroborate(rs,identity);assert.ok(r,name);
+    assert.ok(r.fact.includes(expected),name);
+    const input={provider:'yahoo',channel:'threads'};
+    const copy=copyResult(input,{...r,input:'C',origin:'web',assisted:true,maker:r.urls[0],sources:r.urls});
+    assert.ok(copy?.text,name);
+    const plan=threadsPlan(input,copy);assert.equal(plan?.posts.length,3,name);
+    assert.notEqual(plan.posts[0].text,plan.posts[1].text);
+    assert.equal(plan.posts[2].text,copy.text);
+    assert.equal(corroborate([rs[0]],identity),null);
+    const wrong={...rs[1],title:name+' 型番 ZZ9999'};
+    assert.equal(corroborate([rs[0],wrong],identity),null);
+  }
+});
+
+test('new fact types do not accept incompatible labels, conflicting values or negation',()=>{
+  const id={model:'DL1234'};
+  const a=result('https://maker.example.com/a','明るさを3段階で調整できる。','デスクライト DL1234');
+  const b=result('https://supplier.example.jp/b','明るさを5段階で調整できる。','デスクライト DL1234');
+  assert.equal(corroborate([a,b],id),null);
+  assert.equal(corroborate([a,{...b,content:'明るさを3段階で調整できない。'}],id),null);
+  assert.equal(corroborate([a,{...b,content:'型番 ZZ9999。明るさを3段階で調整できる。'}],id),null);
+});
