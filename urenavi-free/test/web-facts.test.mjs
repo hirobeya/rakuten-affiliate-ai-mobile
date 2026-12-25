@@ -1,0 +1,258 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {webLookup,webAvailable,searchWeb,webCopySource,corroborate,renderWebCopy} from '../personal/web-facts.mjs';
+import {copyResult} from '../personal/copy.mjs';
+import {threadsPlan} from '../personal/threads-plan.mjs';
+const env={PERSONAL_FIXTURES:'false',URENAVI_FREE_YAHOO_TERMS_CONFIRMED:'true',PERSONAL_TAVILY_FREE_CONFIRMED:'true',PERSONAL_TAVILY_KEY:'test-key',PERSONAL_GITHUB_CLIENT_SECRET:'test-secret'};
+const target='https://store.shopping.yahoo.co.jp/test/item.html';
+const item={source:'yahoo',productUrl:target,title:'JIC スーパーソニックスクラバー NXHT-JP 電動',lookupCondition:'new',description:'NEVER SEND THIS'};
+const result=(url,content,title='スーパーソニックスクラバー NXHT-JP')=>({url,title,content});
+const facts=[result('https://maker.example.com/a','毎分8000回反復回転。2種類のブラシ。4種類のパッド。'),
+  result('https://supplier.example.jp/b','1分間に8,000回の反復回転。ブラシは2種のブラシ。4種のパッド。')];
+test('gates, identifiers and independent source corroboration',()=>{
+  assert.equal(webAvailable({...env,PERSONAL_TAVILY_FREE_CONFIRMED:'false'}),false);
+  assert.equal(webLookup({...item,title:'型番なし'},env,'owner'),null);
+  assert.equal(webLookup({...item,title:'NXHT-JP 交換用'},env,'owner'),null);
+  assert.equal(webLookup({...item,lookupCondition:'used'},env,'owner'),null);
+  const identity={model:'NXHT-JP'};
+  const r=corroborate(facts,identity); assert.ok(r); assert.match(r.fact,/毎分8000回/);
+  assert.equal(corroborate([facts[0]],identity),null);
+  assert.equal(corroborate([facts[0],{...facts[1],url:'https://shop.maker.example.com/b'}],identity),null);
+  assert.equal(corroborate([facts[0],{...facts[1],title:'別モデル NXHT-JP2'}],identity),null);
+  assert.equal(corroborate([facts[0],result('https://supplier.example.jp/b','毎分9000回反復回転。')],identity),null);
+  assert.equal(corroborate([facts[0],{...facts[1],url:'https://store.shopping.yahoo.co.jp/shop/a'}],identity),null);
+});
+test('one reserved basic search; no raw listing text; signed proof bound to owner and target',async()=>{
+  const selection=webLookup(item,env,'owner'); assert.ok(selection);
+  let calls=0;let reserved=false;
+  const body={lookup:selection.lookup,target};
+  const command=async(script)=>script.includes("redis.call('INCR'")?(reserved?'stopped':(reserved=true,'send')):1;
+  const send=async(url,init)=>{
+    calls++; assert.equal(url,'https://api.tavily.com/search'); const req=JSON.parse(init.body);
+    assert.equal(req.query,'"NXHT-JP" 商品 仕様 メーカー'); assert.equal(req.search_depth,'basic');
+    assert.equal(req.include_answer,false); assert.equal(req.auto_parameters,false);
+    assert.ok(!init.body.includes(item.description)); return Response.json({results:facts});
+  };
+  const r=await searchWeb({body,env,owner:'owner',command,send});
+  assert.equal(r.state,'completed'); assert.equal(calls,1);
+  const input={input:'C',provider:'yahoo',channel:'threads',target,webProof:r.proof};
+  const s=webCopySource(input,env,'owner'); assert.ok(s);
+  const copy=copyResult(input,s); assert.ok(copy?.text); assert.equal(copy.sources.length,2); assert.equal(threadsPlan(input,copy)?.posts.length,3);
+  assert.equal(webCopySource(input,env,'other'),null);
+  assert.equal(webCopySource({...input,target:target+'x'},env,'owner'),null);
+  assert.equal(webCopySource({...input,webProof:r.proof+'0'},env,'owner'),null);
+  assert.equal(webCopySource(input,env,'owner',Date.now()+25*60*60000),null);
+  assert.equal((await searchWeb({body,env,owner:'owner',command,send})).state,'closed'); assert.equal(calls,1);
+});
+test('other categories, capacity and weight preserve factual units',()=>{
+  const a='https://maker.example.com/a',b='https://supplier.example.jp/b';
+  for(const [id,name,content,expected] of [['BT-123','携帯ボトル','容量500mL。','容量500mL'],['MR-123','携帯工具','本体重量250g。','本体重量250g']]){
+    const rs=[result(a,content,name+' '+id),result(b,content,name+' '+id)];
+    const r=corroborate(rs,{model:id});assert.ok(r);assert.match(r.fact,new RegExp(expected));
+  }
+});
+test('public product specifications with inconsistent heading formats, high-speed terms, and accessory model references',()=>{
+  // Short factual excerpts from distinct source pages, not merchant copy.
+  const identity={model:'NXHT-JP',gtin:'4905382500765'};
+  const real=[
+    {title:'67-6860-18 スーパーソニックスクラバー電動お掃除ブラシ＆パッドセット（電池なし） NXHT-JP 【AXEL】',url:'https://axel.as-1.co.jp/asone/d/67-6860-18/',content:'型番 NXHT-JP。JANコード 4905382500765。',raw_content:'1分間に8000回の高速反復回転。2種のブラシと4種のスポンジパッド。替えパッドは専用ヘッド（NXHT-JP、HALG-JPに付属）。'},
+    {title:'スーパーソニックスクラバー | ソニックスクラバー | NXHT-JP | Joshin webショップ 通販',url:'https://joshinweb.jp/kaden/21115/4905382500765.html',content:'1分間に8,000回の高速反復回転。2種のブラシと4種のパッド。'},
+    {title:'NXHT-JP (ソニックスクラバー)｜清掃用品｜プロツール',url:'https://www.denzaido.com/page/849743/',content:'JANコード 4905382500765。1分間に8000回の高速反復回転。2種のブラシと4種のスポンジパッド。'}
+  ];
+  const r=corroborate(real,identity); assert.ok(r);
+  assert.match(r.title,/スーパーソニックスクラバー/);
+  assert.match(r.fact,/毎分8000回反復回転/);
+  assert.match(r.fact,/ブラシ2種類/);
+  assert.match(r.fact,/パッド4種類/);
+  assert.equal(corroborate([real[0],{...real[1],content:'1分間に9000回の高速反復回転。'}],identity),null);
+  assert.equal(corroborate([real[0],{...real[1],content:'品番 HALG-JP。1分間に8000回の高速反復回転。'}],identity),null);
+});
+test('bounded search passages exclude unrelated full-page product lists; diagnostics contain counts only',()=>{
+  const diagnostics={};
+  const sources=facts.map(r=>({...r,raw_content:'別モデル HT-123。毎分9000回反復回転。'}));
+  assert.ok(corroborate(sources,{model:'NXHT-JP'},diagnostics));
+  assert.deepEqual(diagnostics,{results:2,eligibleDomains:2,factDomains:2,matchedFacts:3,nameMatched:true});
+  assert.equal(corroborate(sources.map(r=>({...r,content:'品番 HT-123。毎分8000回反復回転。'})),{model:'NXHT-JP'}),null);
+});
+test('manufacturer source isolates exact model capacity in a multi-model table',()=>{
+  const identity={model:'MKR-W050',maker:'タイガー'};
+  const official={title:'真空断熱ボトル MKR-W035/W050/W060 - タイガー魔法瓶',url:'https://www.tiger-corporation.com/ja/jpn/product/vacuum-insulated-products/mkr-w/',content:'品番 | サイズ\n--- | ---\nMKR-W035 | [0.35L]\nMKR-W050 | [0.5L]\nMKR-W060 | [0.6L]'};
+  const r=corroborate([official],identity);assert.ok(r);assert.equal(r.fact,'容量500mL。');assert.equal(r.title,'タイガー 真空断熱ボトル MKR-W050');assert.equal(r.urls.length,1);
+  assert.equal(corroborate([{...official,url:'https://unrelated.example.com/a'}],identity),null);
+  assert.equal(corroborate([official],{...identity,model:'MKR-W999'}),null);
+  assert.equal(corroborate([{...official,raw_content:'MKR-W050 | 0.6L'}],identity),null);
+  assert.equal(corroborate([{...official,content:'品番 | MKR-W035 | MKR-W050 | MKR-W060\n実容量 | 0.35L | 0.5L | 0.6L'}],identity)?.fact,'容量500mL。');
+  const input={channel:'threads',provider:'yahoo'};
+  assert.ok(copyResult(input,{...r,input:'C',origin:'web',assisted:true,maker:r.urls[0],sources:r.urls}));
+});
+test('ambiguous multi-size listings cannot enter automated copy selection',()=>{
+  const ref=webLookup({...item,title:'タイガー 水筒 MKR-W050 500ml 0.5L'},env,'owner');assert.ok(ref?.autoModel);
+  assert.equal(webLookup({...item,title:'タイガー 水筒 750ml 880ml 0.75L 0.88L',lookupJAN:'4905382500765'},env,'owner'),null);
+  assert.equal(webLookup({...item,title:'タイガー 水筒 MKR-W050 0.5L 0.6L'},env,'owner'),null);
+  assert.equal(webLookup({...item,title:'タイガー 水筒',lookupJAN:'4905382500765'},env,'owner')?.autoModel,false);
+});
+test('settled independent facts are recovered without another search, including recover-only',async()=>{
+  const lookup=webLookup(item,env,'owner');
+  const body={target,lookup:lookup.lookup};
+  let saved, sends=0;
+  const command=async(script,keys,args)=>{
+    if (script.includes("redis.call('INCR'")) {
+      if (saved) return saved;
+      if (args[6]==='1') return 'stopped';
+      return 'send';
+    }
+    assert.equal(args[3].slice(0,7),'result:');
+    saved=args[3];return 1;
+  };
+  const send=async()=>{sends++;return Response.json({results:facts});};
+  assert.equal((await searchWeb({body:{...body,recoverOnly:true},env,owner:'owner',command,send})).state,'closed');
+  assert.equal(sends,0);
+  const initial=await searchWeb({body,env,owner:'owner',command,send});
+  assert.equal(initial.state,'completed');
+  for(const recovery of [body,{...body,recoverOnly:true}]) {
+    const result=await searchWeb({body:recovery,env,owner:'owner',command,send});
+    assert.equal(result.state,'completed');
+    assert.ok(webCopySource({input:'C',provider:'yahoo',channel:'threads',target,webProof:result.proof},env,'owner'));
+  }
+  assert.equal(sends,1);
+  assert.ok(!saved.includes('raw_content'));
+});
+test('official multi-model table accepts unit-bearing headers and exact model capacity/weight columns',()=>{
+  const identity={model:'SM-SF48',maker:'象印'};
+  const official={title:'ステンレスボトル SM-SF型 商品情報 象印',url:'https://www.zojirushi.co.jp/syohin/bottle/smsf/',content:'品番 | SM-SF36 | SM-SF48 | SM-SF60\n実容量（L） | 0.36 | 0.48 | 0.60\n本体質量（約kg） | 0.170 | 0.205 | 0.235'};
+  const r=corroborate([official],identity);
+  assert.ok(r);assert.match(r.fact,/容量480mL/);assert.match(r.fact,/本体重量約205g/);
+  assert.doesNotMatch(r.fact,/360mL|600mL|170g|235g/);
+  assert.ok(copyResult({provider:'yahoo',channel:'threads'},{...r,input:'C',origin:'web',assisted:true,maker:r.urls[0],sources:r.urls}));
+  assert.equal(corroborate([{...official,content:'品番 | SM-SF36 | SM-SF48 | SM-SF60\n実容量（L） | 0.36 | 0.60'}],identity),null);
+});
+test('exact official model and facts survive an abbreviated manufacturer series page title',()=>{
+  const id={model:'MMZ-W035',maker:'タイガー'};
+  const source={title:'MMZ-W035 / W050 / W060 | タイガー魔法瓶',url:'https://www.tiger-corporation.com/ja/jpn/product/vacuum-insulated-products/mmz-w/',content:'品番 | サイズ\nMMZ-W035 | 0.35L\nMMZ-W050 | 0.5L'};
+  const out=corroborate([source],id);assert.ok(out);assert.equal(out.title,'タイガー ボトル MMZ-W035');assert.equal(out.fact,'容量350mL。');
+  const input={provider:'yahoo',channel:'threads'};
+  const reviewed=copyResult(input,{...out,input:'C',origin:'web',assisted:true,maker:out.urls[0],sources:out.urls});
+  assert.ok(reviewed?.text);assert.equal(threadsPlan(input,reviewed)?.posts.length,3);
+  assert.equal(corroborate([{...source,url:'https://unrelated.example.com/product/'}],id),null);
+});
+
+test('JAN-only undiscovered listings use exact labelled identity and reviewed output across categories',async()=>{
+  for(const [name,measure] of [['携帯ボトル','容量500mL。'],['携帯工具','本体重量250g。']]){
+    const gtin='4905382500765';
+    const selection=webLookup({...item,title:name,lookupJAN:gtin},env,'owner');
+    assert.ok(selection?.web);assert.equal(selection.autoModel,false);
+    const results=[result('https://maker.example.com/product','JANコード '+gtin+'。'+measure,name),
+      result('https://supplier.example.jp/product','JAN '+gtin+'。'+measure,name)];
+    const r=corroborate(results,{gtin});assert.ok(r);
+    assert.ok(r.title.includes(name));
+    const input={provider:'yahoo',channel:'threads'};
+    const copy=copyResult(input,{...r,input:'C',origin:'web',assisted:true,maker:r.urls[0],sources:r.urls});
+    assert.ok(copy?.text);assert.equal(threadsPlan(input,copy)?.posts.length,3);
+    assert.equal(corroborate([results[0],{...results[1],content:'JAN 4905382500765。JAN 4905382500772。'+measure}],{gtin}),null);
+    assert.equal(corroborate([results[0],{...results[1],content:measure}],{gtin}),null);
+  }
+});
+test('contradiction on one corroborated field blocks copy even when another field agrees',()=>{
+  assert.equal(corroborate([facts[0],{...facts[1],content:'毎分9000回反復回転。2種類のブラシ。4種類のパッド。'}],{model:'NXHT-JP'}),null);
+});
+
+test('manufacturer series features and exact variant weight are combined into useful buyer copy',()=>{
+  const identity={model:'MMZ-W060',maker:'タイガー'};
+  const src={url:'https://www.tiger-corporation.com/ja/jpn/product/vacuum-insulated-products/mmz-w/',title:'真空断熱ボトル MMZ-W035/W050/W060 - タイガー魔法瓶',
+    content:'品番 | サイズ\nMMZ-W035 | 0.35L\nMMZ-W060 | 0.6L',
+    raw_content:'特長\nパッキンとせんが一体化。せん・本体とも食器洗い乾燥機に対応。\n仕様\n品番 | MMZ-W035 | MMZ-W050 | MMZ-W060\n容量 | 0.35L | 0.5L | 0.6L\n質量 (約) | 0.14kg | 0.19kg | 0.22kg'};
+  const r=corroborate([src],identity);assert.ok(r);
+  assert.match(r.fact,/容量600mL/);assert.match(r.fact,/本体重量約220g/);
+  assert.match(r.fact,/せんと本体が食洗機対応/);assert.match(r.fact,/せんとパッキンが一体/);
+  assert.doesNotMatch(r.fact,/350mL|500mL|140g|190g/);
+  assert.match(r.text,/帰って/);assert.match(r.text,/通勤・通学/);assert.match(r.text,/パッキンを外さず/);
+  const input={provider:'yahoo',channel:'threads'};
+  const copy=copyResult(input,{...r,input:'C',origin:'web',assisted:true, sources:r.urls});
+  assert.ok(copy?.text);const plan=threadsPlan(input,copy);assert.equal(plan?.posts.length,3);
+  assert.match(plan.posts[0].text,/洗い物|片付け/);
+  assert.equal(plan.posts[2].text,copy.text);
+  const other=corroborate([{...src,raw_content:src.raw_content.replace('特長','関連商品')}],identity);
+  assert.doesNotMatch(other.fact,/食洗機|パッキン/);
+  const variant=corroborate([{...src,raw_content:src.raw_content.replace('パッキンとせんが一体化','MMZ-W035のみパッキンとせんが一体化')}],identity);
+  assert.doesNotMatch(variant.fact,/食洗機|パッキン/);
+  const negated=corroborate([{...src,raw_content:src.raw_content.replace('食器洗い乾燥機に対応','食器洗い乾燥機に対応していない')}],identity);
+  assert.doesNotMatch(negated.fact,/食洗機|パッキン/);
+});
+test('old normalized capacity proof is rendered with a concrete buyer scene, never invented specifications',()=>{
+  const text=renderWebCopy('タイガー 真空断熱ボトル MMZ-W060','容量600mL。');
+  assert.match(text,/職場|外出先/);assert.match(text,/600mL/);
+  assert.doesNotMatch(text,/食洗機|パッキン|220g/);
+});
+
+test('labelled unhyphenated model and long listing names can enter web route without sending listing text',()=>{
+  const title='デスクライト 品番 DL1234 '+ '商品説明 '.repeat(20);
+  assert.ok(webLookup({...item,title},env,'owner')?.web);
+  assert.equal(webLookup({...item,title:'デスクライト DL1234'},env,'owner'),null);
+  assert.equal(webLookup({...item,title:'デスクライト 品番 DL1234 型番 DL5678'},env,'owner'),null);
+  assert.equal(webLookup({...item,title:'デスクライト 品番 DL1234 交換用'},env,'owner'),null);
+});
+
+test('unregistered products in three more genres reach reviewed introduction and distinct Threads posts',()=>{
+  const cases=[
+    ['DL1234','デスクライト','明るさを3段階で調整できる。','明るさ'],
+    ['KS1234','キッチンスケール','計量単位0.1g。','計量単位'],
+    ['MD-123','モバイルモニター','画面解像度1920×1080。','画面解像度']
+  ];
+  for(const [id,name,content,expected] of cases){
+    const identity={model:id};
+    const rs=[result('https://maker.example.com/a',content,name+' '+id),result('https://supplier.example.jp/b',content,name+' '+id)];
+    const r=corroborate(rs,identity);assert.ok(r,name);
+    assert.ok(r.fact.includes(expected),name);
+    const input={provider:'yahoo',channel:'threads'};
+    const copy=copyResult(input,{...r,input:'C',origin:'web',assisted:true,maker:r.urls[0],sources:r.urls});
+    assert.ok(copy?.text,name);
+    const plan=threadsPlan(input,copy);assert.equal(plan?.posts.length,3,name);
+    assert.notEqual(plan.posts[0].text,plan.posts[1].text);
+    assert.equal(plan.posts[2].text,copy.text);
+    assert.equal(corroborate([rs[0]],identity),null);
+    const wrong={...rs[1],title:name+' 型番 ZZ9999'};
+    assert.equal(corroborate([rs[0],wrong],identity),null);
+  }
+});
+
+test('new fact types do not accept incompatible labels, conflicting values or negation',()=>{
+  const id={model:'DL1234'};
+  const a=result('https://maker.example.com/a','明るさを3段階で調整できる。','デスクライト DL1234');
+  const b=result('https://supplier.example.jp/b','明るさを5段階で調整できる。','デスクライト DL1234');
+  assert.equal(corroborate([a,b],id),null);
+  assert.equal(corroborate([a,{...b,content:'明るさを3段階で調整できない。'}],id),null);
+  assert.equal(corroborate([a,{...b,content:'型番 ZZ9999。明るさを3段階で調整できる。'}],id),null);
+});
+
+
+test('minimum display is an exact labelled scale specification without accepting ranges or contradictions',()=>{
+  const identity={model:'KF-200'};
+  const a=result('https://maker.example.com/a','最小表示 1g。','キッチンスケール KF-200');
+  const b=result('https://supplier.example.jp/b','最小目盛 | 1 g。','キッチンスケール KF-200');
+  const out=corroborate([a,b],identity);assert.ok(out);assert.equal(out.fact,'計量単位1g。');
+  for(const content of ['最小表示1g以上。','最小表示1g〜2g。','最小表示1gではない。','最小表示2g。','最小表示1gの場合。']){
+    assert.equal(corroborate([a,{...b,content}],identity),null,content);
+  }
+});
+
+
+test('search listing pages and generic shopping site headings are not product evidence or labels',()=>{
+  const id={model:'DKE-100'};
+  const a=result('https://maker.example.com/p/123','容量1L。','通販サイト 電気ケトル DKE-100');
+  const b=result('https://supplier.example.jp/p/456','容量1L。','通販サイト 電気ケトル DKE-100');
+  assert.match(corroborate([a,b],id).title,/電気ケトル/);
+  assert.doesNotMatch(corroborate([a,b],id).title,/通販サイト/);
+  const generic=[{...a,title:'通販サイト DKE-100'},{...b,title:'通販サイト DKE-100'}];
+  assert.equal(corroborate(generic,id),null);
+  for(const url of ['https://search.example.jp/dke-100','https://example.jp/search/dke-100','https://example.jp/?q=DKE-100']){
+    assert.equal(corroborate([a,{...b,url}],id),null,url);
+  }
+});
+
+
+test('previously settled search listing proof is rejected without sending again',async()=>{
+  const lookup=webLookup(item,env,'owner');let sends=0;
+  const command=async()=> 'result:'+JSON.stringify({match:{title:'通販サイト NXHT-JP',fact:'容量500mL。',urls:['https://search.example.com/nxht-jp']}});
+  const r=await searchWeb({body:{target,lookup:lookup.lookup},env,owner:'owner',command,send:async()=>{sends++;throw Error('must not send');}});
+  assert.equal(r.state,'insufficient');assert.equal(sends,0);
+});

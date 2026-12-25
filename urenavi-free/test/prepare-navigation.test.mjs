@@ -1,0 +1,193 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+
+const source=readFileSync(new URL('../public/personal.js',import.meta.url),'utf8');
+const handler=source.slice(source.indexOf("  addEventListener('urenavi-personal-select'"),source.indexOf('  async function restoreDaily()'));
+const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+
+function simulate(automaticOnly, outcome) {
+  const views=[], results=[];
+  let listener, resolve;
+  const pending=new Promise(r=>resolve=r);
+  const ctx={
+    addEventListener:(name,fn)=>{assert.equal(name,'urenavi-personal-select');listener=fn;},
+    pendingBlocksChanges:()=>false, section:{hidden:false}, note:{textContent:''}, selectedSource:'',
+    linkSource:{},yahooHelp:{},productUrl:{},affiliateUrl:{},setCopyFixture:()=>{},info:{fixture:false},
+    approvedLink:null,itemKey:null,reintroOf:null,revision:0,channel:{},title:{},library:new Map(),
+    selection:null,catalogTitle:null,fact:{},edited:{},confirmed:{},approvedText:null,persist:()=>{},
+    updateProductLinks:()=>{},linkDetails:{hidden:true},showView:view=>views.push(view),
+    generateCard:async()=>{ctx.note.textContent='作成中';await pending;ctx.note.textContent=outcome?'':'根拠不足';ctx.generationOutcome=outcome==='partial'?'partial':outcome?'completed':'insufficient';return outcome===true;},
+    clearSelection:()=>{ctx.selection=null;},generationOutcome:'stopped',generationBusy:false,generationFailed:false,syncCreatePosts:()=>{}
+  };
+  vm.runInNewContext(handler,ctx);
+  const action=listener({detail:{source:'yahoo',title:'商品 A',productUrl:'https://example.test/a',selection:{web:true},automaticOnly,finish:(...args)=>results.push(args)}});
+  return {views,results,ctx,resolve,action};
+}
+test('individual product button enters prepare immediately before provider resolves',async()=>{
+  assert.match(app,/button\('投稿準備', \(\) => prepareProduct\(product\)\)/);
+  for(const outcome of [true,false]){
+    const h=simulate(false,outcome);
+    assert.deepEqual(h.views,['prepare']);
+    assert.equal(h.ctx.title.value,'商品 A');
+    assert.equal(h.ctx.note.textContent,'作成中');
+    h.resolve();await h.action;
+    assert.deepEqual(h.views,['prepare']);
+    assert.equal(h.results[0][0],outcome);
+    if(!outcome) assert.equal(h.ctx.note.textContent,'根拠不足');
+  }
+});
+test('random selection shows preparation immediately and keeps the selected product on failure',async()=>{
+  for(const outcome of [true,false]){
+    const h=simulate(true,outcome);
+    assert.deepEqual(h.views,['prepare']);
+    h.resolve();await h.action;
+    assert.deepEqual(h.views,['prepare']);
+    assert.equal(h.ctx.selection.web,true);
+    assert.equal(h.results[0][0],outcome);
+  }
+});
+
+test('post preparation always exposes a primary action until three posts exist',async()=>{
+  const body=source.slice(source.indexOf('  let generationBusy=false;'),source.indexOf('  function restorePostControls()'));
+  let action, tap=0, currentRuns=0;
+  let control;
+  const ctx={button:(label,fn)=>(action=fn,control={textContent:label}),form:{prepend:()=>{}},
+    note:{},daily:{},approvedText:null,selectedSource:'yahoo',channel:{value:'threads'},library:new Map(),
+    productUrl:{value:'https://example.test/a'},selection:null,pendingBlocksChanges:()=>false,
+    find:()=>({disabled:false,click:()=>tap++}),showView:()=>{},generateCard:async()=>currentRuns++};
+  vm.createContext(ctx);
+  vm.runInContext(body,ctx);
+  assert.equal(control.hidden,false);
+  assert.equal(control.textContent,'別の商品でThreads投稿文を作成');
+  await action();
+  assert.equal(tap,1);
+  ctx.selection={web:true};
+  vm.runInContext('syncCreatePosts()',ctx);
+  assert.equal(control.textContent,'Threads投稿文を作成');
+  await action();
+  assert.equal(currentRuns,1);
+  vm.runInContext('generationBusy=true; syncCreatePosts()',ctx);
+  assert.equal(control.disabled,true);
+  await action();assert.equal(currentRuns,1);
+  vm.runInContext('generationBusy=false; generationFailed=true; syncCreatePosts()',ctx);
+  await action();assert.equal(tap,2);
+  ctx.approvedText={plan:{posts:[1,2,3]}};
+  vm.runInContext('syncCreatePosts()',ctx);
+  assert.equal(control.hidden,true);
+});
+
+test('random selection returns partial review without requesting another product',async()=>{
+  const h=simulate(true,'partial');
+  h.resolve();await h.action;
+  assert.deepEqual(h.views,['prepare']);
+  assert.equal(h.results[0][0],false);
+  assert.equal(h.results[0][2],'partial');
+  assert.equal(h.ctx.selection.web,true);
+  assert.doesNotMatch(app,/for\(let attempt=/);
+});
+test('reviewed introduction remains when Threads plan is insufficient',()=>{
+  const block=source.slice(source.indexOf("      if (channel.value === 'threads' && result.plan"),source.indexOf("      generationOutcome='completed';return true;"));
+  assert.ok(block.includes("generationOutcome='partial'"));
+  assert.doesNotMatch(block,/resetCard\(|clearSelection\(|approvedText\s*=/);
+});
+test('random selection accepts a signed JAN-only web route and retains review thresholds',async()=>{
+  const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
+  const item={source:'yahoo',rating:4.4,reviews:110,code:'qualified',receivedAt:Date.now(),selection:{web:true,autoModel:false,modelKey:'jan'}};
+  const chosen=[]; let action;
+  const ctx={todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{},
+    personalCandidates:[{...item,code:'weak',rating:4.2,selection:{web:true,modelKey:'weak'}}, {...item,code:'unverified',selection:null},{...item,code:'expired',receivedAt:Date.now()-16*60000,selection:{web:true,modelKey:'expired'}},item],
+    randomUsed:new Set(),available:{yahoo:true},prepareProduct:async(p)=>{chosen.push(p.code);return {ok:true,outcome:'completed'};}};
+  vm.runInNewContext(block,ctx);await action();
+  assert.deepEqual(chosen,['qualified']);
+});
+
+test('web-derived Threads drafts offer confirmation on all slots without storing text or a link',()=>{
+  const block=source.slice(source.indexOf('  function syncDaily()'),source.indexOf('  async function copyDaily('));
+  const nodes=(tag,text)=>({tag,textContent:text,children:[],style:{},dataset:{},hidden:false,
+    append(...children){this.children.push(...children);},replaceChildren(){this.children=[];}});
+  const posts=['morning','midday','evening'].map(slot=>({slot,text:'draft '+slot}));
+  const calls=[], approval={key:'a'.repeat(64),value:'PR',plan:{posts},input:'{}',original:'intro'};
+  const ctx={approvedText:approval,channel:{value:'threads'}, selection:{web:true},daily:nodes('section'),
+    card:nodes('div'),editorialTarget:'https://example.test/product',section:{hidden:false},document:{hidden:false},
+    info:{fixture:false,approvedMedium:'instagram'},dailyDraft:{save:()=>true},syncResume:()=>{},
+    note:{},restorePostControls:()=>{},element:nodes,button:(label,fn)=>({...nodes('button',label),fn}),
+    dailyHistory:{list:()=>[],date:()=>'2026-12-24',confirm:(...args)=>{calls.push(args);return true;}},
+    renderDailyHistory:()=>{},approvedLink:null,officialProduct:{hidden:false},linkState:nodes('p'),
+    direct:nodes('details'),yahooHelp:nodes('a'),makerEvidence:nodes('details')};
+  vm.createContext(ctx);vm.runInContext(block+'\nsyncDaily()',ctx);
+  const rows=ctx.daily.children.filter(n=>n.tag==='div');
+  assert.equal(rows.length,3);
+  for(const row of rows){
+    const confirm=row.children.find(n=>n.textContent==='投稿済みにする');
+    assert.ok(confirm);confirm.fn();
+  }
+  assert.equal(calls.length,3);
+  assert.ok(calls.every(c=>c[2]===undefined && c[3].metadataOnly===true));
+  assert.equal(rows[2].children.find(n=>n.dataset?.dailyLink!==undefined).hidden,true);
+  assert.ok(rows[2].children.some(n=>n.children?.includes(ctx.linkState)));
+});
+
+test('automatic discovery varies genres and remembers only static search topics across reload',()=>{
+  const block=app.slice(app.indexOf('const discoveryKeywords'),app.indexOf('const available ='));
+  const memory=new Map();
+  const ctx={localStorage:{getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v)}};
+  vm.createContext(ctx);vm.runInContext(block,ctx);
+  const first=vm.runInContext('nextDiscoveryTopic()',ctx);
+  const second=vm.runInContext('nextDiscoveryTopic()',ctx);
+  assert.notEqual(first,second);
+  const reload={localStorage:ctx.localStorage};
+  vm.createContext(reload);vm.runInContext(block,reload);
+  const third=vm.runInContext('nextDiscoveryTopic()',reload);
+  assert.notEqual(third,first);assert.notEqual(third,second);
+  for(let i=0;i<7;i++) assert.ok(vm.runInContext('nextDiscoveryTopic()',reload));
+  assert.equal(vm.runInContext('nextDiscoveryTopic()',reload),null);
+  assert.equal(JSON.parse([...memory.values()][0]).topics.length,10);
+});
+
+test('one random action selects exactly one unregistered candidate even on insufficient evidence',async()=>{
+  const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
+  let action;const chosen=[];
+  const item=id=>({source:'yahoo',rating:4.5,reviews:101,code:id,receivedAt:Date.now(),selection:{web:true,modelKey:id}});
+  const ctx={todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{textContent:'根拠不足'},
+    personalCandidates:[item('unregistered-a'),item('unregistered-b')],randomUsed:new Set(),available:{yahoo:true},
+    prepareProduct:async(p)=>{chosen.push(p.code);return {ok:false,outcome:'insufficient'};}};
+  vm.runInNewContext(block,ctx);await action();
+  assert.equal(chosen.length,1);
+  assert.equal(ctx.todayProgress.textContent,'根拠不足');
+  await action();assert.equal(chosen.length,2);assert.notEqual(chosen[0],chosen[1]);
+});
+
+test('introduction copy uses the reviewed text and preserves PR, rejects mismatched copy',async()=>{
+  const body=source.slice(source.indexOf('  async function copyReviewed('),source.indexOf('  let approvedLink = null;'));
+  const copied=[];
+  const input={target:'https://example.test/a',channel:'threads'};
+  const approval={key:'review',value:'PR\n\n紹介文\n\n▼Yahoo!ショッピングで見る',original:'紹介文',input:JSON.stringify(input)};
+  let response={status:200,text:approval.value};
+  const ctx={approvedText:approval,section:{hidden:false},document:{body:{dataset:{personalView:'prepare'}}},
+    editorialTarget:input.target,revision:1,productUrl:{value:input.target},channel:{value:'threads'},note:{},direct:{hidden:true},
+    request:async()=>response,navigator:{clipboard:{writeText:async text=>copied.push(text)}}};
+  vm.createContext(ctx);vm.runInContext(body,ctx);
+  await vm.runInContext('copyReviewed(false,false,true)',ctx);
+  assert.deepEqual(copied,['PR\n\n紹介文']);
+  response={status:200,text:'PR\n\n別商品'};
+  await vm.runInContext('copyReviewed(false,false,true)',ctx);
+  assert.equal(copied.length,1);
+  ctx.approvedText={...approval,original:'別商品'};
+  response={status:200,text:approval.value};
+  await vm.runInContext('copyReviewed(false,false,true)',ctx);
+  assert.equal(copied.length,1);
+});
+
+
+test('automatic selection prefers explicit model while retaining JAN-only fallback',async()=>{
+  const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
+  let action;const chosen=[];
+  const item=(id,autoModel)=>({source:'yahoo',rating:4.5,reviews:101,code:id,receivedAt:Date.now(),selection:{web:true,autoModel,modelKey:id}});
+  const ctx={todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{textContent:'根拠不足'},
+    personalCandidates:[item('jan',false),item('model',true)],randomUsed:new Set(),available:{yahoo:true},
+    prepareProduct:async(p)=>{chosen.push(p.code);return {ok:false,outcome:'insufficient'};}};
+  vm.runInNewContext(block,ctx);await action();assert.deepEqual(chosen,['model']);
+  await action();assert.deepEqual(chosen,['model','jan']);
+});
