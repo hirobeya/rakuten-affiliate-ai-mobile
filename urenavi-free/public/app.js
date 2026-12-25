@@ -515,15 +515,12 @@ if (todayButton) todayButton.addEventListener('click', async () => {
       todayProgress.textContent='条件を満たす商品がありません。別のキーワードで探せます。';
       return;
     }
-    for(let attempt=0;attempt<3 && candidates.length;attempt++) {
-      const product=candidates[Math.floor(Math.random()*candidates.length)];
-      randomUsed.add(identity(product));
-      const result=await prepareProduct(product,true);
-      if (result.ok || result.outcome!=='insufficient') {todayProgress.textContent=result.ok?'投稿文を作成しました。':status.textContent;return;}
-      candidates=eligible();
-    }
-    status.textContent='確認できた商品仕様が不足しているため、今回は投稿文を作成できませんでした。通信の再試行は行っていません。';
-    todayProgress.textContent=status.textContent;
+    // One user action selects exactly one candidate. Insufficient evidence
+    // is a settled result, not permission to search another product.
+    const product=candidates[Math.floor(Math.random()*candidates.length)];
+    randomUsed.add(identity(product));
+    const result=await prepareProduct(product,true);
+    todayProgress.textContent=result.ok?'投稿文を作成しました。':status.textContent;
   } finally {todayButton.disabled=!available.yahoo;}
 });
 Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([rakuten, yahoo]) => {
