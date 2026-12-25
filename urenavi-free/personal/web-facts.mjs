@@ -53,7 +53,7 @@ export function webLookup(product,env,owner,now=Date.now()) {
 function hostGroup(url) {
   try {
     const u=new URL(url);
-    if (u.protocol!=='https:' || u.username || u.password || u.port || u.hostname.match(/(?:^|\.)(?:yahoo\.co\.jp|rakuten\.co\.jp|amazon\.co\.jp|amazon\.com|mercari\.com|youtube\.com|x\.com|facebook\.com)$/)) return null;
+    if (u.protocol!=='https:' || u.username || u.password || u.port || /^search\./i.test(u.hostname) || /\/(?:search|search-results|results)(?:\/|$)/i.test(u.pathname) || [...u.searchParams.keys()].some(k=>/^(?:q|query|keyword|search)$/i.test(k)) || u.hostname.match(/(?:^|\.)(?:yahoo\.co\.jp|rakuten\.co\.jp|amazon\.co\.jp|amazon\.com|mercari\.com|youtube\.com|x\.com|facebook\.com)$/)) return null;
     const parts=u.hostname.split('.');
     if (parts.length<2 || !/^[a-z]{2,}$/.test(parts.at(-1))) return null;
     return parts.slice(/\.(?:co|ne|or|ac)\.jp$/.test(u.hostname)?-3:-2).join('.');
@@ -237,7 +237,10 @@ export function corroborate(results,identity,diagnostics={}) {
   // Names may occur before or after the identifier and alongside vendor
   // prefixes; find a shared Japanese label from independently matched pages.
   const supporting=sources.filter(s=>verified.some(f=>f.urls.includes(s.url)));
-  const headings=supporting.map(s=>({group:s.group,words:s.title.replaceAll(id,' ').match(/[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}ー・＆&]{3,65}/gu)??[]}));
+  // Strip site/navigation boilerplate before looking for a common label.
+  // A substring such as 通販サイト is not a product identity.
+  const cleanHeading = value => value.replaceAll(id,' ').replace(/通販サイト|オンラインショップ|ショッピングサイト|公式サイト|販売サイト|価格比較|最安価格|検索結果|商品一覧|商品情報|製品情報|通販|ショップ|サイト|オンライン|ショッピング|最安値|価格|購入ページ|販売ページ|公式ストア|ストア/g,' ');
+  const headings=supporting.map(s=>({group:s.group,words:cleanHeading(s.title).match(/[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}ー・＆&]{3,65}/gu)??[]}));
   const candidates=new Set();
   for (const h of headings) for (const word of h.words) {
     for (let size=Math.min(word.length,55);size>=5;size--) for(let i=0;i+size<=word.length;i++){
@@ -245,7 +248,7 @@ export function corroborate(results,identity,diagnostics={}) {
       if (headings.some(other=>other.group!==h.group&&other.words.some(w=>w.includes(part)))) candidates.add(part);
     }
   }
-  const fallback=supporting.map(s=>s.title.split(id)[0].trim()).filter(s=>s.length>=3 && s.length<=65);
+  const fallback=supporting.map(s=>cleanHeading(s.title.split(id)[0]).trim()).filter(s=>s.length>=3 && s.length<=65 && /[\p{Script=Han}\p{Script=Katakana}]/u.test(s));
   const authoritative=supporting.filter(s=>s.official);
   const officialName=authoritative.map(s=>s.title.match(/真空断熱ボトル|ステンレスボトル|ステンレスマグ|ステンレスクールボトル|マグボトル|電気ケトル|電気ポット|水筒|タンブラー/u)?.[0]).find(Boolean)
     ?? authoritative.map(s=>{
@@ -313,6 +316,12 @@ export function renderWebCopy(title,evidence) {
   if (motion || brush || pad) return paragraph('道具を選ぶ前に、普段どの場所で使うのか考えてみたいですね。',title+'。'+specs,'作業する場所に合わせ、動き方や部品を基準に道具を選びたい方に。');
   return null;
 }
+// Apply the same source and naming restrictions when reading an older
+// settled reservation or signed proof. Never resend to repair it.
+function acceptableWebResult(value) {
+  return typeof value?.title==='string' && !/通販サイト|オンラインショップ|ショッピングサイト|検索結果|価格比較|商品一覧/u.test(value.title) &&
+    Array.isArray(value.urls) && value.urls.length>0 && value.urls.every(url=>hostGroup(url));
+}
 export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now()}) {
   const {target,lookup,recoverOnly=false}=body;
   const p=open(env,lookup,owner,target,'lookup',now);
@@ -333,13 +342,13 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
       return {match:corroborate(data.results,p,diagnostics),diagnostics};
     }});
   if (result.state!=='completed') return {state:result.state};
-  if (!result.result?.match) return {state:'insufficient',diagnostics:result.result?.diagnostics};
+  if (!acceptableWebResult(result.result?.match)) return {state:'insufficient',diagnostics:result.result?.diagnostics};
   return {state:'completed',proof:seal(env,{kind:'facts',owner,target,until:now+24*60*60000,...result.result.match})};
 }
 export function webCopySource(body,env,owner,now=Date.now()) {
   if (body.input!=='C' || body.provider!=='yahoo' || !['threads','instagram'].includes(body.channel) ||
       Object.keys(body).some(k=>!['input','provider','target','channel','webProof','edited','action','reviewKey'].includes(k))) return null;
   const p=open(env,body.webProof,owner,body.target,'facts',now);
-  const text=p && renderWebCopy(p.title,p.fact);
+  const text=acceptableWebResult(p) && renderWebCopy(p.title,p.fact);
   return text?{input:'C',origin:'web',provider:'yahoo',target:body.target,title:p.title,fact:p.fact,text,maker:p.urls[0],sources:p.urls,assisted:true}:null;
 }
