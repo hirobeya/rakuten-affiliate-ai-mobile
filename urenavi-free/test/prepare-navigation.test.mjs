@@ -85,7 +85,7 @@ test('random selection returns partial review without requesting another product
   assert.equal(h.results[0][0],false);
   assert.equal(h.results[0][2],'partial');
   assert.equal(h.ctx.selection.web,true);
-  assert.match(app,/result\.outcome!=='insufficient'/);
+  assert.doesNotMatch(app,/for\(let attempt=/);
 });
 test('reviewed introduction remains when Threads plan is insufficient',()=>{
   const block=source.slice(source.indexOf("      if (channel.value === 'threads' && result.plan"),source.indexOf("      generationOutcome='completed';return true;"));
@@ -144,4 +144,38 @@ test('automatic discovery varies genres and remembers only static search topics 
   for(let i=0;i<7;i++) assert.ok(vm.runInContext('nextDiscoveryTopic()',reload));
   assert.equal(vm.runInContext('nextDiscoveryTopic()',reload),null);
   assert.equal(JSON.parse([...memory.values()][0]).topics.length,10);
+});
+
+test('one random action selects exactly one unregistered candidate even on insufficient evidence',async()=>{
+  const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
+  let action;const chosen=[];
+  const item=id=>({source:'yahoo',rating:4.5,reviews:101,code:id,receivedAt:Date.now(),selection:{web:true,modelKey:id}});
+  const ctx={todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{textContent:'根拠不足'},
+    personalCandidates:[item('unregistered-a'),item('unregistered-b')],randomUsed:new Set(),available:{yahoo:true},
+    prepareProduct:async(p)=>{chosen.push(p.code);return {ok:false,outcome:'insufficient'};}};
+  vm.runInNewContext(block,ctx);await action();
+  assert.equal(chosen.length,1);
+  assert.equal(ctx.todayProgress.textContent,'根拠不足');
+  await action();assert.equal(chosen.length,2);assert.notEqual(chosen[0],chosen[1]);
+});
+
+test('introduction copy uses the reviewed text and preserves PR, rejects mismatched copy',async()=>{
+  const body=source.slice(source.indexOf('  async function copyReviewed('),source.indexOf('  let approvedLink = null;'));
+  const copied=[];
+  const input={target:'https://example.test/a',channel:'threads'};
+  const approval={key:'review',value:'PR\n\n紹介文\n\n▼Yahoo!ショッピングで見る',original:'紹介文',input:JSON.stringify(input)};
+  let response={status:200,text:approval.value};
+  const ctx={approvedText:approval,section:{hidden:false},document:{body:{dataset:{personalView:'prepare'}}},
+    editorialTarget:input.target,revision:1,productUrl:{value:input.target},channel:{value:'threads'},note:{},direct:{hidden:true},
+    request:async()=>response,navigator:{clipboard:{writeText:async text=>copied.push(text)}}};
+  vm.createContext(ctx);vm.runInContext(body,ctx);
+  await vm.runInContext('copyReviewed(false,false,true)',ctx);
+  assert.deepEqual(copied,['PR\n\n紹介文']);
+  response={status:200,text:'PR\n\n別商品'};
+  await vm.runInContext('copyReviewed(false,false,true)',ctx);
+  assert.equal(copied.length,1);
+  ctx.approvedText={...approval,original:'別商品'};
+  response={status:200,text:approval.value};
+  await vm.runInContext('copyReviewed(false,false,true)',ctx);
+  assert.equal(copied.length,1);
 });
