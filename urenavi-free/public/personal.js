@@ -256,7 +256,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     if (approvedText?.original) {
       const description = element('p',approvedText.original);
       description.style.whiteSpace='pre-wrap';
-      daily.append(element('h3','商品紹介文'),description);
+      daily.append(element('h3','商品紹介文'),description,button('商品紹介文をコピー（PR付き）',()=>copyReviewed(false,false,true)));
     }
     daily.append(element('h3', '今日のThreads投稿（3本）'),
       element('p', '朝・昼は商品を宣伝しない投稿。夜はPRと公式リンクで紹介します。投稿前に内容を確認し、必要ならThreadsで編集してください。広告にあたる内容を追加する際はPR表記を付けてください。', 'meta'));
@@ -527,7 +527,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       note.textContent = '審査結果を確認できません。';
     }
   }
-  async function copyReviewed(withLink = false, toThreads = false) {
+  async function copyReviewed(withLink = false, toThreads = false, introductionOnly = false) {
+    if (introductionOnly && (withLink || toThreads || !approvedText?.original || section.hidden || document.body.dataset.personalView !== 'prepare')) return;
     if (toThreads && (compose.disabled || transfer.hidden || withLink)) return;
     const link = withLink === true ? approvedLink : null;
     if (withLink === true && (!link || !editorialTarget || info.approvedMedium !== channel.value)) return;
@@ -543,6 +544,13 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       if (result.status !== 200 || result.text !== approval.value || reviewing !== revision ||
           approvedText !== approval || (editorialTarget ? productUrl.value !== input.target || channel.value !== input.channel :
           JSON.stringify(copyInput(true)) !== approval.input) || section.hidden) throw new Error('Approval changed');
+      if (introductionOnly) {
+        // The introduction must be the exact substring of the re-reviewed
+        // publication, and retain the advertising disclosure when copied.
+        const intro='PR\n\n'+approval.original;
+        if (result.text!==intro && result.text!==intro+'\n\n▼Yahoo!ショッピングで見る') throw new Error('Introduction changed');
+        return intro;
+      }
       if (link) {
         const checked = await request('/api/personal-link', {channel:channel.value,source:selectedSource,target:input.target,affiliate:link});
         if (checked.link !== link || revision !== reviewing || section.hidden || approvedLink !== link) throw new Error();
@@ -567,7 +575,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       } else {
         await navigator.clipboard.writeText(await verifiedText());
       }
-      note.textContent = direct.hidden ? 'コピーしました。' : 'PR文をコピーしました。先にThreadsの新規投稿に貼り付けてください。';
+      note.textContent = introductionOnly ? '商品紹介文をPR表記付きでコピーしました。' : direct.hidden ? 'コピーしました。' : 'PR文をコピーしました。先にThreadsの新規投稿に貼り付けてください。';
     } catch {
       note.textContent = toThreads ? 'Threadsを開けません。本人認証と現在の紹介文の審査結果を確認してください。' :
         'コピーできません。本人認証、審査結果、クリップボードの許可を確認してください。';
