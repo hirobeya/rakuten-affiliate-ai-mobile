@@ -179,3 +179,15 @@ test('introduction copy uses the reviewed text and preserves PR, rejects mismatc
   await vm.runInContext('copyReviewed(false,false,true)',ctx);
   assert.equal(copied.length,1);
 });
+
+
+test('automatic selection prefers explicit model while retaining JAN-only fallback',async()=>{
+  const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
+  let action;const chosen=[];
+  const item=(id,autoModel)=>({source:'yahoo',rating:4.5,reviews:101,code:id,receivedAt:Date.now(),selection:{web:true,autoModel,modelKey:id}});
+  const ctx={todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{textContent:'根拠不足'},
+    personalCandidates:[item('jan',false),item('model',true)],randomUsed:new Set(),available:{yahoo:true},
+    prepareProduct:async(p)=>{chosen.push(p.code);return {ok:false,outcome:'insufficient'};}};
+  vm.runInNewContext(block,ctx);await action();assert.deepEqual(chosen,['model']);
+  await action();assert.deepEqual(chosen,['model','jan']);
+});
