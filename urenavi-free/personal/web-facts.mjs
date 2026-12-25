@@ -215,10 +215,11 @@ function officialFacts(r,identity) {
 export function corroborate(results,identity,diagnostics={}) {
   if (!Array.isArray(results) || !identity.model && !identity.gtin) return null;
   const sources=results.slice(0,10).map(r=>officialFacts(r,identity)??factsFrom(r,identity)).filter(Boolean);
-  if (!identity.model && new Set(sources.map(s=>s.model).filter(Boolean)).size>1) return null;
   diagnostics.results=results.length;
   diagnostics.eligibleDomains=new Set(sources.map(s=>s.group)).size;
   diagnostics.factDomains=new Set(sources.filter(s=>s.facts.size).map(s=>s.group)).size;
+  diagnostics.matchedFacts=0;
+  if (!identity.model && new Set(sources.map(s=>s.model).filter(Boolean)).size>1) return null;
   const verified=[];
   for (const f of generic) {
     const matched=sources.filter(s=>s.facts.has(f.key));
