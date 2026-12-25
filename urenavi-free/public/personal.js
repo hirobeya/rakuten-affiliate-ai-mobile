@@ -413,7 +413,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         if (token!==revision || target!==productUrl.value || selection!==active) return;
         if (!active.proof) {
           generationOutcome=found.state==='insufficient'?'insufficient':'stopped';
-          note.textContent=found.state==='insufficient'?'商品仕様の根拠を確認できませんでした。'+(found.diagnostics ? '（仕様確認：'+found.diagnostics.factDomains+'サイト、一致：'+found.diagnostics.matchedFacts+'項目）' : ''):'無料枠または仕様検索結果を確認できないため停止しました。';
+          note.textContent=found.state==='insufficient'?'商品仕様の根拠を確認できませんでした。'+(found.diagnostics ? '（検索結果：'+(found.diagnostics.results??0)+'件、商品一致：'+(found.diagnostics.eligibleDomains??0)+'サイト、仕様確認：'+(found.diagnostics.factDomains??0)+'サイト、一致：'+(found.diagnostics.matchedFacts??0)+'項目）' : ''):'無料枠または仕様検索結果を確認できないため停止しました。';
           localFacts.hidden=false;
           return;
         }
