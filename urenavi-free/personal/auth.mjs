@@ -107,16 +107,28 @@ export async function githubLogin(request, env, privateHeaders, send = fetch, no
       body: new URLSearchParams({ client_id: env.PERSONAL_GITHUB_CLIENT_ID, client_secret: env.PERSONAL_GITHUB_CLIENT_SECRET,
         code, redirect_uri: redirectUri, code_verifier: flow.verifier })
     });
-    if (!exchange.ok) return fail(502, 'GitHubの認証を確認できません。');
+    // A rejected exchange is never retried and can never create a session.
+    // Inspect only allowlisted OAuth error codes, not upstream error text or secrets.
+    if (exchange.status === 429) return fail(503, 'GitHubの認証通信が制限されています（HTTP 429）。自動再試行は行いません。');
     failure = 'GitHubのトークン応答を読み取れませんでした。';
-    const token = await exchange.json();
-    if (token.error === 'incorrect_client_credentials') {
+    let token;
+    if (exchange.ok) {
+      token = await exchange.json();
+    } else if (exchange.status >= 400 && exchange.status < 500 &&
+        exchange.headers.get('Content-Type')?.toLowerCase().includes('application/json')) {
+      try { token = await exchange.json(); } catch { /* report the status only */ }
+    }
+    if (token?.error === 'incorrect_client_credentials') {
       return fail(503, 'GitHubがアプリの認証情報を拒否しました。個人専用WorkerのClient IDとClient Secretの組み合わせを確認してください。');
     }
-    if (token.error === 'bad_verification_code') {
+    if (token?.error === 'bad_verification_code') {
       return fail(400, 'GitHubの認証コードが無効です。ウレナビのトップからログインし直してください。');
     }
-    if (token.token_type !== 'bearer' || token.scope !== '' ||
+    if (token?.error === 'redirect_uri_mismatch') {
+      return fail(503, 'GitHubに登録されたOAuthコールバックURLがウレナビと一致しません。');
+    }
+    if (!exchange.ok) return fail(502, 'GitHubとのトークン交換が拒否されました（HTTP ' + exchange.status + '）。自動再試行は行いません。');
+    if (token?.token_type !== 'bearer' || token.scope !== '' ||
         !/^[A-Za-z0-9_]{16,256}$/.test(token.access_token ?? '')) return fail(403, 'GitHubの認証を確認できません。');
     failure = 'GitHubの本人情報取得で通信に失敗しました。';
     const identity = await send('https://api.github.com/user', {
