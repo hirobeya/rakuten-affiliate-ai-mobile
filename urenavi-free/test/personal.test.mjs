@@ -18,7 +18,7 @@ const request = (path, init) => new Request(origin + path, init);
 test('GitHub OAuth proves the one owner before serving assets or API and binds sessions to the Worker', async () => {
   const env = { PERSONAL_ORIGIN: origin, PERSONAL_GITHUB_CLIENT_ID: 'Ov23literalfixture',
     PERSONAL_GITHUB_CLIENT_SECRET: 'fake-session-key-for-local-test-only' };
-  let exchangeError, transportFailure, upstreamRedirect;
+  let exchangeError, exchangeStatus = 200, exchangeOverride, transportFailure, upstreamRedirect;
   let requests = 0, githubId = 53428262, githubScope = '', challenge;
   const oauthFetch = async (url, init) => {
     requests++;
@@ -28,7 +28,8 @@ test('GitHub OAuth proves the one owner before serving assets or API and binds s
       assert.equal(init.body.get('redirect_uri'), origin + '/auth/github/callback');
       assert.equal(createHash('sha256').update(init.body.get('code_verifier')).digest('base64url'), challenge);
       if (transportFailure === 'exchange') throw new Error('fixture failure');
-      if (exchangeError) return Response.json({ error: exchangeError });
+      if (exchangeOverride) return exchangeOverride();
+      if (exchangeError) return Response.json({ error: exchangeError, error_description: 'private fixture detail' }, {status: exchangeStatus});
       return Response.json({ token_type: 'bearer', scope: githubScope, access_token: 'gho_fixture_not_a_real_token' });
     }
     assert.equal(url, 'https://api.github.com/user');
@@ -70,18 +71,45 @@ test('GitHub OAuth proves the one owner before serving assets or API and binds s
   const session = header.split(';')[0];
   const access = (cookies, options = env) => app.fetch(request('/api/personal-status', { headers: { Cookie: cookies } }), options);
   assert.equal((await (await access(session)).json()).owner, 'github:53428262');
-  for (const [error, status, message] of [
-    ['incorrect_client_credentials', 503, /Client IDとClient Secret/],
-    ['bad_verification_code', 400, /認証コードが無効/]
+  for (const [error, httpStatus, status, message] of [
+    ['incorrect_client_credentials', 200, 503, /Client IDとClient Secret/],
+    ['incorrect_client_credentials', 401, 503, /Client IDとClient Secret/],
+    ['bad_verification_code', 200, 400, /認証コードが無効/],
+    ['bad_verification_code', 400, 400, /認証コードが無効/],
+    ['redirect_uri_mismatch', 400, 503, /コールバックURL/],
+    ['unknown_error', 403, 502, /HTTP 403/],
+    ['incorrect_client_credentials', 429, 503, /HTTP 429/]
   ]) {
     exchangeError = error;
+    exchangeStatus = httpStatus;
+    const before = requests;
     const failed = await finish(rightState);
+    assert.equal(requests - before, 1);
     assert.equal(failed.status, status);
     assert.equal(failed.headers.get('Content-Type'), 'application/json; charset=utf-8');
-    assert.match((await failed.json()).message, message);
+    const errorMessage = (await failed.json()).message;
+    assert.match(errorMessage, message);
+    assert.doesNotMatch(errorMessage, /private fixture detail/);
     assert.ok(!failed.headers.getSetCookie().some(value => value.startsWith('__Host-urenavi-session=')));
   }
   exchangeError = undefined;
+  exchangeStatus = 200;
+  for (const [httpStatus, body, contentType] of [
+    [403, 'private fixture detail', 'text/html'],
+    [400, '{malformed JSON', 'application/json'],
+    [500, '{"access_token":"gho_fixture_not_a_real_token","token_type":"bearer","scope":""}', 'application/json']
+  ]) {
+    exchangeOverride = () => new Response(body, {status:httpStatus, headers:{'Content-Type':contentType}});
+    const before = requests;
+    const failed = await finish(rightState);
+    assert.equal(failed.status, 502);
+    assert.equal(requests - before, 1);
+    const errorMessage = (await failed.json()).message;
+    assert.match(errorMessage, new RegExp('HTTP ' + httpStatus));
+    assert.doesNotMatch(errorMessage, /private fixture detail|gho_fixture|malformed JSON/);
+    assert.ok(!failed.headers.getSetCookie().some(value => value.startsWith('__Host-urenavi-session=')));
+  }
+  exchangeOverride = undefined;
   for (const [stage, message] of [['exchange', /トークン交換/], ['identity', /本人情報取得/]]) {
     transportFailure = stage;
     const failed = await finish(rightState);
