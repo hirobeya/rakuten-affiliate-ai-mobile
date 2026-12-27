@@ -20,13 +20,28 @@ function httpsUrl(value, host) {
   }
 }
 
-function affiliateLink(value, destination) {
+function affiliateLink(value, destination, itemCode) {
   const url = httpsUrl(value, 'hb.afl.rakuten.co.jp');
   if (!url || !/^\/hgc\/[\w.-]+(?:\/[\w.-]*)?\/?$/.test(url.pathname)) return null;
   const targets = url.searchParams.getAll('pc');
   const mobile = url.searchParams.getAll('m');
   if (targets.length !== 1 || mobile.length > 1) return null;
-  if (![...targets, ...mobile].every(target => httpsUrl(target, 'item.rakuten.co.jp')?.href === destination.href)) return null;
+  if (httpsUrl(targets[0], 'item.rakuten.co.jp')?.href !== destination.href) return null;
+  if (mobile.length && httpsUrl(mobile[0], 'item.rakuten.co.jp')?.href !== destination.href) {
+    // The provider can return a legacy mobile destination with the numeric item
+    // code instead of the shop's PC URL slug. Only trust it when the original
+    // API record supplies the corresponding code; manual links stay closed.
+    if (typeof itemCode !== 'string') return null;
+    const [shop, code, ...rest] = itemCode.split(':');
+    if (rest.length || !/^[\w-]+$/.test(shop || '') || !/^\d+$/.test(code || '') ||
+        destination.pathname.split('/')[1] !== shop) return null;
+    try {
+      const legacy = new URL(mobile[0]);
+      if (!['https:', 'http:'].includes(legacy.protocol) || legacy.hostname !== 'm.rakuten.co.jp' ||
+          legacy.username || legacy.password || legacy.port || legacy.search || legacy.hash ||
+          legacy.pathname.replace(/\/$/, '') !== '/' + shop + '/i/' + code) return null;
+    } catch { return null; }
+  }
   return value;
 }
 
@@ -67,7 +82,7 @@ function normalize(item, ranked) {
     rating: numberIn(item.reviewAverage, 0, 5),
     rank,
     productUrl: destination.href,
-    affiliateUrl: affiliateLink(item.affiliateUrl, destination)
+    affiliateUrl: affiliateLink(item.affiliateUrl, destination, item.itemCode)
   };
 }
 
