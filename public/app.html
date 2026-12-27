@@ -3239,16 +3239,25 @@ function compare(
 
 function modeAAffiliateLink(item){
   try{
-    if(!item?.affiliateUrl || item.affiliateUrl===item.itemUrl) return '';
-    const link=new URL(item.affiliateUrl), direct=new URL(item.itemUrl);
-    if(link.protocol!=='https:'||link.hostname!=='hb.afl.rakuten.co.jp'||link.port||link.username||link.password||
-       direct.protocol!=='https:'||direct.hostname!=='item.rakuten.co.jp'||direct.port||direct.username||direct.password) return '';
-    const pc=link.searchParams.get('pc');
-    if(!pc) return '';
-    const destination=new URL(pc);
-    if(destination.protocol!=='https:'||destination.hostname!==direct.hostname||destination.port||destination.username||destination.password||
-       destination.pathname.replace(/\/$/,'')!==direct.pathname.replace(/\/$/,'')) return '';
-    return link.href;
+    if(!item?.affiliateUrl || !item.itemUrl) return '';
+    const link=new URL(item.affiliateUrl), source=new URL(item.itemUrl);
+    const safeHttps=u=>u.protocol==='https:'&&!u.port&&!u.username&&!u.password;
+    const isProduct=u=>safeHttps(u)&&u.hostname==='item.rakuten.co.jp'&&/^\/[^/]+\/[^/]+\/?$/.test(u.pathname);
+    if(!safeHttps(link)||link.hostname!=='hb.afl.rakuten.co.jp'||!/^\/hgc\/[^/]+\/?$/.test(link.pathname)) return '';
+    const pc=link.searchParams.getAll('pc');
+    if(pc.length!==1) return '';
+    const destination=new URL(pc[0]);
+    if(!isProduct(destination)) return '';
+    const normalize=u=>u.pathname.replace(/\/$/,'');
+    const shop=String(item.itemCode||'').split(':')[0];
+    if(!shop||decodeURIComponent(destination.pathname.split('/')[1])!==shop) return '';
+    // The official Item Search API returns identical itemUrl and affiliateUrl when affiliateId is supplied.
+    if(isProduct(source)){
+      if(normalize(source)!==normalize(destination)) return '';
+    }else if(source.href!==link.href){
+      return '';
+    }
+    return item.affiliateUrl;
   }catch{return '';}
 }
 
@@ -3285,7 +3294,7 @@ function renderModeA(items){
         '<details><summary>商品説明の原文</summary><p>'+esc(item.itemCaption||'説明なし')+'</p></details>'+
         '<button type="button" data-mode-a-copy="'+index+'">商品情報5項目をコピー</button>'+
         '<textarea hidden aria-label="コピー用の商品情報" readonly></textarea>'+
-        (modeAAffiliateLink(item)?'<p>商品一致を確認した楽天アフィリエイトURL</p><button type="button" data-mode-a-affiliate="'+index+'">楽天アフィリエイトリンクをコピー</button><textarea hidden aria-label="コピー用の楽天アフィリエイトURL" readonly></textarea>':'<p>楽天アフィリエイトURL：確認できません（通常URLは成果リンクとして扱いません）</p>')+'</article>';
+        (modeAAffiliateLink(item)?'<p>楽天APIの商品別アフィリエイトURL</p><button type="button" data-mode-a-affiliate="'+index+'">楽天アフィリエイトリンクをコピー</button><textarea hidden aria-label="コピー用の楽天アフィリエイトURL" readonly></textarea>':'<p>楽天アフィリエイトURL：確認できません（通常URLは成果リンクとして扱いません）</p>')+'</article>';
     }).join('');
   results.querySelectorAll('[data-mode-a-affiliate]').forEach(button=>{
     button.onclick=async()=>{
