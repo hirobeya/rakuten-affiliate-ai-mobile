@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {beforeEach,afterEach,test}=require('node:test');
 const {createHash}=require('node:crypto');
 const {createHandler}=require('../api/search');
-const {isModeAPreview}=require('../lib/mode-a-preview');
+const {isModeAPreview,approvedSlot}=require('../lib/mode-a-preview');
 const saved={...process.env};
 
 beforeEach(()=>{
@@ -96,4 +96,11 @@ test('Mode A clipboard output contains five facts without invoking the post gene
   assert.equal(ctx.modeACopyText(item(1)),[
     '商品名：収納ケース 1','価格：2000円','評価：4.3','レビュー件数：100件','商品URL：https://item.rakuten.co.jp/shop/1/'
   ].join('\n'));
+});
+
+ test('second independent search uses a different product genre without changing reservation slots',()=>{
+  assert.equal(approvedSlot({slot:1}).keyword,'収納ケース 衣類 フタ付き');
+  assert.equal(approvedSlot({slot:2}).keyword,'水筒 500ml');
+  assert.equal(approvedSlot({slot:3}).keyword,'電気ケトル 0.8L');
+  assert.equal(approvedSlot({slot:4}).keyword,'電気ケトル 0.8L');
 });
