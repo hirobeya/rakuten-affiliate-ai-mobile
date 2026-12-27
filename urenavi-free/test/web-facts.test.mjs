@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {webLookup,webAvailable,searchWeb,webCopySource,corroborate,renderWebCopy} from '../personal/web-facts.mjs';
@@ -255,4 +256,31 @@ test('previously settled search listing proof is rejected without sending again'
   const command=async()=> 'result:'+JSON.stringify({match:{title:'通販サイト NXHT-JP',fact:'容量500mL。',urls:['https://search.example.com/nxht-jp']}});
   const r=await searchWeb({body:{target,lookup:lookup.lookup},env,owner:'owner',command,send:async()=>{sends++;throw Error('must not send');}});
   assert.equal(r.state,'insufficient');assert.equal(sends,0);
+});
+
+test('Rakuten unregistered model uses independent facts and three posts, never a cross-provider proof',async()=>{
+  const id='fixture-id',rt='https://item.rakuten.co.jp/shop/item/';
+  const bindings={...env,URENAVI_FREE_YAHOO_TERMS_CONFIRMED:'false',PERSONAL_RAKUTEN_SEARCH_ENABLED:'true',
+    PERSONAL_ORIGIN:'https://urenavi-personal.fixture.workers.dev',URENAVI_FREE_RAKUTEN_ORIGIN:'https://urenavi-personal.fixture.workers.dev',
+    URENAVI_FREE_RAKUTEN_APP_ID:'fixture-app',URENAVI_FREE_RAKUTEN_ACCESS_KEY:'fixture-key',
+    URENAVI_FREE_RAKUTEN_AFFILIATE_ID:id,URENAVI_FREE_APPROVED_AFFILIATE_HASH:createHash('sha256').update(id).digest('hex')};
+  assert.equal(webAvailable(bindings),true);
+  assert.equal(webLookup(item,bindings,'owner'),null);
+  const product={...item,source:'rakuten',productUrl:rt};
+  assert.equal(webLookup(product,{...bindings,PERSONAL_RAKUTEN_SEARCH_ENABLED:'false'},'owner'),null);
+  const selection=webLookup(product,bindings,'owner');assert.ok(selection);
+  let calls=0;
+  const res=await searchWeb({body:{target:rt,lookup:selection.lookup},env:bindings,owner:'owner',
+    command:async script=>script.includes("redis.call('INCR'")?'send':1,send:async(_,init)=>{
+      calls++;assert.equal(JSON.parse(init.body).query,'"NXHT-JP" 商品 仕様 メーカー');
+      assert.ok(!init.body.includes(product.description));return Response.json({results:facts});
+    }});
+  assert.equal(calls,1);assert.equal(res.state,'completed');
+  const input={input:'C',provider:'rakuten',target:rt,channel:'threads',webProof:res.proof};
+  const source=webCopySource(input,bindings,'owner');assert.ok(source);
+  assert.equal(webCopySource({...input,provider:'yahoo'},bindings,'owner'),null);
+  assert.equal(webCopySource({...input,target:rt+'other'},bindings,'owner'),null);
+  const copy=copyResult(input,source);
+  assert.match(copy.text,/^PR\n\n/);assert.match(copy.text,/▼楽天市場で見る$/);
+  assert.equal(threadsPlan(input,copy)?.posts.length,3);
 });

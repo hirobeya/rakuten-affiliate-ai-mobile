@@ -106,7 +106,7 @@ export async function fixtureCatalog(provider, params) {
   };
 }
 
-// Shared adapter path. The production release stays closed until G6 is approved.
+// Shared adapter path. The production release is controlled by trusted server configuration.
 // The grant and command are supplied only by a trusted server-side caller, never HTTP input.
 export async function reservedCatalog(provider, params, env, grant, command, providerFetch, approved = release) {
   if (!Object.hasOwn(release, provider) || approved[provider]?.live !== true || !grant || typeof command !== 'function') return { state: 'closed' };
@@ -117,7 +117,7 @@ export async function reservedCatalog(provider, params, env, grant, command, pro
   if (!api) return { state: 'closed' };
   const upstream = provider === 'rakuten' && ['popular', 'commission'].includes(query.mode) ? { ...query, mode: 'search' } : query;
   // Yahoo! item search v3 allows 30 requests per minute per app ID.
-  const minimumIntervalSeconds = provider === 'yahoo' ? 2 : 0;
+  const minimumIntervalSeconds = provider === 'yahoo' ? 2 : 1;
   return withReservation({ ...grant, minimumIntervalSeconds,
     operation: JSON.stringify([provider, upstream]), command, send: async () => {
     const data = provider === 'rakuten' ? await api.get(upstream) : await api.search(upstream);

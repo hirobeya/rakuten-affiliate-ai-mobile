@@ -9,6 +9,7 @@ import { copyResult } from './personal/copy.mjs';
 import { threadsPlan } from './personal/threads-plan.mjs';
 import { activeGrant, redisCommand, withReservation } from './personal/reservation.mjs';
 import { ledger, officialLink, yahooReferralSettings } from './personal/ledger.mjs';
+import rakuten from './lib/rakuten.js';
 import { rakutenLinkProof } from './personal/rakuten-link.mjs';
 
 const privateHeaders = {
@@ -85,7 +86,13 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
   const liveMode = env => env.PERSONAL_FIXTURES !== 'true' &&
     env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED === 'true' &&
     Boolean(env.URENAVI_FREE_YAHOO_APP_ID) && catalogPolicy === release;
+  const rakutenLive = env => catalogPolicy === release && rakuten.rakutenLiveConfigured(env);
   const approvedGrant = (provider, env) => {
+    if (provider === 'rakuten' && rakutenLive(env)) {
+      const start = Math.floor(Date.now() / 60000) * 60;
+      return { unit: 'rakuten-personal:' + createHash('sha256').update(env.URENAVI_FREE_RAKUTEN_APP_ID).digest('hex'),
+        start, end: start + 60, remaining: 60 };
+    }
     if (provider === 'yahoo' && liveMode(env)) {
       const start = Math.floor(Date.now() / 60000) * 60;
       return { unit: 'yahoo-personal-first-probe:' + createHash('sha256').update(env.URENAVI_FREE_YAHOO_APP_ID).digest('hex'),
@@ -151,7 +158,9 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
       }
       try {
         if (url.pathname === '/api/personal-status' && request.method === 'GET') {
-          return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: liveMode(env) ? { ...release, yahoo: { status: '実検索有効', live: true } } : release,
+          return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: { ...release,
+              ...(liveMode(env) ? { yahoo: { status: '実検索有効', live: true } } : {}),
+              ...(rakutenLive(env) ? { rakuten: { status: '実検索有効', live: true } } : {}) },
             apiCopy: apiCopyAvailable(env), webSearch: webAvailable(env),
             // Only booleans: the owner can identify missing prerequisites without
             // opening Cloudflare or disclosing credential values/hashes. No calls.
@@ -231,14 +240,16 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             return json({ message: '予約台帳の無料枠を確認できないため停止しました。' }, 503);
           }
           const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, redisFetch);
-          const policy = liveMode(env) && provider === 'yahoo' ? { yahoo: { live: true } } : catalogPolicy;
+          const policy = (provider === 'yahoo' && liveMode(env)) || (provider === 'rakuten' && rakutenLive(env))
+            ? { [provider]: { live: true } } : catalogPolicy;
           const result = await reservedCatalog(provider, params, env, grant, command, providerFetch, policy);
           if (result.state === 'completed') {
             const data = result.result;
             if (!Array.isArray(data.products)) return json(data);
             if (provider === 'rakuten') return json({...data, products:data.products.map(p => {
               const proof=rakutenLinkProof(p,env,owner);
-              return proof ? {...p,rakutenLinkProof:proof} : {...p,affiliateUrl:null};
+              const selection = webLookup(p,env,owner);
+              return {...p,...(proof ? {rakutenLinkProof:proof} : {affiliateUrl:null}),...(selection ? {selection} : {})};
             })});
             const matchIndependent = independentMatcher(env,owner);
             const known = new Set(editorialProducts(env).map(row=>row.target));

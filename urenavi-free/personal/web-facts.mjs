@@ -2,7 +2,13 @@
 import { createHmac, createHash, timingSafeEqual } from 'node:crypto';
 import { validGTIN } from './feed.mjs';
 import { withReservation } from './reservation.mjs';
+import rakuten from '../lib/rakuten.js';
 const listing = /^https:\/\/store\.shopping\.yahoo\.co\.jp\/[\w-]+\/[\w.-]+\.html$/u;
+const rakutenListing = /^https:\/\/item\.rakuten\.co\.jp\/[\w-]+\/[\w.-]+\/$/u;
+const listingProvider = target => typeof target==='string' && listing.test(target) ? 'yahoo' :
+  typeof target==='string' && rakutenListing.test(target) ? 'rakuten' : null;
+const allowedProvider = (e,provider) => provider==='yahoo' ? e.URENAVI_FREE_YAHOO_TERMS_CONFIRMED==='true' :
+  provider==='rakuten' && rakuten.rakutenLiveConfigured(e);
 const modelPattern = /(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9]{2,15}(?:-[A-Z0-9]{1,8})?(?![A-Z0-9-])/g;
 // Only explicit labels can introduce a model without a hyphen. Avoid treating
 // arbitrary marketing words, dimensions or standalone numbers as identifiers.
@@ -14,15 +20,15 @@ function modelTokens(value) {
 const blocked = /中古|互換|交換用|専用ケース|対応機種|ジャンク|別モデル|選べる|関連商品|別売|オプション|医療|治療|薬品/u;
 const norm = v => typeof v==='string' ? v.normalize('NFKC').trim() : '';
 const sign = (env,p) => createHmac('sha256',env.PERSONAL_GITHUB_CLIENT_SECRET).update('independent-web-v1:'+p).digest('hex');
-const gate = e => e.PERSONAL_FIXTURES==='false' && e.URENAVI_FREE_YAHOO_TERMS_CONFIRMED==='true' &&
+const gate = e => e.PERSONAL_FIXTURES==='false' &&
   e.PERSONAL_TAVILY_FREE_CONFIRMED==='true' && !!e.PERSONAL_TAVILY_KEY && !!e.PERSONAL_GITHUB_CLIENT_SECRET;
-export const webAvailable = gate;
+export const webAvailable = e => gate(e) && (allowedProvider(e,'yahoo') || allowedProvider(e,'rakuten'));
 function seal(env,p) {
   const value=Buffer.from(JSON.stringify(p)).toString('base64url');
   return value+'.'+sign(env,value);
 }
 function open(env,token,owner,target,kind,now) {
-  if (!gate(env) || !owner || !listing.test(target) || typeof token!=='string' || token.length>8000) return null;
+  if (!gate(env) || !owner || !allowedProvider(env,listingProvider(target)) || typeof token!=='string' || token.length>8000) return null;
   const [v,s,...rest]=token.split('.');
   if (rest.length || !/^[\w-]+$/.test(v) || !/^[a-f0-9]{64}$/.test(s??'') ||
       !timingSafeEqual(Buffer.from(s,'hex'),Buffer.from(sign(env,v),'hex'))) return null;
@@ -38,7 +44,7 @@ const makers=[
 ];
 export function webLookup(product,env,owner,now=Date.now()) {
   const title=norm(product?.title);
-  if (!gate(env) || !owner || product?.source!=='yahoo' || !listing.test(product.productUrl) ||
+  if (!gate(env) || !owner || !allowedProvider(env,product?.source) || listingProvider(product?.productUrl)!==product?.source ||
       (product.lookupCondition && product.lookupCondition!=='new') || !title || title.length>300 || blocked.test(title)) return null;
   const models=modelTokens(title);
   const gtin=validGTIN(product.lookupJAN)?product.lookupJAN:null;
@@ -346,9 +352,9 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
   return {state:'completed',proof:seal(env,{kind:'facts',owner,target,until:now+24*60*60000,...result.result.match})};
 }
 export function webCopySource(body,env,owner,now=Date.now()) {
-  if (body.input!=='C' || body.provider!=='yahoo' || !['threads','instagram'].includes(body.channel) ||
+  if (body.input!=='C' || !allowedProvider(env,body.provider) || listingProvider(body.target)!==body.provider || !['threads','instagram'].includes(body.channel) ||
       Object.keys(body).some(k=>!['input','provider','target','channel','webProof','edited','action','reviewKey'].includes(k))) return null;
   const p=open(env,body.webProof,owner,body.target,'facts',now);
   const text=acceptableWebResult(p) && renderWebCopy(p.title,p.fact);
-  return text?{input:'C',origin:'web',provider:'yahoo',target:body.target,title:p.title,fact:p.fact,text,maker:p.urls[0],sources:p.urls,assisted:true}:null;
+  return text?{input:'C',origin:'web',provider:body.provider,target:body.target,title:p.title,fact:p.fact,text,maker:p.urls[0],sources:p.urls,assisted:true}:null;
 }

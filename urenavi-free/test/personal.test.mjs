@@ -782,3 +782,41 @@ test('Rakuten API-signed links stay bound to owner and exact item in posting led
   assert.equal(history.posts[0].target_url,affiliate);
   assert.match(history.posts[0].item_key,/^rakuten-link:/);
 });
+
+test('personal Rakuten release is enabled only by complete owner configuration and uses one reserved, paced request', async () => {
+  const id='fixture-affiliate';
+  const env={PERSONAL_ORIGIN:origin,PERSONAL_FIXTURES:'false',PERSONAL_RAKUTEN_SEARCH_ENABLED:'true',
+    URENAVI_FREE_RAKUTEN_APP_ID:'fixture-app',URENAVI_FREE_RAKUTEN_ACCESS_KEY:'fixture-access',
+    URENAVI_FREE_RAKUTEN_AFFILIATE_ID:id,URENAVI_FREE_APPROVED_AFFILIATE_HASH:createHash('sha256').update(id).digest('hex'),
+    URENAVI_FREE_RAKUTEN_ORIGIN:origin,URENAVI_FREE_REDIS_URL:'https://fixture.upstash.io',
+    URENAVI_FREE_REDIS_TOKEN:'fixture',PERSONAL_UPSTASH_EMAIL:'fixture@example.invalid',PERSONAL_UPSTASH_API_KEY:'fixture-key'};
+  const events=[]; let reserved=false;
+  const app=personalWorker({auth:async()=>owner,usageFetch:async url=>Response.json(url.endsWith('/databases')?
+    [{database_id:'96ad0856-03b1-4ee7-9666-e81abd0349e1',endpoint:'fixture',type:'free',state:'active',auto_upgrade:false,db_request_limit:500000}]:
+    {total_monthly_requests:100}),redisFetch:async(_,options)=>{
+      const args=JSON.parse(options.body);
+      assert.equal(args.at(-1),1);
+      if(args[1].includes('EXPIREAT')) {
+        events.push('reserve'); if(reserved)return Response.json({result:'stopped'});
+        reserved=true;return Response.json({result:'send'});
+      }
+      events.push('settle');return Response.json({result:1});
+    },providerFetch:async(url,init)=>{
+      events.push('rakuten');assert.equal(url.hostname,'openapi.rakuten.co.jp');
+      assert.equal(init.headers.Origin,origin);assert.equal(init.headers.accessKey,'fixture-access');
+      return Response.json({Items:[{itemCode:'shop:123',itemName:'水筒 AB-123',itemPrice:3000,itemUrl:'https://item.rakuten.co.jp/shop/product/',reviewAverage:4.5,reviewCount:120}]});
+    }});
+  const capabilities=async bindings=>(await (await app.fetch(request('/api/catalog?mode=capabilities'),bindings)).json()).rakuten;
+  assert.equal(await capabilities(env),true);
+  for(const mismatch of [{PERSONAL_RAKUTEN_SEARCH_ENABLED:'false'},{URENAVI_FREE_RAKUTEN_ACCESS_KEY:''},{URENAVI_FREE_APPROVED_AFFILIATE_HASH:'invalid'},{URENAVI_FREE_RAKUTEN_ORIGIN:'https://other.example'}]){
+    assert.equal(await capabilities({...env,...mismatch}),false);
+    assert.equal((await app.fetch(request('/api/catalog?keyword=水筒',{headers:{'Sec-Fetch-Site':'same-origin'}}),{...env,...mismatch})).status,503);
+  }
+  assert.deepEqual(events,[]);
+  const search=()=>app.fetch(request('/api/catalog?keyword=水筒',{headers:{'Sec-Fetch-Site':'same-origin'}}),env);
+  const response=await search();assert.equal(response.status,200);
+  assert.equal((await response.json()).products[0].code,'shop:123');
+  assert.deepEqual(events,['reserve','rakuten','settle']);
+  assert.equal((await search()).status,503);
+  assert.deepEqual(events,['reserve','rakuten','settle','reserve']);
+});

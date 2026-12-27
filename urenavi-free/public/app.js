@@ -495,7 +495,7 @@ if (todayButton) todayButton.addEventListener('click', async () => {
   todayButton.disabled=true;
   todayProgress.textContent='商品を選び、Threads投稿文を作成しています…';
   const identity=p=>p.selection?.modelKey ?? p.code;
-  const eligible=()=>personalCandidates.filter(p=>p.source==='yahoo' && p.rating>=4.3 && p.reviews>=100 &&
+  const eligible=()=>personalCandidates.filter(p=>(p.source==='yahoo' || p.source==='rakuten') && p.rating>=4.3 && p.reviews>=100 &&
     Number.isFinite(p.receivedAt) && Date.now()-p.receivedAt>=0 && Date.now()-p.receivedAt<14*60*1000 &&
     (p.selection?.web || p.selection?.api || p.selection?.independent || p.selection?.registered) && !randomUsed.has(identity(p)));
   try {
@@ -506,7 +506,7 @@ if (todayButton) todayButton.addEventListener('click', async () => {
       const keyword=nextDiscoveryTopic();
       if (!keyword) { todayProgress.textContent='本日の自動検索候補を確認済みです。別のキーワードで探してください。'; return; }
       find('keyword').value=keyword;
-      if (!await load({keyword,mode:'search'},'今日の候補 ｜ '+keyword,'yahoo')) { todayProgress.textContent=status.textContent; return; }
+      if (!await load({keyword,mode:'search'},'今日の候補 ｜ '+keyword,available.rakuten?'rakuten':'yahoo')) { todayProgress.textContent=status.textContent; return; }
       candidates=eligible();
     }
     if (!candidates.length) {
@@ -524,12 +524,12 @@ if (todayButton) todayButton.addEventListener('click', async () => {
     randomUsed.add(identity(product));
     const result=await prepareProduct(product,true);
     todayProgress.textContent=result.ok?'投稿文を作成しました。':status.textContent;
-  } finally {todayButton.disabled=!available.yahoo;}
+  } finally {todayButton.disabled=!available.yahoo&&!available.rakuten;}
 });
 Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([rakuten, yahoo]) => {
   available.rakuten = rakuten.rakuten === true;
   available.yahoo = yahoo.yahoo === true;
-  if (todayButton) todayButton.disabled=!available.yahoo;
+  if (todayButton) todayButton.disabled=!available.yahoo&&!available.rakuten;
   const enabled = ['rakuten', 'yahoo'].filter(source => available[source]);
   find('search-sources').textContent = enabled.length ? (find('personal-provider') ? '検索先を選択できます。' : '自動検索：' + enabled.map(sourceName).join('・')) : '現在、商品検索は利用できません。';
   if (available.yahoo && !available.rakuten) find('search-sources').textContent += '（楽天市場の商品検索・アプリ内ランキングは現在停止中）';

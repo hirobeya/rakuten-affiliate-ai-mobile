@@ -147,4 +147,10 @@ function createRakuten(env, send = fetch) {
   };
 }
 
-module.exports = { createRakuten, affiliateLink };
+// The owner enables the personal Worker only with its own valid credentials and exact origin.
+function rakutenLiveConfigured(env) {
+  return env.PERSONAL_FIXTURES === 'false' && env.PERSONAL_RAKUTEN_SEARCH_ENABLED === 'true' &&
+    typeof env.PERSONAL_ORIGIN === 'string' && env.URENAVI_FREE_RAKUTEN_ORIGIN === env.PERSONAL_ORIGIN &&
+    Boolean(createRakuten(env));
+}
+module.exports = { createRakuten, affiliateLink, rakutenLiveConfigured };

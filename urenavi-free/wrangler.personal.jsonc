@@ -6,7 +6,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "keep_vars": true,
-  "vars": { "PERSONAL_ORIGIN": "https://urenavi-personal.hirobeya.workers.dev" },
+  "vars": { "PERSONAL_ORIGIN": "https://urenavi-personal.hirobeya.workers.dev", "PERSONAL_RAKUTEN_SEARCH_ENABLED": "true" },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
