@@ -755,3 +755,30 @@ test('direct Yahoo Threads posts can be reintroduced from independent verified t
   assert.equal((await send({...prepare,operationId:randomUUID(),reintroOf:saved.postId,reintroConfirmed:true,target:'https://store.shopping.yahoo.co.jp/irodorikukan/other.html'})).status,409);
   assert.equal((await send({...prepare,operationId:randomUUID()})).status,409);
 });
+
+test('Rakuten API-signed links stay bound to owner and exact item in posting ledger', async () => {
+  const {rakutenLinkProof}=await import('../personal/rakuten-link.mjs');
+  const epoch=randomUUID();
+  const env={PERSONAL_ORIGIN:origin,PERSONAL_DB:fixtureDb(),PERSONAL_LEDGER_EPOCH:epoch,
+    PERSONAL_LEDGER_WRITES:'true',PERSONAL_FIXTURES:'false',PERSONAL_GITHUB_CLIENT_SECRET:'test-secret'};
+  const app=personalWorker({auth:async()=>owner});
+  const target='https://item.rakuten.co.jp/test/slug/';
+  const affiliate='https://hb.afl.rakuten.co.jp/hgc/fixture/?pc='+encodeURIComponent(target)+'&m='+encodeURIComponent('http://m.rakuten.co.jp/test/i/12345678/');
+  const proof=rakutenLinkProof({source:'rakuten',productUrl:target,affiliateUrl:affiliate,code:'test:12345678'},env,owner);
+  assert.ok(proof);
+  const body={source:'rakuten',channel:'threads',target,affiliate,rakutenLinkProof:proof};
+  async function post(route,payload) {
+    return app.fetch(request(route,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(payload)}),env);
+  }
+  assert.equal((await post('/api/personal-link',body)).status,200);
+  assert.equal((await post('/api/personal-link',{...body,rakutenLinkProof:{...proof,code:'test:12345679'}})).status,400);
+  const prepare={...body,action:'prepare',epoch,title:'確認済み水筒',operationId:randomUUID()};
+  assert.equal((await post('/api/personal-ledger',prepare)).status,201);
+  assert.equal((await (await post('/api/personal-ledger',{...prepare,operationId:randomUUID()})).json()).reason,'duplicate_initial');
+  const failed=await post('/api/personal-ledger',{...prepare,operationId:randomUUID(),rakutenLinkProof:null});
+  assert.notEqual(failed.status,201);
+  const history=await (await app.fetch(request('/api/personal-ledger'),env)).json();
+  assert.equal(history.posts.length,1);
+  assert.equal(history.posts[0].target_url,affiliate);
+  assert.match(history.posts[0].item_key,/^rakuten-link:/);
+});

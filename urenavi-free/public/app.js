@@ -163,7 +163,7 @@ async function prepareProduct(product,automaticOnly=false) {
   try {
     const result=await new Promise(resolve=>dispatchEvent(new CustomEvent('urenavi-personal-select', {detail:{
       selection:product.selection,source:product.source,title:product.title,itemKey:favoriteCodeFor(product),
-      productUrl:product.productUrl,affiliateUrl:product.affiliateUrl,copyFixtureRef:product.copyFixtureRef,
+      productUrl:product.productUrl,affiliateUrl:product.affiliateUrl,rakutenLinkProof:product.rakutenLinkProof,copyFixtureRef:product.copyFixtureRef,
       automaticOnly,finish:(ok,message,outcome)=>resolve({ok,message,outcome})
     }})));
     if (!result.ok) randomUsed.add(product.selection?.modelKey ?? product.code);

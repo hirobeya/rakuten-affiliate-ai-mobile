@@ -42,3 +42,23 @@ test('mobile code and shop must exactly match API item identity; no manual bypas
   assert.equal(officialLink('rakuten',pc,aff()),null);
   assert.equal(officialLink('rakuten',pc,aff(pc,null)),aff(pc,null));
 });
+
+test('server-minted Rakuten link proof binds owner, original item code and exact URL with expiry', async () => {
+  const {rakutenLinkProof,verifiedRakutenLink}=await import('../personal/rakuten-link.mjs');
+  const e={...env,PERSONAL_FIXTURES:'false',PERSONAL_GITHUB_CLIENT_SECRET:'test-secret'};
+  const product={source:'rakuten',productUrl:pc,affiliateUrl:aff(),code};
+  const proof=rakutenLinkProof(product,e,'owner',1000);
+  assert.ok(proof);
+  assert.equal(verifiedRakutenLink(pc,aff(),proof,e,'owner',1001),aff());
+  assert.equal(officialLink('rakuten',pc,aff(),e,'wrong-owner',proof),null);
+  for(const [target,link,modified,owner,now] of [
+    [pc,aff(),proof,'other',1001],[pc,aff(),proof,e.owner,1001],
+    [pc,aff(),{...proof,code:'example-shop:87654321'},'owner',1001],
+    [pc,aff()+'x',proof,'owner',1001],[pc.replace('bottle-slug','other'),aff(),proof,'owner',1001],
+    [pc,aff(),proof,'owner',proof.until],[pc,aff(),{...proof,signature:'a'.repeat(64)},'owner',1001]
+  ]) assert.equal(verifiedRakutenLink(target,link,modified,e,owner,now),null);
+  const current=rakutenLinkProof(product,e,'owner');
+  assert.equal(officialLink('rakuten',pc,aff(),e,'owner',current),aff());
+  assert.equal(officialLink('rakuten',pc,aff(),e,'other',current),null);
+  assert.equal(rakutenLinkProof(product,{...e,PERSONAL_FIXTURES:'true'},'owner'),null);
+});

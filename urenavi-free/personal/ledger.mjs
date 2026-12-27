@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import rakuten from '../lib/rakuten.js';
+import { verifiedRakutenLink } from './rakuten-link.mjs';
 import { editorialProducts } from './editorial.mjs';
 
 const opFormat = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -39,12 +40,12 @@ function independentTargets(env) {
   return result;
 }
 
-export function officialLink(source, item, supplied, env = {}) {
+export function officialLink(source, item, supplied, env = {}, owner, proof) {
   const product = secureUrl(item);
   const provided = secureUrl(supplied);
   if (!product || !provided) return null;
   if (source === 'rakuten' && product.hostname === 'item.rakuten.co.jp' && /^\/[^/]+\/[^/]+\/?$/.test(product.pathname)) {
-    return rakuten.affiliateLink(provided.href, product);
+    return proof ? verifiedRakutenLink(item, supplied, proof, env, owner) : rakuten.affiliateLink(provided.href, product);
   }
   if (source !== 'yahoo' || provided.origin !== 'https://ck.jp.ap.valuecommerce.com' ||
       provided.pathname !== '/servlet/referral' || provided.hash) return null;
@@ -108,11 +109,12 @@ async function savePost(db, owner, body, fixtureKey, env) {
   if (!op(operationId)) return reply(400);
   const title = typeof body.title === 'string' ? body.title.trim() : '';
   const reintro = body.reintroOf ?? null;
-  const link = body.affiliate ? officialLink(source, body.target, body.affiliate, env) : null;
+  const link = body.affiliate ? officialLink(source, body.target, body.affiliate, env, owner, body.rakutenLinkProof) : null;
   const target = secureUrl(body.target);
   const yahooPath = source === 'yahoo' && target ? yahooProductPath(target) : null;
   const itemKey = fixtureKey ? body.itemKey : yahooPath ?
-    'yahoo-link:' + createHash('sha256').update(yahooPath).digest('hex') : null;
+    'yahoo-link:' + createHash('sha256').update(yahooPath).digest('hex') :
+    source === 'rakuten' && link && body.rakutenLinkProof ? 'rakuten-link:' + createHash('sha256').update(target.origin + target.pathname.replace(/\/$/, '')).digest('hex') : null;
   const invalid = (!fixtureKey && body.itemKey) || !providers.has(source) ||
     !channels.has(channel) || !title || title.length > 120 ||
     (itemKey !== null && (typeof itemKey !== 'string' || !/^[\w:/-]{1,170}$/.test(itemKey))) ||

@@ -114,9 +114,10 @@ test('web-derived Threads drafts offer confirmation on all slots without storing
     info:{fixture:false,approvedMedium:'instagram'},dailyDraft:{save:()=>true},syncResume:()=>{},
     note:{},restorePostControls:()=>{},element:nodes,button:(label,fn)=>({...nodes('button',label),fn}),
     dailyHistory:{list:()=>[],date:()=>'2026-12-24',confirm:(...args)=>{calls.push(args);return true;}},
-    renderDailyHistory:()=>{},approvedLink:null,officialProduct:{hidden:false},linkState:nodes('p'),
+    renderDailyHistory:()=>{},approvedLink:null,selectedSource:'yahoo',rakutenLinkProof:null,officialProduct:{hidden:false},linkState:nodes('p'),
     direct:nodes('details'),yahooHelp:nodes('a'),makerEvidence:nodes('details')};
-  vm.createContext(ctx);vm.runInContext(block+'\nsyncDaily()',ctx);
+  const combine=source.slice(source.indexOf('  function canCombineLink()'),source.indexOf('  function syncCombined()'));
+  vm.createContext(ctx);vm.runInContext(combine+block+'\nsyncDaily()',ctx);
   const rows=ctx.daily.children.filter(n=>n.tag==='div');
   assert.equal(rows.length,3);
   for(const row of rows){
@@ -190,4 +191,15 @@ test('automatic selection prefers explicit model while retaining JAN-only fallba
     prepareProduct:async(p)=>{chosen.push(p.code);return {ok:false,outcome:'insufficient'};}};
   vm.runInNewContext(block,ctx);await action();assert.deepEqual(chosen,['model']);
   await action();assert.deepEqual(chosen,['model','jan']);
+});
+
+test('Rakuten combined copying requires an approved text, link and unexpired API proof',()=>{
+  const block=source.slice(source.indexOf('  function canCombineLink()'),source.indexOf('  function syncCombined()'));
+  const ctx={approvedLink:'verified',approvedText:{value:'PR'},selectedSource:'rakuten',rakutenLinkProof:{until:Date.now()+60000},channel:{value:'threads'},info:{}};
+  vm.createContext(ctx);
+  assert.equal(vm.runInContext(block+'\ncanCombineLink()',ctx),true);
+  ctx.rakutenLinkProof.until=Date.now()-1;
+  assert.equal(vm.runInContext('canCombineLink()',ctx),false);
+  ctx.rakutenLinkProof.until=Date.now()+60000;ctx.approvedText=null;
+  assert.equal(vm.runInContext('canCombineLink()',ctx),false);
 });

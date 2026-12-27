@@ -9,6 +9,7 @@ import { copyResult } from './personal/copy.mjs';
 import { threadsPlan } from './personal/threads-plan.mjs';
 import { activeGrant, redisCommand, withReservation } from './personal/reservation.mjs';
 import { ledger, officialLink, yahooReferralSettings } from './personal/ledger.mjs';
+import { rakutenLinkProof } from './personal/rakuten-link.mjs';
 
 const privateHeaders = {
   'Cache-Control': 'no-store',
@@ -195,7 +196,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
         }
         if (url.pathname === '/api/personal-link' && request.method === 'POST') {
           if (body.source === 'yahoo' && body.channel !== env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL) return json({}, 400);
-          const link = officialLink(body.source, body.target, body.affiliate, env);
+          const link = officialLink(body.source, body.target, body.affiliate, env, owner, body.rakutenLinkProof);
           return link ? json({ link }) : json({ message: '公式リンクの商品先を確認できません。' }, 400);
         }
         if (url.pathname === '/api/personal-ledger') {
@@ -234,7 +235,11 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const result = await reservedCatalog(provider, params, env, grant, command, providerFetch, policy);
           if (result.state === 'completed') {
             const data = result.result;
-            if (provider !== 'yahoo' || !Array.isArray(data.products)) return json(data);
+            if (!Array.isArray(data.products)) return json(data);
+            if (provider === 'rakuten') return json({...data, products:data.products.map(p => {
+              const proof=rakutenLinkProof(p,env,owner);
+              return proof ? {...p,rakutenLinkProof:proof} : {...p,affiliateUrl:null};
+            })});
             const matchIndependent = independentMatcher(env,owner);
             const known = new Set(editorialProducts(env).map(row=>row.target));
             return json({...data, products:data.products.map(p => {

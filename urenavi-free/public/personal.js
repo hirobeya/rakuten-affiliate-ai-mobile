@@ -294,7 +294,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         const withLink = button('PR文と照合済みリンクをコピー', () => copyReviewed(true));
         withLink.dataset.dailyLink = '';
         withLink.disabled=posted;
-        withLink.hidden = !(approvedLink && editorialTarget && info.approvedMedium === channel.value);
+        withLink.hidden = !canCombineLink();
         row.append(withLink);
         if (editorialTarget) row.append(makerEvidence);
         if (!officialProduct.hidden) {
@@ -343,6 +343,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   function syncTransfer() {
     transfer.hidden = !threadsIntent(approvedText?.value, channel.value, info.fixture);
     syncDaily();
+    syncCombined();
     syncCreatePosts();
     compose.hidden = !daily.hidden;
     transfer.querySelector('p').hidden = !daily.hidden;
@@ -359,8 +360,12 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     daily.replaceChildren();
     syncCreatePosts();
   }
+  function canCombineLink() {
+    return Boolean(approvedLink && approvedText?.value && (selectedSource === 'rakuten' ?
+      rakutenLinkProof && rakutenLinkProof.until > Date.now() : editorialTarget && info.approvedMedium === channel.value));
+  }
   function syncCombined() {
-    combined.hidden = !(approvedLink && editorialTarget && info.approvedMedium === channel.value);
+    combined.hidden = !canCombineLink();
     if (!linkState.hidden) linkState.textContent=approvedLink && editorialTarget && info.approvedMedium===channel.value ? '正規リンク：照合済み' : '正規リンク：未照合（Yahoo!公式発行リンクを本人が取得・確認）';
     const dailyLink = daily.querySelector('[data-daily-link]');
     if (dailyLink) dailyLink.hidden = combined.hidden;
@@ -531,7 +536,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     if (introductionOnly && (withLink || toThreads || !approvedText?.original || section.hidden || document.body.dataset.personalView !== 'prepare')) return;
     if (toThreads && (compose.disabled || transfer.hidden || withLink)) return;
     const link = withLink === true ? approvedLink : null;
-    if (withLink === true && (!link || !editorialTarget || info.approvedMedium !== channel.value)) return;
+    if (withLink === true && !canCombineLink()) return;
+    const target = productUrl.value;
     const approval = approvedText;
     const input = editorialTarget && approval ? JSON.parse(approval.input) : copyInput(true);
     const reviewing = revision;
@@ -552,8 +558,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         return intro;
       }
       if (link) {
-        const checked = await request('/api/personal-link', {channel:channel.value,source:selectedSource,target:input.target,affiliate:link});
-        if (checked.link !== link || revision !== reviewing || section.hidden || approvedLink !== link) throw new Error();
+        const checked = await request('/api/personal-link', {channel:channel.value,source:selectedSource,target,affiliate:link,...linkProofFields()});
+        if (checked.link !== link || revision !== reviewing || section.hidden || approvedLink !== link || productUrl.value !== target) throw new Error();
         return result.text + '\n' + link;
       }
       return result.text;
@@ -584,6 +590,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     }
   }
   let approvedLink = null;
+  let rakutenLinkProof = null;
+  const linkProofFields = () => selectedSource === 'rakuten' && rakutenLinkProof ? {rakutenLinkProof} : {};
   linkSource.addEventListener('change', () => {
     selectedSource = linkSource.value;
     yahooHelp.hidden = selectedSource !== 'yahoo';
@@ -593,6 +601,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     itemKey = undefined;
     reintroOf = null;
     productUrl.value = affiliateUrl.value = '';
+    rakutenLinkProof = null;
     updateProductLinks();
   });
   for (const name of ['input', 'change']) form.addEventListener(name, event => {
@@ -602,6 +611,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     if (event.target !== affiliateUrl) resetCard();
     if (event.target === productUrl || event.target === affiliateUrl) {
       approvedLink = null;
+      rakutenLinkProof = null;
       if (event.target === productUrl) updateProductLinks();
     } else {
       approvedText = null;
@@ -622,7 +632,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     const reviewing = revision;
     try {
       const result = await request('/api/personal-link', {
-        source: selectedSource, channel:channel.value, target: productUrl.value, affiliate: affiliateUrl.value
+        source: selectedSource, channel:channel.value, target: productUrl.value, affiliate: affiliateUrl.value, ...linkProofFields()
       });
       if (reviewing !== revision) return;
       approvedLink = result.link ?? null;
@@ -756,6 +766,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         productUrl.readOnly = false;
         productUrl.value = affiliateUrl.value = '';
         approvedLink = null;
+        rakutenLinkProof = null;
         itemKey = post.item_key.startsWith('yahoo-link:') ? undefined : post.item_key;
         reintroOf = post.post_id;
         catalogTitle = null;
@@ -856,7 +867,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
           catalogTitle === title.value && !confirmed.checked ? '提供元の商品' : title.value,
         channel: channel.value,
         ...operation, itemKey, reintroOf, reintroConfirmed: reintroOf !== null,
-        ...(approvedLink ? { target: productUrl.value, affiliate: approvedLink } :
+        ...(approvedLink ? { target: productUrl.value, affiliate: approvedLink, ...linkProofFields() } :
           selectedSource === 'yahoo' && !officialProduct.hidden ? { target: productUrl.value } : {})
       });
       if (resolveReceipt(operation, receipt)) await renderLedger();
@@ -869,7 +880,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   evidence.append(button('初稿を作成', () => review(false)), button('編集後を審査', () => review(true)),
     button('PR付き文章をコピー', copyReviewed));
   linkDetails.append(button('リンクを照合', () => matchLink()), button('確認済みリンクをコピー', async () => {
-      if (!approvedLink) { note.textContent = '先にリンクを照合してください。'; return; }
+      if (!approvedLink || (rakutenLinkProof && rakutenLinkProof.until <= Date.now())) { note.textContent = '先にリンクを照合してください。'; return; }
       try { await navigator.clipboard.writeText(approvedLink); note.textContent = 'リンクをコピーしました。'; }
       catch { note.textContent = 'クリップボードを利用できません。'; }
     }));
@@ -877,6 +888,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       if (pendingBlocksChanges()) return;
       try { storage.clearDraft(); dailyDraft.clear(); syncResume(); } catch { note.textContent = '端末の下書きを消去できません。'; return; }
       approvedText = approvedLink = null;
+      rakutenLinkProof = null;
       revision++;
       form.reset();
       selectedSource = linkSource.value;
@@ -915,6 +927,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     productUrl.readOnly = Boolean(productUrl.value);
     affiliateUrl.value = event.detail.affiliateUrl && (selectedSource !== 'yahoo' || info.yahooLink) ?
       event.detail.affiliateUrl : '';
+    rakutenLinkProof = selectedSource === 'rakuten' && !info.fixture ? event.detail.rakutenLinkProof ?? null : null;
     setCopyFixture(info.fixture ? event.detail.copyFixtureRef ?? null : null);
     approvedLink = null;
     itemKey = info.fixture ? event.detail.itemKey : undefined;
@@ -979,6 +992,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     productUrl.readOnly = Boolean(input.target);
     affiliateUrl.value = '';
     approvedLink = null;
+    rakutenLinkProof = null;
     itemKey = undefined;
     reintroOf = null;
     setCopyFixture(null);
