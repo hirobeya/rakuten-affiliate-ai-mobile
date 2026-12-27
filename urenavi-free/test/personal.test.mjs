@@ -136,6 +136,38 @@ test('GitHub OAuth proves the one owner before serving assets or API and binds s
   assert.match(logout.headers.getSetCookie()[0], /^__Host-urenavi-session=;.*Max-Age=0/);
 });
 
+test('owner-only Rakuten readiness reports configuration and closed release without secrets or upstream calls', async () => {
+  let outbound = 0;
+  const forbidden = async () => { outbound++; throw Error('no outbound calls'); };
+  const app = personalWorker({ auth: async () => owner, providerFetch: forbidden, redisFetch: forbidden, usageFetch: forbidden });
+  const read = async env => (await app.fetch(request('/api/personal-status'), { PERSONAL_ORIGIN: origin, ...env })).json();
+  const empty = await read({});
+  assert.deepEqual(empty.rakutenReadiness, {
+    applicationIdConfigured:false, accessKeyConfigured:false, affiliateIdConfigured:false,
+    affiliateOwnerMatched:false, originMatched:false, releaseApproved:false, reservationConfigured:false
+  });
+  const id = 'fixture-private-affiliate-id';
+  const env = {
+    URENAVI_FREE_RAKUTEN_APP_ID:'fixture-private-app-id',
+    URENAVI_FREE_RAKUTEN_ACCESS_KEY:'fixture-private-access-key',
+    URENAVI_FREE_RAKUTEN_AFFILIATE_ID:id,
+    URENAVI_FREE_APPROVED_AFFILIATE_HASH:createHash('sha256').update(id).digest('hex'),
+    URENAVI_FREE_RAKUTEN_ORIGIN:origin,
+    URENAVI_FREE_REDIS_URL:'https://fixture.upstash.io', URENAVI_FREE_REDIS_TOKEN:'fixture-private-redis-token'
+  };
+  const configured = await read(env);
+  assert.deepEqual(configured.rakutenReadiness, {
+    applicationIdConfigured:true, accessKeyConfigured:true, affiliateIdConfigured:true,
+    affiliateOwnerMatched:true, originMatched:true, releaseApproved:false, reservationConfigured:true
+  });
+  assert.equal((await read({...env, URENAVI_FREE_APPROVED_AFFILIATE_HASH:'wrong'})).rakutenReadiness.affiliateOwnerMatched,false);
+  assert.equal((await read({...env, URENAVI_FREE_RAKUTEN_ORIGIN:'https://other.example'})).rakutenReadiness.originMatched,false);
+  assert.doesNotMatch(JSON.stringify(configured), /fixture-private|upstash|[a-f0-9]{64}/);
+  const anonymous = personalWorker({auth:async()=>null,providerFetch:forbidden});
+  assert.equal((await anonymous.fetch(request('/api/personal-status'),{PERSONAL_ORIGIN:origin,...env})).status,401);
+  assert.equal(outbound,0);
+});
+
 test('personal search uses the reserved adapter and isolates closed providers', async () => {
   const now = Math.floor(Date.now() / 1000);
   const grant = { unit: 'fixture-yahoo', start: now - 1, end: now + 120, remaining: 5 };
