@@ -152,6 +152,19 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
         if (url.pathname === '/api/personal-status' && request.method === 'GET') {
           return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: liveMode(env) ? { ...release, yahoo: { status: '実検索有効', live: true } } : release,
             apiCopy: apiCopyAvailable(env), webSearch: webAvailable(env),
+            // Only booleans: the owner can identify missing prerequisites without
+            // opening Cloudflare or disclosing credential values/hashes. No calls.
+            rakutenReadiness: {
+              applicationIdConfigured: Boolean(env.URENAVI_FREE_RAKUTEN_APP_ID),
+              accessKeyConfigured: Boolean(env.URENAVI_FREE_RAKUTEN_ACCESS_KEY),
+              affiliateIdConfigured: /^[\w.-]+$/.test(env.URENAVI_FREE_RAKUTEN_AFFILIATE_ID ?? ''),
+              affiliateOwnerMatched: typeof env.URENAVI_FREE_RAKUTEN_AFFILIATE_ID === 'string' &&
+                /^[\w.-]+$/.test(env.URENAVI_FREE_RAKUTEN_AFFILIATE_ID) &&
+                createHash('sha256').update(env.URENAVI_FREE_RAKUTEN_AFFILIATE_ID).digest('hex') === env.URENAVI_FREE_APPROVED_AFFILIATE_HASH,
+              originMatched: env.URENAVI_FREE_RAKUTEN_ORIGIN === env.PERSONAL_ORIGIN,
+              releaseApproved: Boolean(approvedGrant('rakuten', env)),
+              reservationConfigured: Boolean(env.URENAVI_FREE_REDIS_URL && env.URENAVI_FREE_REDIS_TOKEN)
+            },
             editorial: env.PERSONAL_FIXTURES === 'false' ? editorialProducts(env) : [],
             yahooLink: Boolean(yahooReferralSettings(env)),
             approvedMedium: yahooReferralSettings(env)
