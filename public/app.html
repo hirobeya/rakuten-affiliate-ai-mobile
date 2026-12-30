@@ -689,6 +689,21 @@ input,select{
 @media(max-width:520px){.proActions,.proChecks{grid-template-columns:1fr}}
 </style>
 <link id="personal-ui-style" rel="stylesheet" href="/personal-ui.css" media="not all">
+<script>
+// Mark the personal search entry before the body can paint, including a
+// reload or an authentication return on the dedicated branch alias.
+if(location.hostname==='rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app'||location.hash.startsWith('#urenavi-search=')){
+  document.documentElement.dataset.personalSearchEntry='true';
+}
+</script>
+<style id="personal-entry-guard">
+html[data-personal-search-entry="true"] #appRoot > main.w { display: none !important; }
+#personal-search-unavailable { display: none; }
+html[data-personal-search-entry="true"] #personal-search-unavailable:not([hidden]) {
+  display: block; margin: 24px auto; max-width: 480px; padding: 24px;
+  color: #19336c; background: #ebf8ff; border: 1px solid #b9dff1; border-radius: 16px;
+}
+</style>
 </head>
 
 <body>
@@ -736,6 +751,7 @@ input,select{
   </div>
 </div>
 
+<section id="personal-search-unavailable" hidden role="status">個人専用検索の接続を確認できませんでした。<p><a href="https://urenavi-personal.hirobeya.workers.dev/">個人専用版に戻る</a></p></section>
 <div id="appRoot">
 
 <main class="w">
@@ -1051,6 +1067,7 @@ function showLogin(
   type=''
 ){
 
+  document.getElementById('personal-search-unavailable').hidden=true;
   if(document.getElementById('personal-search-ui'))personalUiStyle(false);
   accessGeneration++;
   lastSearchItems=[];
@@ -1141,11 +1158,31 @@ async function showApp(session) {
     currentAppSession=session;
     currentAccessPlan=String(access.plan||'base');
     await updateDebugExportAccess();
+    if(generation!==accessGeneration)return;
+    const personalEntry=document.documentElement.dataset.personalSearchEntry==='true';
+    const unavailable=document.getElementById('personal-search-unavailable');
+    if(personalEntry&&(!personalSearchEnabled||currentAccessPlan!=='owner')){
+      // Never fall through to the legacy ROOM interface on this entry.
+      appRoot.style.display='none';
+      authGate.style.display='none';
+      unavailable.hidden=false;
+      return;
+    }
+    unavailable.hidden=true;
+    userMail.textContent=session.user.email||'';
+    if(personalSearchEnabled && currentAccessPlan==='owner'){
+      // Prepare the personal UI before revealing the app. The legacy main
+      // must remain hidden even during authentication refresh and CSS loads.
+      document.documentElement.dataset.personalSearchEntry='true';
+      restoreSearchState(session.user.email||'');
+      mountPersonalSearchUI();
+      authGate.style.display='none';
+      appRoot.style.display='block';
+      return;
+    }
     authGate.style.display='none';
     appRoot.style.display='block';
-    userMail.textContent=session.user.email||'';
     restoreSearchState(session.user.email||'');
-    if(personalSearchEnabled && currentAccessPlan==='owner'){mountPersonalSearchUI();return;}
     updateUpgradeUi(access);
     await configureIntegratedPro(!!access.pro);
   } catch {
@@ -2323,6 +2360,8 @@ async function updateDebugExportAccess(){
   }catch{
     preview=false;
     runtimeKnown=false;
+    modeAPreview=false;
+    personalSearchEnabled=false;
   }
   if($('#modeASlots'))$('#modeASlots').hidden=!modeAPreview;
   if(modeAPreview){
