@@ -43,19 +43,21 @@ const makers=[
   {brand:'サーモス',domain:'thermos.jp',re:/サーモス|THERMOS/i},
   {brand:'アイリスオーヤマ',domain:'irisohyama.co.jp',re:/アイリスオーヤマ|IRIS OHYAMA/i},
   {brand:'アイリスオーヤマ',domain:'irisplaza.co.jp',re:/アイリスプラザ/i,retail:true},
+  {brand:'タニタ',domain:'tanita.co.jp',re:/タニタ|TANITA/i},
 ];
 // Controlled product-type vocabulary only; no individual model registry or merchant sales copy.
 const types=['デスクライト','テーブルランプ','電気スタンド','電気ケトル','電気ポット','キッチンスケール','モバイルモニター','電動ブラシ','衣類スチーマー','折りたたみ傘','収納ボックス','真空断熱ボトル','水筒'];
-const productType=title=>types.find(type=>title.includes(type))??null;
-const sameType=(title,type)=>!type||title.includes(type)||(['デスクライト','テーブルランプ','電気スタンド'].includes(type)&&/デスクライト|テーブルランプ|電気スタンド/.test(title))||(['水筒','真空断熱ボトル'].includes(type)&&/水筒|真空断熱ボトル|ステンレスボトル|ステンレスマグ|マグボトル/.test(title));
+const typeAliases={'キッチンスケール':/キッチンスケール|クッキングスケール|料理用はかり|料理はかり/u};
+const productType=title=>types.find(type=>title.includes(type)||typeAliases[type]?.test(title))??null;
+const sameType=(title,type)=>!type||title.includes(type)||typeAliases[type]?.test(title)||(['デスクライト','テーブルランプ','電気スタンド'].includes(type)&&/デスクライト|テーブルランプ|電気スタンド/.test(title))||(['水筒','真空断熱ボトル'].includes(type)&&/水筒|真空断熱ボトル|ステンレスボトル|ステンレスマグ|マグボトル/.test(title));
 export function webLookup(product,env,owner,now=Date.now(), bridged=false) {
   const title=norm(product?.title);
   if (!gate(env) || !owner || !(allowedProvider(env,product?.source) || (bridged && product?.source==='rakuten' && owner==='github:53428262')) || listingProvider(product?.productUrl)!==product?.source ||
       (product.lookupCondition && product.lookupCondition!=='new') || !title || title.length>300 || blocked.test(title)) return null;
   const models=modelTokens(title);
   const gtin=validGTIN(product.lookupJAN)?product.lookupJAN:null;
-  const brands=makers.filter(m=>m.re.test(title));
-  const maker=brands.length===1 ? brands[0].brand : null;
+  const brands=[...new Set(makers.filter(m=>m.re.test(title)).map(m=>m.brand))];
+  const maker=brands.length===1 ? brands[0] : null;
   const category=productType(title);
   // Listings that combine multiple capacities do not identify a specific
   // purchasable variant, even when the provider reports one JAN.
@@ -86,6 +88,9 @@ const generic = [
   {key:'fold',re:/折りたたんで収納(?:できる|できます)/g,format:()=> '折りたたんで収納できる',type:'fold'},
   {key:'resolution',re:/(?:画面解像度|解像度)\s*[:：]?\s*(\d{3,4})\s*[×xX]\s*(\d{3,4})(?:\s*(?:ピクセル|画素|px))?(?![\d×])/g,format:m=>'画面解像度'+m[1]+'×'+m[2],type:'display'},
   {key:'precision',re:/(?:最小表示|計量単位|最小目盛)\s*(?:[:：|]\s*)?(0\.\d{1,3}|[1-9]\d?)\s*g(?![a-z\d]|\s*(?:[〜～]|以上|以下|未満|超))/g,format:m=>'計量単位'+m[1]+'g',type:'precision'},
+  {key:'maxWeigh',re:/最大計量\s*[:：]?\s*(\d{1,5})\s*g(?![a-z])/g,format:m=>'最大計量'+m[1]+'g',type:'precision'},
+  {key:'normalWeigh',re:/通常計量単位\s*[:：]?\s*(\d+(?:\.\d+)?)\s*g(?![a-z])/g,format:m=>'通常計量単位'+m[1]+'g',type:'precision'},
+  {key:'microWeigh',re:/微量計量\s*(0\.\d+)g[（(](\d+)〜(\d+)g[）)]・(0\.\d+)g[（(](\d+)〜(\d+)g[）)]/g,format:m=>'微量計量'+m[1]+'g（'+m[2]+'〜'+m[3]+'g）・'+m[4]+'g（'+m[5]+'〜'+m[6]+'g）',type:'precision'},
   {key:'brightness',re:/明るさを(?:[1-9]\d?段階で)?調整(?:できる|できます)|(?:無段階調光|調光・調色機能付き|調光機能付き)/g,format:m=>m[0].startsWith('明るさを')?m[0].replace(/できます$/,'できる'):'明るさを調整できる',type:'brightness'},
   {key:'lightColor',re:/調光・調色機能付き|調色機能付き|光の色を調整(?:できる|できます)/g,format:()=>'光の色を調整できる',type:'brightness'},
   {key:'lightMemory',re:/明るさのメモリー機能付き|明るさを記憶する機能/g,format:()=>'明るさの記憶機能付き',type:'brightness'},
@@ -155,8 +160,16 @@ function exactOfficialDetail(r,identity) {
 }
 // Isolate explicitly labelled product sections from an exact-model page.
 // Never ingest related products, reviews, navigation or neighbouring variants.
+function officialSeriesDetail(r,identity) {
+  const group=hostGroup(r.url), title=norm(r.title);
+  const maker=makers.find(m=>!m.retail&&m.domain===group&&m.brand===identity.maker);
+  if(!maker||!identity.model||!identity.category||!title||blocked.test(title)||!exact(title,identity.model)||!sameType(title,identity.category)||modelTokens(title).length<2)return false;
+  const u=new URL(r.url);
+  return /\/(?:product|products)\//i.test(u.pathname)&&!/(?:^|\/)en(?:\/|$)/.test(u.pathname);
+}
+const isOfficialCandidate=(r,p)=>exactOfficialDetail(r,p)||officialSeriesDetail(r,p);
 function chooseOfficialCandidate(results,p,target) {
-  const candidates=[...new Map(results.filter(r=>exactOfficialDetail(r,p)).map(r=>[r.url,{url:r.url,title:r.title}])).values()];
+  const candidates=[...new Map(results.filter(r=>isOfficialCandidate(r,p)).map(r=>[r.url,{url:r.url,title:r.title}])).values()];
   if(candidates.length===1)return candidates[0];
   // Marketplace item path can corroborate the official shop's exact SKU.
   // Never invent an official URL or pick arbitrarily between different products.
@@ -205,7 +218,7 @@ function officialFacts(r,identity) {
   if(strict&&(!identity.category||!sameType(title,identity.category)||!exact(title,identity.model)||modelTokens(title).some(m=>m!==identity.model)))return null;
   if(maker.retail&&!(u.pathname==='/index.php'&&u.searchParams.get('KB')==='SHOSAI'&&/^[A-Z0-9]+$/.test(u.searchParams.get('SID')??'')))return null;
   const passages=[norm(r.content),norm(r.raw_content)].filter(x=>x.length&&x.length<=60000);
-  const values=new Map([['capacity',new Set()],['mass',new Set()]]);
+  const values=new Map(['capacity','mass','maxWeigh','normalWeigh','microWeigh'].map(key=>[key,new Set()]));
   const unlabelledCapacity=new Set();
   const add=(key,v,label='')=>{
     const m=v.match(/^\[?\s*(\d{1,4}(?:\.\d{1,3})?)\s*(mL|ml|ML|L|リットル|kg|g)?\s*\]?$/);
@@ -217,6 +230,28 @@ function officialFacts(r,identity) {
       values.get(key).add('本体重量'+(/約/.test(label)?'約':'')+String(Math.round(Number(m[1])*(unit==='kg'?1000:1)))+'g');
     }
   };
+  // A table column can identify multiple models explicitly, separated by '/'.
+  // An empty leading header is accepted only on a verified maker series detail;
+  // the selected model must occur in exactly one column.
+  const tableHeader=cells=>{
+    const groups=cells.slice(1).map(v=>v.split('/').map(x=>x.trim().toUpperCase()));
+    if(!groups.length||!groups.every(g=>g.length&&g.every(v=>/^[A-Z0-9-]{3,30}$/.test(v)&&/[A-Z]/.test(v)&&/\d/.test(v))))return undefined;
+    const matches=groups.flatMap((g,i)=>g.includes(identity.model)?[i]:[]);
+    return matches.length===1&&groups.flat().filter(v=>v===identity.model).length===1?{index:matches[0],count:groups.length}:undefined;
+  };
+  const addScale=(label,raw)=>{
+    if(identity.category!=='キッチンスケール')return;
+    const v=raw.trim().replace(/\s+/g,' ');
+    if(/^(?:計量範囲|最大計量)(?:\s+計量できる範囲のことです。)?$/.test(label)){
+      const m=v.match(/^(?:0\s*[~〜～]\s*)?(\d{1,5})\s*g$/);
+      if(m&&Number(m[1])>0)values.get('maxWeigh').add('最大計量'+Number(m[1])+'g');
+    }
+    if(!/^最小表示(?:\s+表示できる最小値です。)?$/.test(label))return;
+    const m=v.match(/^(\d+(?:\.\d+)?)\s*g(?:\s+微量モード\s*[:：]\s*(0\.\d+)g\s*\(\s*(\d+)\s*[~〜～]\s*(\d+)g\s*\)\s*(0\.\d+)g\s*\(\s*(\d+)\s*[~〜～]\s*(\d+)g\s*\))?$/);
+    if(!m||Number(m[1])<=0)return;
+    values.get('normalWeigh').add('通常計量単位'+m[1]+'g');
+    if(m[2]&&Number(m[3])<Number(m[4])&&Number(m[4])===Number(m[6])&&Number(m[6])<Number(m[7])&&Number(m[2])<Number(m[5])&&Number(m[5])<Number(m[1]))values.get('microWeigh').add('微量計量'+m[2]+'g（'+m[3]+'〜'+m[4]+'g）・'+m[5]+'g（'+m[6]+'〜'+m[7]+'g）');
+  };
   for(const passage of passages) {
     let header, modelRows=false;
     for (const row of passage.split('\n')) {
@@ -224,9 +259,9 @@ function officialFacts(r,identity) {
       if(cells.length<2) {header=undefined;modelRows=false;continue;}
       if (/^(?:品番|型番|型式|商品番号|モデル)$/.test(cells[0])) {
         modelRows=cells.length===2 && /^(?:サイズ|容量|実容量)$/.test(cells[1]);
-        const models=cells.slice(1);
-        const matches=models.map((v,i)=>v.toUpperCase()===identity.model?i:-1).filter(i=>i>=0);
-        header=matches.length===1 && models.every(v=>/^[A-Z0-9-]{3,30}$/i.test(v))?{index:matches[0],count:models.length}:undefined;
+        header=tableHeader(cells);
+      } else if(cells[0]===''&&officialSeriesDetail(r,identity)){
+        header=tableHeader(cells);modelRows=false;
       } else if (modelRows && cells[0].toUpperCase()===identity.model && cells.length===2) {
         add('capacity',cells[1]);
       } else if (cells[0].toUpperCase()===identity.model && cells.length===2) {
@@ -241,6 +276,7 @@ function officialFacts(r,identity) {
         const label=cells[0];
         if(/^(?:実容量|容量)(?:\s*\(?\[?(?:mL|ml|L|リットル)\]?\)?)?$/.test(label)) add('capacity',vals[header.index],label);
         if(/^(?:本体重量|本体質量|質量|重量)(?:\s*\(?約?\s*(?:kg|g)?\)?)?$/.test(label)) add('mass',vals[header.index],label);
+        addScale(label,vals[header.index]);
       }
     }
   }
@@ -254,7 +290,7 @@ function officialFacts(r,identity) {
     else facts.set(key,entry);
   }
   for (const [key,observed] of values) {
-    const type=key==='mass'?'weight':'capacity';
+    const type=key==='mass'?'weight':key==='capacity'?'capacity':'precision';
     if(observed.size>1) facts.set(key,{value:null,type});
     if(observed.size===1){
       const value=[...observed][0];
@@ -264,7 +300,7 @@ function officialFacts(r,identity) {
   // Only a manufacturer page with the selected model verified in its own
   // spec table may contribute shared series features. Ignore product lists,
   // accessories, variant-specific features and unbounded navigation.
-  if ([...values.values()].some(v=>v.size===1)) {
+  if (['capacity','mass'].some(k=>values.get(k).size===1)) {
     const sharedFields=generic.filter(f=>['dishwasher','gasket','detach','visibility','fold','adjust'].includes(f.key));
     for (const passage of passages) {
       const start=passage.search(/(?:^|\n)\s*#{0,6}\s*(?:特長|特徴|商品特長)\s*(?=\n|$)/u);
@@ -382,8 +418,10 @@ export function renderWebCopy(title,evidence) {
   if (motion && (brush || pad)) return paragraph('細いすき間と広い面、掃除する場所によって使いたい道具は違いますよね。',title+'。'+specs,'電動ブラシの動き方と付属部品の種類を重視して、掃除する場所に合う道具を探している方に。');
   const resolution=get(/^画面解像度\d+×\d+$/);
   if (resolution && /モニター|ディスプレイ/u.test(title)) return paragraph('外出先でも資料を見ながら作業したいとき、画面の見え方は選ぶ基準になりますよね。',title+'。'+specs,'文字や画像を扱う方に。手持ちの画面の解像度と比べて選びたい一台です。');
-  const precision=get(/^計量単位[\d.]+g$/);
-  if (precision && /スケール|はかり/u.test(title)) return paragraph('お菓子作りや料理では、材料を少しずつ足して量りたい場面がありますね。',title+'。'+specs,'レシピに合わせて、どの単位で量れるかを重視する方に。');
+  const precision=get(/^(?:通常)?計量単位[\d.]+g$/);
+  const micro=get(/^微量計量/), maxWeigh=get(/^最大計量[\d]+g$/);
+  if (precision && micro && maxWeigh && /スケール|はかり/u.test(title)) return paragraph('パンやお菓子作りで、少量の材料とまとまった量の材料を量り分けたいときに。',title+'。'+specs,'微量計量と通常の計量を使い分けられるので、イーストなどの少量の材料から粉類まで量りたい方に。');
+  if ((precision||maxWeigh) && /スケール|はかり/u.test(title)) return paragraph('お菓子作りや料理では、材料を少しずつ足して量りたい場面がありますね。',title+'。'+specs,'レシピに合わせて、どの単位で量れるかを重視する方に。');
   const brightness=get(/^明るさを(?:\d+段階で)?調整できる$/);
   if (brightness && /ライト|照明|ランプ|電気スタンド/u.test(title)) return paragraph('日中の書き物と夜の読書では、手元に欲しい明るさが違いますよね。',title+'。'+specs,
     has('光の色を調整できる')?'明るさだけでなく光の色も選べるので、作業や読書の場面に合わせて机の照明を使い分けたい方に。':'読書やデスク作業に合わせて明るさを選びたい方に。');
@@ -417,6 +455,15 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
   if(p.category){
     const previous=await withReservation({...grant,operation:JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10),'category-v2',p.category]),recoverOnly:true,send:async()=>{throw new Error('read only');}});
     if(previous.state==='completed')prior=previous.result;
+    // A newly recognized product-type alias must not replay the older
+    // uncategorized general request. Read its receipt before new discovery.
+    if(!prior){
+      const legacy=await withReservation({...grant,operation:JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10)]),recoverOnly:true,send:async()=>{throw new Error('read only');}});
+      if(legacy.state==='completed'){
+        if(acceptableWebResult(legacy.result?.match))return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...legacy.result.match})};
+        prior=legacy.result;
+      }
+    }
     if(previous.state==='completed'&&acceptableWebResult(previous.result?.match))return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...previous.result.match})};
   }
   const runSearch=(operation,officialOnly=false)=>withReservation({...grant,operation,
@@ -467,10 +514,10 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
         // Only bounded product sections can contribute after extraction.
         const row={...candidate,raw_content:data.results[0].raw_content};
         const bounded=boundedOfficialFacts(row,p);
-        const extracted=bounded?.facts.size?corroborate([bounded.source],p,detailDiagnostics):null;
+        const extracted=officialSeriesDetail(row,p)?corroborate([row],p,detailDiagnostics):bounded?.facts.size?corroborate([bounded.source],p,detailDiagnostics):null;
         return {match:extracted,diagnostics:{...diagnostics,detail:detailDiagnostics}};
       }});
-  if(!acceptableWebResult(match)&&candidate&&exactOfficialDetail(candidate,p)&&!diagnostics?.conflict&&!diagnostics?.factDomains){
+  if(!acceptableWebResult(match)&&candidate&&isOfficialCandidate(candidate,p)&&!diagnostics?.conflict&&!diagnostics?.factDomains){
     const detail=await readDetail(candidate,diagnostics);
     if(detail.state!=='completed')return {state:detail.state};
     match=detail.result?.match;diagnostics=detail.result?.diagnostics;
@@ -480,7 +527,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
         if(!recoverOnly)return {state:official.state};
       }else{
         ({match,diagnostics,candidate}=official.result??{});
-        if(!acceptableWebResult(match)&&candidate&&exactOfficialDetail(candidate,p)&&!diagnostics?.conflict&&!diagnostics?.factDomains){
+        if(!acceptableWebResult(match)&&candidate&&isOfficialCandidate(candidate,p)&&!diagnostics?.conflict&&!diagnostics?.factDomains){
           // The same exact URL has the same receipt key; it is never re-extracted.
           const next=await readDetail(candidate,diagnostics);
           if(next.state!=='completed')return {state:next.state};
@@ -489,7 +536,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
       }
     }
   }
-  if (!acceptableWebResult(match)) return {state:'insufficient',diagnostics:{...diagnostics,route:diagnostics?.route??'general'}};
+  if (!acceptableWebResult(match)) return {state:'insufficient',diagnostics:{...diagnostics,route:diagnostics?.route??'general',officialAvailable:Boolean(p.category&&p.model&&!diagnostics?.conflict&&!diagnostics?.factDomains&&diagnostics?.route!=='official-only')}};
   return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...match})};
 }
 export function webCopySource(body,env,owner,now=Date.now()) {

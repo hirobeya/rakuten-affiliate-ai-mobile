@@ -388,3 +388,57 @@ test('settled insufficient general search enters distinct official-only discover
   const again=await searchWeb({...args,body:{...args.body,recoverOnly:true}});
   assert.equal(again.state,'completed');assert.equal(queries.length,1);
 });
+
+test('recognized product aliases and exact grouped manufacturer columns: retain only selected model and explicit weighing ranges',()=>{
+  const product={...item,title:'クッキングスケール タニタ 3kg デジタル はかり TANITA KD-320'};
+  const selection=webLookup(product,env,'owner');
+  const p=JSON.parse(Buffer.from(selection.lookup.split('.')[0],'base64url'));
+  assert.equal(p.category,'キッチンスケール');assert.equal(p.maker,'タニタ');
+  const row={title:'デジタルクッキングスケールKJ-303/KJ-304/KD-320 | タニタ',url:'https://www.tanita.co.jp/product/scaleforkitchen/3437/',content:'商品仕様',
+    raw_content:'## SPECIFICATION 仕様\n| | KJ-303/KJ-304 | KD-320 |\n| --- | --- | --- |\n| 計量範囲 計量できる範囲のことです。 | 2000g | 3000g |\n| 最小表示 表示できる最小値です。 | 2g | 1g 微量モード：0.1g (0～300g) 0.5g (300～1500g) |'};
+  const identity={model:p.model,maker:p.maker,category:p.category};
+  const match=corroborate([row],identity);assert.ok(match);assert.match(match.fact,/最大計量3000g/);assert.match(match.fact,/通常計量単位1g/);assert.match(match.fact,/微量計量0\.1g（0〜300g）・0\.5g（300〜1500g）/);assert.doesNotMatch(match.fact,/2000g|単位2g/);
+  const body={provider:'yahoo',channel:'threads'};
+  const copy=copyResult(body,{...match,input:'C',origin:'web',assisted:true,maker:match.urls[0],sources:match.urls});assert.ok(copy);assert.equal(threadsPlan(body,copy).posts.length,3);
+  assert.equal(corroborate([{...row,raw_content:row.raw_content.replace('KJ-303/KJ-304 | KD-320','KD-320 | KD-320')}],identity),null);
+  assert.equal(corroborate([{...row,url:'https://unrelated.example.com/product/scaleforkitchen/3437/'}],identity),null);
+  const contradictory={...row,raw_content:row.raw_content+'\n| 計量範囲 | 1000g | 2000g |'};
+  assert.equal(corroborate([contradictory],identity),null);
+});
+
+test('uncategorized source cannot offer a nonexistent official-only operation',async()=>{
+  const lookup=webLookup(item,env,'owner');
+  let calls=0,settled;
+  const command=async(script,keys,args)=>{
+    if(script.includes("redis.call('INCR'"))return settled??'send';
+    settled=args[3];return 1;
+  };
+  const args={body:{target,lookup:lookup.lookup},env,owner:'owner',command,send:async()=>{calls++;return Response.json({results:[]});}};
+  const a=await searchWeb(args);assert.equal(a.state,'insufficient');assert.equal(a.diagnostics.officialAvailable,false);
+  const b=await searchWeb(args);assert.equal(b.state,'insufficient');assert.equal(calls,1);
+});
+
+test('alias migration reuses prior general receipt and reserves only the new official search and exact series extraction',async()=>{
+  const old=webLookup({...item,title:'KD-320'},env,'owner');
+  const next=webLookup({...item,title:'タニタ クッキングスケール KD-320'},env,'owner');
+  const saved=new Map();const calls=[];
+  const command=async(script,keys,args)=>{
+    if(script.includes("redis.call('INCR'")){if(saved.has(keys[1]))return saved.get(keys[1]);if(args[6]==='1')return 'stopped';return 'send';}
+    saved.set(keys[1],args[3]);return 1;
+  };
+  const row={title:'デジタルクッキングスケールKJ-303/KJ-304/KD-320 | タニタ',url:'https://www.tanita.co.jp/product/scaleforkitchen/3437/',content:'製品情報'};
+  const now=new Date('2026-12-30T10:00:00Z').valueOf();
+  const args={env,owner:'owner',command,now,send:async(url,init)=>{
+    const input=JSON.parse(init.body);calls.push({url,input});
+    if(calls.length===1)return Response.json({results:[]});
+    if(calls.length===2){assert.deepEqual(input.include_domains,['tanita.co.jp']);return Response.json({results:[row]});}
+    assert.equal(url,'https://api.tavily.com/extract');assert.deepEqual(input.urls,[row.url]);
+    return Response.json({results:[{url:row.url,raw_content:'| | KJ-303/KJ-304 | KD-320 |\n| 計量範囲 | 2000g | 3000g |\n| 最小表示 | 2g | 1g |'}],failed_results:[]});
+  }};
+  assert.equal((await searchWeb({...args,body:{target,lookup:old.lookup}})).state,'insufficient');
+  // Both tokens must be valid at the same clock; webLookup uses current time, not the fixture time.
+  assert.equal((await searchWeb({...args,body:{target,lookup:next.lookup}})).state,'completed');
+  assert.equal(calls.length,3);
+  assert.equal((await searchWeb({...args,body:{target,lookup:next.lookup,recoverOnly:true}})).state,'completed');
+  assert.equal(calls.length,3);
+});
