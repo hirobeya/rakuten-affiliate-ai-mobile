@@ -504,3 +504,27 @@ test('advanced extraction preserves exact HTML model columns, rejects merged tab
   assert.equal((await searchWeb({...args,body:{...args.body,recoverOnly:true}})).state,'completed');
   assert.equal(calls.length,2);
 });
+
+test('manufacturer kettle series detail accepts abbreviated official heading and only exact labelled column',async()=>{
+  const lookup=webLookup({...item,title:'象印 電気ケトル CK-DB08'},env,'owner');
+  const row={title:'CK-DB08･10 ｜ 電気ケトル ｜ ポット・ケトル ｜ 商品情報 ｜ 象印マホービン',url:'https://www.zojirushi.co.jp/syohin/pot_kettle/kettle/ck-db/',content:'特長'};
+  const table='| | CK-DB08 | CK-DB10 |\n| 容量（L） | 0.8 | 1.0 |';
+  const p={maker:'象印',category:'電気ケトル',model:'CK-DB08'};
+  assert.match(corroborate([{...row,raw_content:table}],p).fact,/容量800mL/);
+  assert.match(corroborate([{...row,raw_content:table}],{...p,model:'CK-DB10'}).fact,/容量1000mL/);
+  assert.equal(corroborate([{...row,raw_content:table.replace('CK-DB08 | CK-DB10','CK-DB10 | CK-DB10')}],p),null);
+  assert.equal(corroborate([{...row,content:'容量1L。'}],p),null);
+  const saved=new Map(),calls=[];
+  const command=async(script,keys,args)=>{
+    if(script.includes("redis.call('INCR'"))return saved.get(keys[1])??(args[6]==='1'?'stopped':'send');
+    saved.set(keys[1],args[3]);return 1;
+  };
+  const args={body:{target,lookup:lookup.lookup},env,owner:'owner',command,send:async(url,init)=>{
+    calls.push(url);
+    if(url.endsWith('/search'))return Response.json({results:[row]});
+    assert.deepEqual(JSON.parse(init.body).urls,[row.url]);
+    return Response.json({results:[{url:row.url,raw_content:table}],failed_results:[]});
+  }};
+  assert.equal((await searchWeb(args)).state,'completed');assert.equal(calls.length,2);
+  assert.equal((await searchWeb({...args,body:{...args.body,recoverOnly:true}})).state,'completed');assert.equal(calls.length,2);
+});

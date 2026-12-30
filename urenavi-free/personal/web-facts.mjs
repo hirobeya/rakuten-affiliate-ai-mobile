@@ -150,22 +150,37 @@ function factsFrom(r,identity) {
 // For a multi-model table, use only an exact model row or the matching column;
 // never associate neighbouring variants' values with the selected model.
 // Only an exact official detail page is eligible for a separate extraction.
+// Maker titles sometimes abbreviate adjacent variants (CK-DB08・10).
+// Expand only a numeric sibling of an explicit numeric-ending model in
+// official headings, never a marketplace listing or an evidence value.
+function officialHeadingModels(title) {
+  const tokens=new Set(modelTokens(title));
+  for(const m of title.toUpperCase().matchAll(/(?<![A-Z0-9-])([A-Z]{1,8}-[A-Z0-9]*?)(\d{2,5})(?:\s*[・･/／]\s*(\d{2,5}))(?![A-Z0-9-])/g)){
+    if(m[2].length===m[3].length){tokens.add(m[1]+m[2]);tokens.add(m[1]+m[3]);}
+  }
+  return [...tokens];
+}
+function officialProductPath(u,group){
+  if(/(?:^|\/)en(?:\/|$)/.test(u.pathname))return false;
+  if(/\/(?:product|products|bottle|bottle_tumbler)\//i.test(u.pathname))return true;
+  return group==='zojirushi.co.jp'&&/^\/syohin\/(?:pot_kettle|bottle_tumbler)\/(?:kettle|pot|bottle|tumbler)\/[^/]+\/?(?:index\.html)?$/i.test(u.pathname);
+}
 function exactOfficialDetail(r,identity) {
   const group=hostGroup(r.url), title=norm(r.title);
   const maker=makers.find(m=>m.domain===group&&(!identity.maker||m.brand===identity.maker));
-  if(!maker||!identity.model||!identity.category||!title||blocked.test(title)||!exact(title,identity.model)||!sameType(title,identity.category)||modelTokens(title).some(m=>m!==identity.model))return false;
+  if(!maker||!identity.model||!identity.category||!title||blocked.test(title)||!exact(title,identity.model)||!sameType(title,identity.category)||officialHeadingModels(title).some(m=>m!==identity.model))return false;
   const u=new URL(r.url);
   if(maker.retail)return u.pathname==='/index.php'&&u.searchParams.get('KB')==='SHOSAI'&&/^[A-Z0-9]+$/.test(u.searchParams.get('SID')??'');
-  return /\/(?:product|products|bottle|bottle_tumbler)\//i.test(u.pathname)&&!/(?:^|\/)en(?:\/|$)/.test(u.pathname);
+  return officialProductPath(u,group);
 }
 // Isolate explicitly labelled product sections from an exact-model page.
 // Never ingest related products, reviews, navigation or neighbouring variants.
 function officialSeriesDetail(r,identity) {
   const group=hostGroup(r.url), title=norm(r.title);
   const maker=makers.find(m=>!m.retail&&m.domain===group&&m.brand===identity.maker);
-  if(!maker||!identity.model||!identity.category||!title||blocked.test(title)||!exact(title,identity.model)||!sameType(title,identity.category)||modelTokens(title).length<2)return false;
+  if(!maker||!identity.model||!identity.category||!title||blocked.test(title)||!officialHeadingModels(title).includes(identity.model)||!sameType(title,identity.category)||officialHeadingModels(title).length<2)return false;
   const u=new URL(r.url);
-  return /\/(?:product|products)\//i.test(u.pathname)&&!/(?:^|\/)en(?:\/|$)/.test(u.pathname);
+  return officialProductPath(u,group);
 }
 const isOfficialCandidate=(r,p)=>exactOfficialDetail(r,p)||officialSeriesDetail(r,p);
 function chooseOfficialCandidate(results,p,target) {
@@ -321,7 +336,7 @@ function officialFacts(r,identity) {
   }
   if(values.get('capacity').size && [...unlabelledCapacity].some(v=>!values.get('capacity').has(v))) for(const v of unlabelledCapacity) values.get('capacity').add(v);
   const bounded=boundedOfficialFacts(r,identity);
-  const single=factsFrom(exactOfficialDetail(r,identity)?{...r,raw_content:''}:r,identity);
+  const single=officialSeriesDetail(r,identity)?null:factsFrom(exactOfficialDetail(r,identity)?{...r,raw_content:''}:r,identity);
   if(strict&&!single&&!bounded?.facts&&!(exactOfficialDetail(r,identity)&&[...values.values()].some(v=>v.size)))return null;
   const facts=new Map(single?.facts??[]);
   for(const [key,entry] of bounded?.facts??[]){
@@ -366,7 +381,7 @@ function officialFacts(r,identity) {
 }
 export function corroborate(results,identity,diagnostics={},officialOnly=false) {
   if (!Array.isArray(results) || !identity.model && !identity.gtin) return null;
-  const sources=results.slice(0,10).map(r=>officialFacts(r,identity)??(officialOnly?null:factsFrom(r,identity))).filter(Boolean);
+  const sources=results.slice(0,10).map(r=>officialFacts(r,identity)??(officialOnly||officialSeriesDetail(r,identity)?null:factsFrom(r,identity))).filter(Boolean);
   if(!identity.maker&&new Set(sources.filter(s=>s.official&&s.brand).map(s=>s.brand)).size>1){diagnostics.conflict=true;return null;}
   diagnostics.results=results.length;
   diagnostics.eligibleDomains=new Set(sources.map(s=>s.group)).size;
