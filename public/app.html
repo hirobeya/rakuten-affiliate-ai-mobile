@@ -1021,6 +1021,7 @@ let proAvailable=false;
 let debugExportAllowed=false;
 let aiGatesFullOutput=false;
 let modeAPreview=false, personalSearchEnabled=false;
+let personalSearchFields=null;
 let aiRoomResults=new Map();
 let aiRoomReviews=new Map();
 let aiRunGeneration=0;
@@ -1054,6 +1055,7 @@ function showLogin(
   accessGeneration++;
   lastSearchItems=[];
   lastSearchKeyword='';
+  personalSearchFields=null;
   aiRoomResults=new Map();
   aiRoomReviews=new Map();
   aiRunGeneration++;
@@ -1087,10 +1089,10 @@ function bootAuth(){
 
 function saveSearchState(){
   try{
-    if(appRoot.style.display!=='block' || !lastSearchItems.length) return;
+    if(appRoot.style.display!=='block' || (!lastSearchItems.length&&!personalSearchFields)) return;
     UrenaviReturnState.save(sessionStorage,{
       email:userMail.textContent,items:lastSearchItems,
-      fields:Object.fromEntries(['k','min','max','sort'].map(id=>[id,document.getElementById(id).value])),
+      fields:personalSearchEnabled&&personalSearchFields?personalSearchFields:Object.fromEntries(['k','min','max','sort'].map(id=>[id,document.getElementById(id).value])),
       platforms:Array.from(document.querySelectorAll('.item .cb'),b=>b.dataset.p),
       scrollY:window.scrollY||0
     });
@@ -1105,13 +1107,14 @@ function restoreSearchState(email){
     if(!state) return;
     for(const id of ['k','min','max','sort']) document.getElementById(id).value=String(state.fields?.[id]||'');
     lastSearchKeyword=String(state.fields?.k||'').trim();
-    render(state.items);
+    if(personalSearchEnabled)personalSearchFields=state.fields||null;
+    render(personalSearchEnabled?readPersonalItems(state.items):state.items);
     document.getElementById('x').classList.toggle('on',!!document.getElementById('k').value);
     document.querySelectorAll('.item').forEach((el,i)=>{
       const platform=state.platforms?.[i];
       if(['room','threads','instagram'].includes(platform)) el.querySelector(`[data-p="${platform}"].tab`)?.click();
     });
-    document.getElementById('st').textContent='前回の検索結果に戻りました。価格・在庫を更新する場合は、もう一度検索してください。';
+    document.getElementById('st').textContent=personalSearchEnabled?'前回の検索結果を表示しました（再通信なし）。価格・在庫は取得時点の情報です。':'前回の検索結果に戻りました。価格・在庫を更新する場合は、もう一度検索してください。';
     requestAnimationFrame(()=>window.scrollTo(0,Math.max(0,Number(state.scrollY)||0)));
   }catch{}
 }
@@ -2212,6 +2215,35 @@ function groundedAnalysis(i){
 // Personal-only search: reuse the Cloudflare UI, never expose the old paid screen.
 const PERSONAL_HOME='https://urenavi-personal.hirobeya.workers.dev/';
 const PERSONAL_SORT={search:'standard',popular:'-reviewCount',budget:'+itemPrice',commission:'-affiliateRate'};
+function personalFieldKey(fields){
+  const k=String(fields?.k||'').normalize('NFKC').trim();
+  const aliases={'ハンディークリーナー':'ハンディクリーナー','ハンディー掃除機':'ハンディ掃除機','ハンディークリーナ':'ハンディクリーナー'};
+  const price=x=>x===''||x==null?null:Number(x);
+  return JSON.stringify([aliases[k.replace(/\s+/g,'')]||k,price(fields?.min),price(fields?.max),fields?.sort||'standard']);
+}
+function readPersonalItems(items,now=Date.now()){
+  return items.map(item=>{
+    if(!item.personalHandoff)return item;
+    try{
+      const encoded=item.personalHandoff.split('.')[0].replace(/-/g,'+').replace(/_/g,'/');
+      const ticket=JSON.parse(atob(encoded));
+      if(Number.isFinite(ticket.until)&&ticket.until>now)return item;
+    }catch{}
+    const {personalHandoff,...rest}=item;return rest;
+  });
+}
+function reusedPersonalSearch(fields){
+  try{
+    const state=UrenaviReturnState.load(sessionStorage,userMail.textContent);
+    if(!state||personalFieldKey(state.fields)!==personalFieldKey(fields))return false;
+    personalSearchFields=state.fields;
+    lastSearchKeyword=String(state.fields.k||'');
+    render(readPersonalItems(state.items));
+    $('#st').textContent='取得済みの検索結果を表示しました。楽天への再通信はしていません。期限切れの投稿準備リンクは表示しません。';
+    return true;
+  }catch{return false;}
+}
+
 function capturePersonalSearch(){
   const match=location.hash.match(/^#urenavi-search=(.+)$/);
   if(!match)return;
@@ -2219,7 +2251,7 @@ function capturePersonalSearch(){
   try{
     const value=JSON.parse(decodeURIComponent(match[1]));
     if(typeof value.keyword==='string'&&value.keyword.trim()&&value.keyword.length<=128&&Object.hasOwn(PERSONAL_SORT,value.mode)){
-      sessionStorage.setItem('urenavi-personal-query',JSON.stringify({...value,fromPersonalHome:document.referrer===PERSONAL_HOME,expires:Date.now()+5*60*1000}));
+      sessionStorage.setItem('urenavi-personal-query',JSON.stringify({...value,intent:crypto.randomUUID(),fromPersonalHome:document.referrer===PERSONAL_HOME,expires:Date.now()+5*60*1000}));
     }
   }catch{}
 }
@@ -2265,7 +2297,7 @@ function mountPersonalSearchUI(){
   }
   personalUiStyle(true);
   const shell=document.getElementById('personal-search-ui');
-  if(lastSearchKeyword&&!shell.querySelector('#keyword').value)shell.querySelector('#keyword').value=lastSearchKeyword;
+  if(lastSearchKeyword&&!shell.querySelector('#keyword').value){shell.querySelector('#keyword').value=lastSearchKeyword;if(personalSearchFields){shell.querySelector('#min-price').value=personalSearchFields.min||'';shell.querySelector('#price').value=personalSearchFields.max||'';shell.querySelector('#mode').value=Object.keys(PERSONAL_SORT).find(key=>PERSONAL_SORT[key]===personalSearchFields.sort)||'search';}}
   let query;
   try{const raw=sessionStorage.getItem('urenavi-personal-query');sessionStorage.removeItem('urenavi-personal-query');if(raw)query=JSON.parse(raw);}catch{}
   if(query&&query.expires>Date.now()&&!searching){
@@ -2273,7 +2305,7 @@ function mountPersonalSearchUI(){
     shell.querySelector('#min-price').value=query.minPrice||'';
     shell.querySelector('#price').value=query.maxPrice||'';
     shell.querySelector('#mode').value=query.mode;
-    if(query.fromPersonalHome===true && shell.querySelector('#search').reportValidity())void runModeASearch(query.auto===true,{keyword:query.keyword,minPrice:query.minPrice||'',maxPrice:query.maxPrice||'',sort:PERSONAL_SORT[query.mode]});
+    if(query.fromPersonalHome===true && shell.querySelector('#search').reportValidity())void runModeASearch(query.auto===true,{keyword:query.keyword,minPrice:query.minPrice||'',maxPrice:query.maxPrice||'',sort:PERSONAL_SORT[query.mode],intent:query.intent});
     else $('#st').textContent='検索条件を引き継ぎました。検索を押してください。';
   }
 }
@@ -3408,16 +3440,19 @@ async function runModeASearch(autoSelect=false, input=null){
   if(currentAccessPlan!=='owner'||!currentAppSession?.access_token){
     status.textContent='隔離管理者としてログインしてください。';return;
   }
+  const fields={k:keyword,min:input?.minPrice??$('#min').value,max:input?.maxPrice??$('#max').value,sort:input?.sort||$('#sort').value||'standard'};
+  const intent=personalSearchEnabled?(input?.intent||crypto.randomUUID()):null;
   searching=true;button.disabled=true;const visibleButtons=document.querySelectorAll('#personal-search-ui #search button,#personal-search-ui #personal-today');visibleButtons.forEach(b=>b.disabled=true);status.textContent='検索中…';
   try{
     const result=await fetch('/api/search',{
       method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+currentAppSession.access_token},
-      body:JSON.stringify(personalSearchEnabled?{personal:true,keyword,minPrice:input?.minPrice??$('#min').value,maxPrice:input?.maxPrice??$('#max').value,sort:input?.sort||$('#sort').value||'standard'}:{slot})
+      body:JSON.stringify(personalSearchEnabled?{personal:true,keyword,minPrice:fields.min,maxPrice:fields.max,sort:fields.sort,intent}:{slot})
     });
     const data=await result.json();
-    if(!result.ok)throw new Error(data.message||'安全確認が完了していません。');
+    if(!result.ok){if(personalSearchEnabled&&result.status===409){if(reusedPersonalSearch(fields))return;status.textContent='検索を停止しました。処理中・通信間隔・通信結果未確定・利用上限のいずれかにより、新しい楽天通信を行っていません。'+(lastSearchItems.length?' 表示中の商品は前回の検索結果です。':'');return;}throw new Error(data.message||'安全確認が完了していません。');}
     lastSearchKeyword=String(data.modeAKeyword||'');
     k.value=lastSearchKeyword;
+    if(personalSearchEnabled)personalSearchFields={...fields,k:lastSearchKeyword};
     render(Array.isArray(data.items)?data.items:[]);
     saveSearchState();
     if(!personalSearchEnabled)select.options[select.selectedIndex].disabled=true;

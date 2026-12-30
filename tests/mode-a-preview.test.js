@@ -106,11 +106,13 @@ test('Mode A clipboard output contains five facts without invoking the post gene
 });
 
 test('personal search uses separate reservation, exact user query, single call, no traffic on denial',async()=>{
- const body={personal:true,keyword:'水筒 500ml',minPrice:'1500',maxPrice:'5000',sort:'standard'};
+ const body={personal:true,intent:'11111111-1111-4111-8111-111111111111',keyword:'水筒 500ml',minPrice:'1500',maxPrice:'5000',sort:'standard'};
  const closed=fixture();delete process.env.URENAVI_PERSONAL_SEARCH_ENABLED;assert.equal((await closed.request(body)).code,400);assert.deepEqual(closed.events,[]);
  process.env.URENAVI_PERSONAL_SEARCH_ENABLED='true';
  const f=fixture();assert.equal((await f.request(body)).code,200);assert.equal(f.events.length,3);
- assert.equal(f.events[0][0],'rpc/urenavi_claim_personal_rakuten');assert.match(f.events[0][1].p_key,/^[a-f0-9]{64}$/);
+ assert.equal(f.events[0][0],'rpc/urenavi_claim_personal_rakuten_intent');assert.match(f.events[0][1].p_key,/^[a-f0-9]{64}$/);assert.equal(f.events[0][1].p_nonce,body.intent);
+ const repeat=fixture();assert.equal((await repeat.request({...body,intent:'22222222-2222-4222-8222-222222222222'})).code,200);assert.equal(repeat.events[0][1].p_key,f.events[0][1].p_key);assert.notEqual(repeat.events[0][1].p_nonce,body.intent);
+ const missing=fixture();assert.equal((await missing.request({...body,intent:undefined})).code,400);assert.deepEqual(missing.events,[]);
  assert.equal(f.events[1][1].searchParams.get('keyword'),'水筒 500ml');assert.equal(f.events[1][2].redirect,'error');
  assert.deepEqual(f.events[2],['rpc/urenavi_finish_personal_rakuten',{p_nonce:f.events[0][1].p_nonce}]);
  for(const [options,code,count] of [[{claimed:false},409,1],[{status:429},429,2],[{finish:false},503,3]]){

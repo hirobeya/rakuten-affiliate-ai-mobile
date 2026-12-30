@@ -1,4 +1,4 @@
-const {createHash:personalHash,randomUUID:personalNonce}=require('node:crypto');
+const {createHash:personalHash}=require('node:crypto');
 const {signPersonalHandoff}=require('../lib/personal-handoff');
 const {searchCaptionText}=require('../lib/urenavi-core/source-passages');
 const {authorize,db} = require('../lib/billing');
@@ -510,10 +510,11 @@ function createHandler(deps={}){
     }
 
 
-    const personal=modeA&&req.body?.personal===true&&process.env.URENAVI_PERSONAL_SEARCH_ENABLED==='true'&&Object.keys(req.body).every(k=>['personal','keyword','minPrice','maxPrice','sort'].includes(k));
+    const personal=modeA&&req.body?.personal===true&&process.env.URENAVI_PERSONAL_SEARCH_ENABLED==='true'&&Object.keys(req.body).every(k=>['personal','keyword','minPrice','maxPrice','sort','intent'].includes(k));
     const trial=modeA&&!personal?approvedSlot(req.body):null;
     const reserved=Boolean(trial||personal);
     if(modeA&&auth.plan!=='owner')return res.status(403).json({message:'隔離管理者のみ検索できます。'});
+    if(personal&&!(typeof req.body.intent==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(req.body.intent)))return res.status(400).json({message:'検索操作を確認できません。画面を開き直してください。通信はありません。'});
     if(modeA&&!reserved)return res.status(400).json({message:'承認済みの検証枠を選んでください。'});
     const query=personal?req.body:trial||req.query;
 
@@ -649,10 +650,10 @@ function createHandler(deps={}){
     let nonce=null;
     if(personal){
       if(!isApprovedDeployment(affiliateId))return res.status(403).json({message:'配備と本人の提携IDが未確認です。送信はありません。'});
-      nonce=personalNonce();
+      nonce=req.body.intent;
       const p_key=personalHash('sha256').update(JSON.stringify([keyword,minPrice,maxPrice])).digest('hex');
-      const claimed=await attemptDb('rpc/urenavi_claim_personal_rakuten',{method:'POST',body:JSON.stringify({p_nonce:nonce,p_key})});
-      if(claimed!==true)return res.status(409).json({message:'同じ検索は確認済み、通信間隔または安全装置により停止しました。自動再送しません。'});
+      const claimed=await attemptDb('rpc/urenavi_claim_personal_rakuten_intent',{method:'POST',body:JSON.stringify({p_nonce:nonce,p_key})});
+      if(claimed!==true)return res.status(409).json({message:'同じ操作の二重送信、通信間隔、通信結果未確定または利用上限により停止しました。自動再送しません。'});
     }
     if(trial){
       if(!isApprovedDeployment(affiliateId))return res.status(403).json({message:'配備SHAと本人の提携IDが未確認です。送信はありません。'});
