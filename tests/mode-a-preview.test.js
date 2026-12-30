@@ -32,7 +32,7 @@ function fixture({owner=true,claimed=true,finish=true,response={items:[item(1),i
   });
   return {events,async request(slot,method='POST'){
     const res={setHeader(){},status(code){this.code=code;return this;},json(body){this.body=body;}};
-    await handler({method,query:{},body:{slot,keyword:'not approved'}},res);
+    await handler({method,query:{},body:typeof slot==='object'?slot:{slot,keyword:'not approved'}},res);
     return res;
   }};
 }
@@ -103,4 +103,18 @@ test('Mode A clipboard output contains five facts without invoking the post gene
   assert.equal(approvedSlot({slot:2}).keyword,'水筒 500ml');
   assert.equal(approvedSlot({slot:3}).keyword,'電気ケトル 0.8L');
   assert.equal(approvedSlot({slot:4}).keyword,'電気ケトル 0.8L');
+});
+
+test('personal search uses separate reservation, exact user query, single call, no traffic on denial',async()=>{
+ const body={personal:true,keyword:'水筒 500ml',minPrice:'1500',maxPrice:'5000',sort:'standard'};
+ const closed=fixture();delete process.env.URENAVI_PERSONAL_SEARCH_ENABLED;assert.equal((await closed.request(body)).code,400);assert.deepEqual(closed.events,[]);
+ process.env.URENAVI_PERSONAL_SEARCH_ENABLED='true';
+ const f=fixture();assert.equal((await f.request(body)).code,200);assert.equal(f.events.length,3);
+ assert.equal(f.events[0][0],'rpc/urenavi_claim_personal_rakuten');assert.match(f.events[0][1].p_key,/^[a-f0-9]{64}$/);
+ assert.equal(f.events[1][1].searchParams.get('keyword'),'水筒 500ml');assert.equal(f.events[1][2].redirect,'error');
+ assert.deepEqual(f.events[2],['rpc/urenavi_finish_personal_rakuten',{p_nonce:f.events[0][1].p_nonce}]);
+ for(const [options,code,count] of [[{claimed:false},409,1],[{status:429},429,2],[{finish:false},503,3]]){
+  const g=fixture(options);assert.equal((await g.request(body)).code,code);assert.equal(g.events.length,count);
+ }
+ const nonOwner=fixture({owner:false});assert.equal((await nonOwner.request(body)).code,403);assert.deepEqual(nonOwner.events,[]);
 });

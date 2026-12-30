@@ -1019,7 +1019,7 @@ let currentAccessPlan='base';
 let proAvailable=false;
 let debugExportAllowed=false;
 let aiGatesFullOutput=false;
-let modeAPreview=false;
+let modeAPreview=false, personalSearchEnabled=false;
 let aiRoomResults=new Map();
 let aiRoomReviews=new Map();
 let aiRunGeneration=0;
@@ -2213,6 +2213,7 @@ async function updateDebugExportAccess(){
     const d=await r.json().catch(()=>({}));
     runtimeKnown=r.ok && typeof d.preview==='boolean';
     modeAPreview=runtimeKnown&&d.preview===true&&d.modeA===true;
+    personalSearchEnabled=modeAPreview&&d.personalSearch===true;
     preview=runtimeKnown && d.preview===true;
   }catch{
     preview=false;
@@ -2220,7 +2221,9 @@ async function updateDebugExportAccess(){
   }
   if($('#modeASlots'))$('#modeASlots').hidden=!modeAPreview;
   if(modeAPreview){
-    for(const id of ['k','min','max','sort']){const field=document.getElementById(id);if(field) field.disabled=true;}
+    for(const id of ['k','min','max','sort']){const field=document.getElementById(id);if(field) field.disabled=!personalSearchEnabled;}
+    $('#modeASlots').hidden=personalSearchEnabled;
+    if(personalSearchEnabled&&!document.getElementById('personalRandomSearch')){const button=document.createElement('button');button.type='button';button.id='personalRandomSearch';button.textContent='今日の商品をおまかせ選定';button.onclick=()=>{if(searching)return;const topics=['水筒','電気ケトル','デスクライト','キッチンスケール','モバイルバッテリー','電動ブラシ'];k.value=topics[Math.floor(Math.random()*topics.length)];void runModeASearch(true);};$('#go').after(button);}
   }
   debugExportAllowed=runtimeKnown && preview && currentAccessPlan==='owner';
   if(modeAPreview)debugExportAllowed=false;
@@ -3297,6 +3300,12 @@ function renderModeA(items){
         (item.personalHandoff?'<button type="button" data-personal-handoff="'+index+'">ウレナビでThreads投稿準備</button>':'')+
         (modeAAffiliateLink(item)?'<p>楽天APIの商品別アフィリエイトURL</p><button type="button" data-mode-a-affiliate="'+index+'">楽天アフィリエイトリンクをコピー</button><textarea hidden aria-label="コピー用の楽天アフィリエイトURL" readonly></textarea>':'<p>楽天アフィリエイトURL：確認できません（通常URLは成果リンクとして扱いません）</p>')+'</article>';
     }).join('');
+  const signed=items.filter(item=>item.personalHandoff);
+  if(signed.length){
+    const button=document.createElement('button');button.type='button';button.textContent='おまかせ選定して投稿準備';
+    button.onclick=()=>{button.disabled=true;const item=signed[Math.floor(Math.random()*signed.length)];location.assign('https://urenavi-personal.hirobeya.workers.dev/#personal-handoff='+item.personalHandoff);};
+    results.prepend(button);
+  }
   results.querySelectorAll('[data-personal-handoff]').forEach(button=>{button.onclick=()=>{const ticket=items[Number(button.dataset.personalHandoff)]?.personalHandoff;if(typeof ticket==='string'&&/^[\w-]+\.[\w-]+$/.test(ticket))location.assign('https://urenavi-personal.hirobeya.workers.dev/#personal-handoff='+ticket);};});
   results.querySelectorAll('[data-mode-a-affiliate]').forEach(button=>{
     button.onclick=async()=>{
@@ -3319,10 +3328,10 @@ function renderModeA(items){
   });
 }
 
-async function runModeASearch(){
+async function runModeASearch(autoSelect=false){
   const button=$('#go'),status=$('#st'),select=$('#modeASlot');
-  const slot=Number(select.value);
-  if(!slot){status.textContent='検証枠を選んでください。';return;}
+  const keyword=String(k.value||'').trim(), slot=Number(select.value);
+  if(personalSearchEnabled?!keyword:!slot){status.textContent=personalSearchEnabled?'商品名・キーワードを入力してください。':'検証枠を選んでください。';return;}
   if(searching)return;
   if(currentAccessPlan!=='owner'||!currentAppSession?.access_token){
     status.textContent='隔離管理者としてログインしてください。';return;
@@ -3331,7 +3340,7 @@ async function runModeASearch(){
   try{
     const result=await fetch('/api/search',{
       method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+currentAppSession.access_token},
-      body:JSON.stringify({slot})
+      body:JSON.stringify(personalSearchEnabled?{personal:true,keyword,minPrice:$('#min').value,maxPrice:$('#max').value,sort:$('#sort').value||'standard'}:{slot})
     });
     const data=await result.json();
     if(!result.ok)throw new Error(data.message||'安全確認が完了していません。');
@@ -3339,9 +3348,10 @@ async function runModeASearch(){
     k.value=lastSearchKeyword;
     render(Array.isArray(data.items)?data.items:[]);
     saveSearchState();
-    select.options[select.selectedIndex].disabled=true;
+    if(!personalSearchEnabled)select.options[select.selectedIndex].disabled=true;
     select.value='';
     status.textContent=lastSearchItems.length+'件を表示しました。';
+    if(autoSelect){const eligible=lastSearchItems.filter(item=>item.personalHandoff);if(eligible.length){const item=eligible[Math.floor(Math.random()*eligible.length)];location.assign('https://urenavi-personal.hirobeya.workers.dev/#personal-handoff='+item.personalHandoff);}else status.textContent='根拠に接続できる候補がありません。自動再検索は行いません。';}
   }catch(error){
     status.textContent='検証停止：'+(error.message||'応答を確認できません。')+' 再送せず、ご確認ください。';
   }finally{searching=false;button.disabled=false;}

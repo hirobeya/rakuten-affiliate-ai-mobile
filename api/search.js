@@ -1,3 +1,4 @@
+const {createHash:personalHash,randomUUID:personalNonce}=require('node:crypto');
 const {signPersonalHandoff}=require('../lib/personal-handoff');
 const {searchCaptionText}=require('../lib/urenavi-core/source-passages');
 const {authorize,db} = require('../lib/billing');
@@ -509,10 +510,12 @@ function createHandler(deps={}){
     }
 
 
-    const trial=modeA?approvedSlot(req.body):null;
+    const personal=modeA&&req.body?.personal===true&&process.env.URENAVI_PERSONAL_SEARCH_ENABLED==='true'&&Object.keys(req.body).every(k=>['personal','keyword','minPrice','maxPrice','sort'].includes(k));
+    const trial=modeA&&!personal?approvedSlot(req.body):null;
+    const reserved=Boolean(trial||personal);
     if(modeA&&auth.plan!=='owner')return res.status(403).json({message:'隔離管理者のみ検索できます。'});
-    if(modeA&&!trial)return res.status(400).json({message:'承認済みの検証枠を選んでください。'});
-    const query=trial||req.query;
+    if(modeA&&!reserved)return res.status(400).json({message:'承認済みの検証枠を選んでください。'});
+    const query=personal?req.body:trial||req.query;
 
     const keyword=
     normalizeSearchKeyword(
@@ -643,6 +646,14 @@ function createHandler(deps={}){
     p.toString();
 
 
+    let nonce=null;
+    if(personal){
+      if(!isApprovedDeployment(affiliateId))return res.status(403).json({message:'配備と本人の提携IDが未確認です。送信はありません。'});
+      nonce=personalNonce();
+      const p_key=personalHash('sha256').update(JSON.stringify([keyword,minPrice,maxPrice])).digest('hex');
+      const claimed=await attemptDb('rpc/urenavi_claim_personal_rakuten',{method:'POST',body:JSON.stringify({p_nonce:nonce,p_key})});
+      if(claimed!==true)return res.status(409).json({message:'同じ検索は確認済み、通信間隔または安全装置により停止しました。自動再送しません。'});
+    }
     if(trial){
       if(!isApprovedDeployment(affiliateId))return res.status(403).json({message:'配備SHAと本人の提携IDが未確認です。送信はありません。'});
       const claimed=await attemptDb('rpc/urenavi_claim_mode_a_preview',{
@@ -655,7 +666,7 @@ function createHandler(deps={}){
       url,
       {
         signal:AbortSignal.timeout(12000),
-        ...(trial?{redirect:'error'}:{}),
+        ...(reserved?{redirect:'error'}:{}),
         headers:{
           Origin:
           'https://rakuten-affiliate-ai-mobile.vercel.app',
@@ -668,7 +679,7 @@ function createHandler(deps={}){
 
     const data=
     await r.json()
-    .catch(error=>{if(trial)throw error;return {};});
+    .catch(error=>{if(reserved)throw error;return {};});
 
 
     if(!r.ok){
@@ -684,7 +695,7 @@ function createHandler(deps={}){
     }
 
 
-    if(trial&&!Array.isArray(data.items)&&!Array.isArray(data.Items))
+    if(reserved&&!Array.isArray(data.items)&&!Array.isArray(data.Items))
       return res.status(502).json({message:'楽天の応答形式を確認できません。検証を停止しました。'});
 
     let items=
@@ -710,7 +721,7 @@ function createHandler(deps={}){
     );
 
 
-    if(trial&&items.some(item=>!(typeof item.itemCode==='string'&&item.itemCode&&
+    if(reserved&&items.some(item=>!(typeof item.itemCode==='string'&&item.itemCode&&
       typeof item.itemName==='string'&&item.itemName&&Number.isFinite(Number(item.itemPrice))&&
       /^https:\/\/(?:item|hb\.afl)\.rakuten\.co\.jp\//.test(item.itemUrl||''))))
       return res.status(502).json({message:'必要な商品情報を確認できません。検証を停止しました。'});
@@ -839,7 +850,7 @@ function createHandler(deps={}){
     .slice(0,10);
 
     const uniqueGenreIds=[...new Set(selected.map(x=>String(x.genreId||'')).filter(Boolean))];
-    const genrePairs=trial?[]:await Promise.all(
+    const genrePairs=reserved?[]:await Promise.all(
       uniqueGenreIds.map(async id=>[id,await fetchGenreMeta(id,appId,accessKey)])
     );
     const genreById=new Map(genrePairs);
@@ -876,7 +887,7 @@ function createHandler(deps={}){
         x.affiliateUrl||
         x.itemUrl,
 
-        ...(trial && x.affiliateUrl ? {personalHandoff:signPersonalHandoff(x)} : {}),
+        ...(reserved && x.affiliateUrl ? {personalHandoff:signPersonalHandoff(x)} : {}),
 
         reviewCount:
         +x.reviewCount||
@@ -934,6 +945,10 @@ function createHandler(deps={}){
     );
 
 
+    if(personal){
+      const finished=await attemptDb('rpc/urenavi_finish_personal_rakuten',{method:'POST',body:JSON.stringify({p_nonce:nonce})});
+      if(finished!==true)return res.status(503).json({message:'検索結果を確定できません。新規検索を停止しました。'});
+    }
     if(trial){
       const finished=await attemptDb('rpc/urenavi_finish_mode_a_preview',{
         method:'POST',body:JSON.stringify({p_slot:trial.slot,p_has_three:hasThreeCandidates(out)})
@@ -948,14 +963,14 @@ function createHandler(deps={}){
       count:
       +data.count||
       0,
-      ...(trial?{modeAKeyword:trial.keyword}:{})
+      ...(reserved?{modeAKeyword:keyword}:{})
     });
 
 
   }catch(e){
 
     console.error('Search request failed',e?.name==='TimeoutError'?'upstream_timeout':'upstream_error');
-    if(e?.name==='TimeoutError' || e?.name==='AbortError') return res.status(504).json({message:'商品検索が時間内に完了しませんでした。もう一度お試しください。'});
+    if(e?.name==='TimeoutError' || e?.name==='AbortError') return res.status(504).json({message:'商品検索が時間内に完了しませんでした。安全確認まで再送しないでください。'});
 
     return res
     .status(500)
