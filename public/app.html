@@ -2219,7 +2219,7 @@ function capturePersonalSearch(){
   try{
     const value=JSON.parse(decodeURIComponent(match[1]));
     if(typeof value.keyword==='string'&&value.keyword.trim()&&value.keyword.length<=128&&Object.hasOwn(PERSONAL_SORT,value.mode)){
-      sessionStorage.setItem('urenavi-personal-query',JSON.stringify({...value,expires:Date.now()+5*60*1000}));
+      sessionStorage.setItem('urenavi-personal-query',JSON.stringify({...value,fromPersonalHome:document.referrer===PERSONAL_HOME,expires:Date.now()+5*60*1000}));
     }
   }catch{}
 }
@@ -2273,7 +2273,8 @@ function mountPersonalSearchUI(){
     shell.querySelector('#min-price').value=query.minPrice||'';
     shell.querySelector('#price').value=query.maxPrice||'';
     shell.querySelector('#mode').value=query.mode;
-    if(shell.querySelector('#search').reportValidity())void runModeASearch(query.auto===true,{keyword:query.keyword,minPrice:query.minPrice||'',maxPrice:query.maxPrice||'',sort:PERSONAL_SORT[query.mode]});
+    if(query.fromPersonalHome===true && shell.querySelector('#search').reportValidity())void runModeASearch(query.auto===true,{keyword:query.keyword,minPrice:query.minPrice||'',maxPrice:query.maxPrice||'',sort:PERSONAL_SORT[query.mode]});
+    else $('#st').textContent='検索条件を引き継ぎました。検索を押してください。';
   }
 }
 
