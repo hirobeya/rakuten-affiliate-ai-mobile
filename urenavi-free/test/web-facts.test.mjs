@@ -303,3 +303,55 @@ test('brandless exact-model light uses official product-detail facts without reg
   }});
   assert.equal(sends,1);assert.equal(r.state,'completed');
 });
+
+test('official detail extraction is a separate reserved operation and does not repeat a settled search or extraction',async()=>{
+  const official={title:'デスクライト PDL-101 全3色',url:'https://www.irisplaza.co.jp/index.php?KB=SHOSAI&SID=7132615F',content:'詳細は商品ページをご確認ください。'};
+  const raw='# デスクライト PDL-101 全3色\n商品説明\n調光・調色機能付きLEDデスクライト。角度調整できるアーム。明るさのメモリー機能付き。\n仕様・サイズ\n本体重量250g。\n商品レビュー\nDL-999 画面解像度1920×1080。';
+  const lookup=webLookup({...item,title:'デスクライト PDL-101'},env,'owner');
+  const settled=new Map(),reserved=new Map(),sent=[];
+  const command=async(script,keys,args)=>{
+    if(script.includes("redis.call('INCR'")){
+      if(settled.has(keys[1]))return settled.get(keys[1]);
+      if(args[6]==='1')return 'stopped';
+      reserved.set(keys[1],args[3]);return 'send';
+    }
+    assert.equal(reserved.get(keys[1]),args[0]);settled.set(keys[1],args[3]);return 1;
+  };
+  const send=async(url,init)=>{
+    sent.push(url);
+    if(url.endsWith('/search')){
+      assert.ok(JSON.parse(init.body).exclude_domains.includes('rakuten.co.jp'));
+      return Response.json({results:[official]});
+    }
+    assert.deepEqual(JSON.parse(init.body),{urls:[official.url],extract_depth:'basic',format:'markdown'});
+    return Response.json({results:[{url:official.url,raw_content:raw}],failed_results:[]});
+  };
+  const params={body:{target,lookup:lookup.lookup},env,owner:'owner',command,send};
+  const r=await searchWeb(params);assert.equal(r.state,'completed');assert.equal(sent.length,2);
+  const source=webCopySource({input:'C',provider:'yahoo',target,channel:'threads',webProof:r.proof},env,'owner');
+  assert.match(source.fact,/明るさを調整できる/);assert.doesNotMatch(source.fact,/解像度/);
+  assert.equal(threadsPlan({provider:'yahoo',channel:'threads'},copyResult({provider:'yahoo',channel:'threads'},source)).posts.length,3);
+  assert.equal((await searchWeb({...params,body:{...params.body,recoverOnly:true}})).state,'completed');assert.equal(sent.length,2);
+});
+test('detail route refuses wrong model sections and never follows other URLs, or retries 429',async()=>{
+  const official={title:'デスクライト PDL-101 全3色',url:'https://www.irisplaza.co.jp/index.php?KB=SHOSAI&SID=7132615F',content:'詳細情報'};
+  const lookup=webLookup({...item,title:'デスクライト PDL-101'},env,'owner');
+  for(const [mode,state,calls] of [['wrong','insufficient',2],['redirect','unconfirmed',2],['429','unconfirmed',2],['ambiguous','insufficient',1]]){
+    let n=0;
+    const r=await searchWeb({body:{target,lookup:lookup.lookup},env,owner:'owner',
+      command:async(script,keys,args)=>script.includes("redis.call('INCR'")?(args[6]==='1'?'stopped':'send'):1,
+      send:async url=>{
+        n++;
+        if(url.endsWith('/search'))return Response.json({results:mode==='ambiguous'?[official,{...official,url:official.url.replace('7132615F','7132616F')}]:[official]});
+        if(mode==='429')return new Response('',{status:429});
+        return Response.json({results:[{url:mode==='redirect'?official.url.replace('7132615F','7132616F'):official.url,raw_content:'# デスクライト PDL-102\n商品説明\n調光・調色機能付き。'}],failed_results:[]});
+      }});
+    assert.equal(r.state,state,mode);assert.equal(n,calls,mode);
+  }
+});
+test('exact product section is used without extracting again when a search already includes it',()=>{
+  const official={title:'デスクライト PDL-101 全3色',url:'https://www.irisplaza.co.jp/index.php?KB=SHOSAI&SID=7132615F',content:'商品詳細',
+    raw_content:'# デスクライト PDL-101 全3色\n商品説明\n調光・調色機能付きLEDデスクライト。\n商品レビュー\nDL-999 画面解像度1920×1080。'};
+  const r=corroborate([official],{model:'PDL-101',category:'デスクライト'});assert.ok(r);assert.match(r.fact,/光の色/);assert.doesNotMatch(r.fact,/解像度/);
+  assert.equal(corroborate([{...official,raw_content:official.raw_content.replace('商品説明','関連商品')}],{model:'PDL-101',category:'デスクライト'}),null);
+});

@@ -144,6 +144,41 @@ function factsFrom(r,identity) {
 // A manufacturer's own exact model entries are primary specification evidence.
 // For a multi-model table, use only an exact model row or the matching column;
 // never associate neighbouring variants' values with the selected model.
+// Only an exact official detail page is eligible for a separate extraction.
+function exactOfficialDetail(r,identity) {
+  const group=hostGroup(r.url), title=norm(r.title);
+  const maker=makers.find(m=>m.domain===group&&(!identity.maker||m.brand===identity.maker));
+  if(!maker||!identity.model||!identity.category||!title||blocked.test(title)||!exact(title,identity.model)||!sameType(title,identity.category)||modelTokens(title).some(m=>m!==identity.model))return false;
+  const u=new URL(r.url);
+  if(maker.retail)return u.pathname==='/index.php'&&u.searchParams.get('KB')==='SHOSAI'&&/^[A-Z0-9]+$/.test(u.searchParams.get('SID')??'');
+  return /\/(?:product|products|bottle|bottle_tumbler)\//i.test(u.pathname)&&!/(?:^|\/)en(?:\/|$)/.test(u.pathname);
+}
+// Isolate explicitly labelled product sections from an exact-model page.
+// Never ingest related products, reviews, navigation or neighbouring variants.
+function boundedOfficialFacts(r,identity) {
+  if(!exactOfficialDetail(r,identity))return null;
+  const raw=norm(r.raw_content);
+  if(!raw||raw.length>60000)return null;
+  const lines=raw.split('\n');
+  const start=lines.findIndex(line=>line.length<=220&&exact(line,identity.model)&&sameType(line,identity.category)&&!blocked.test(line)&&modelTokens(line).every(m=>m===identity.model)&&!/^\s*\[.*\]\(/.test(line));
+  if(start<0)return null;
+  const label=line=>line.trim().replace(/^#{1,6}\s*/,'').replace(/^\*\*|\*\*$/g,'').trim();
+  const section=/^(?:商品説明|商品詳細|商品特長|特長|特徴|製品特長|仕様・サイズ|商品仕様|製品仕様|仕様)$/u;
+  const stop=/^(?:商品レビュー|レビュー|口コミ|関連商品|おすすめ商品|商品一覧|ランキング|よくある質問|送料|配送|カート|取扱説明書|注意事項|お問い合わせ|この商品を見た人)/u;
+  const parts=[];let collecting=false,part=[];
+  const flush=()=>{if(part.length)parts.push(part.join('\n'));part=[];};
+  for(const line of lines.slice(start+1)){
+    const l=label(line);
+    if(stop.test(l)){flush();break;}
+    if(section.test(l)){flush();collecting=true;continue;}
+    if(collecting&&/^#{1,6}\s/.test(line)){flush();collecting=false;continue;}
+    if(collecting)part.push(line);
+  }
+  flush();
+  const text=parts.join('\n');
+  if(!text||text.length>18000||modelTokens(text).some(m=>m!==identity.model)||/機種によ|モデルによ|別モデル|複数機種|関連商品|異なる仕様/u.test(text))return null;
+  return {source:{...r,content:text,raw_content:''},...(factsFrom({...r,content:text,raw_content:''},identity)??{})};
+}
 function officialFacts(r,identity) {
   const group=hostGroup(r.url), title=norm(r.title);
   const maker=makers.find(m=>m.domain===group && (!identity.maker||m.brand===identity.maker));
@@ -196,9 +231,14 @@ function officialFacts(r,identity) {
     }
   }
   if(values.get('capacity').size && [...unlabelledCapacity].some(v=>!values.get('capacity').has(v))) for(const v of unlabelledCapacity) values.get('capacity').add(v);
-  const single=factsFrom(r,identity);
-  if(strict&&!single)return null;
-  const facts=single?.facts??new Map();
+  const bounded=boundedOfficialFacts(r,identity);
+  const single=factsFrom(exactOfficialDetail(r,identity)?{...r,raw_content:''}:r,identity);
+  if(strict&&!single&&!bounded?.facts)return null;
+  const facts=new Map(single?.facts??[]);
+  for(const [key,entry] of bounded?.facts??[]){
+    if(facts.has(key)&&facts.get(key).value!==entry.value)facts.set(key,{value:null,type:entry.type});
+    else facts.set(key,entry);
+  }
   for (const [key,observed] of values) {
     const type=key==='mass'?'weight':'capacity';
     if(observed.size>1) facts.set(key,{value:null,type});
@@ -238,7 +278,7 @@ function officialFacts(r,identity) {
 export function corroborate(results,identity,diagnostics={}) {
   if (!Array.isArray(results) || !identity.model && !identity.gtin) return null;
   const sources=results.slice(0,10).map(r=>officialFacts(r,identity)??factsFrom(r,identity)).filter(Boolean);
-  if(!identity.maker&&new Set(sources.filter(s=>s.official&&s.brand).map(s=>s.brand)).size>1)return null;
+  if(!identity.maker&&new Set(sources.filter(s=>s.official&&s.brand).map(s=>s.brand)).size>1){diagnostics.conflict=true;return null;}
   diagnostics.results=results.length;
   diagnostics.eligibleDomains=new Set(sources.map(s=>s.group)).size;
   diagnostics.factDomains=new Set(sources.filter(s=>s.facts.size).map(s=>s.group)).size;
@@ -249,7 +289,7 @@ export function corroborate(results,identity,diagnostics={}) {
     const matched=sources.filter(s=>s.facts.has(f.key));
     const values=new Set(matched.map(s=>s.facts.get(f.key).value));
     const official=matched.some(s=>s.official);
-    if (values.has(null) || values.size>1) return null;
+    if (values.has(null) || values.size>1) {diagnostics.conflict=true;return null;}
     if (values.size!==1 || (!official && (new Set(matched.map(s=>s.group)).size<2 || (identity.gtin && !matched.some(s=>s.jan))))) continue;
     verified.push({key:f.key,value:[...values][0],type:f.type,urls:[...new Set(matched.map(s=>s.url))].slice(0,4)});
   }
@@ -354,21 +394,54 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
   const date=new Date(now);
   const start=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),1)/1000;
   const end=Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,1)/1000;
-  const operation=JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10),...(p.category?['category-v2',p.category]:[])]);
-  const result=await withReservation({unit:'tavily-free:'+createHash('sha256').update(env.PERSONAL_TAVILY_KEY).digest('hex'),start,end,remaining:1000,operation,command,now,recover:true,recoverOnly,
+  const operation=JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10),...(p.category?['official-detail-v3',p.category]:[])]);
+  const grant={unit:'tavily-free:'+createHash('sha256').update(env.PERSONAL_TAVILY_KEY).digest('hex'),start,end,remaining:1000,command,now,recover:true,recoverOnly};
+  // Keep already approved results from the previous query contract; the new
+  // query is only for a previously insufficient result or a new selection.
+  if(p.category){
+    const previous=await withReservation({...grant,operation:JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10),'category-v2',p.category]),recoverOnly:true,send:async()=>{throw new Error('read only');}});
+    if(previous.state==='completed'&&acceptableWebResult(previous.result?.match))return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...previous.result.match})};
+  }
+  const result=await withReservation({...grant,operation,
     send:async()=>{
       const response=await send('https://api.tavily.com/search',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(18000),
         headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
-        body:JSON.stringify({query:(p.model?[p.model]:[p.gtin]).filter(Boolean).map(x=>'"'+x+'"').join(' ')+(p.maker?' '+p.maker:'')+(p.category?' '+p.category+' 公式 商品仕様':' 商品 仕様 メーカー'),search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'text'})});
+        body:JSON.stringify({query:(p.model?[p.model]:[p.gtin]).filter(Boolean).map(x=>'"'+x+'"').join(' ')+(p.maker?' '+p.maker:'')+(p.category?' '+p.category+' 公式 商品仕様':' 商品 仕様 メーカー'),search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'markdown',...(p.category?{exclude_domains:['rakuten.co.jp','rakuten.ne.jp','yahoo.co.jp','amazon.co.jp','amazon.com','mercari.com','youtube.com','x.com','facebook.com']}:{})})});
       if (!response.ok) throw new Error('search unavailable');
       const data=await response.json();
       if (!Array.isArray(data.results)) throw new Error('unknown result');
       const diagnostics={};
-      return {match:corroborate(data.results,p,diagnostics),diagnostics};
+      const match=corroborate(data.results,p,diagnostics);
+      const candidates=[...new Map(data.results.filter(r=>exactOfficialDetail(r,p)).map(r=>[r.url,{url:r.url,title:r.title}])).values()];
+      const candidate=!match&&!diagnostics.conflict&&!diagnostics.factDomains&&candidates.length===1?candidates[0]:null;
+      return {match,diagnostics,candidate};
     }});
   if (result.state!=='completed') return {state:result.state};
-  if (!acceptableWebResult(result.result?.match)) return {state:'insufficient',diagnostics:result.result?.diagnostics};
-  return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...result.result.match})};
+  let {match,diagnostics,candidate}=result.result??{};
+  // A successful search with no usable facts is not retried. A separate,
+  // quota-reserved detail extraction is allowed only for one exact official URL.
+  if(!acceptableWebResult(match)&&candidate&&exactOfficialDetail(candidate,p)&&!diagnostics?.conflict&&!diagnostics?.factDomains){
+    const detail=await withReservation({...grant,operation:JSON.stringify([owner,p.model,p.gtin,candidate.url,date.toISOString().slice(0,10),'official-extract-v1']),
+      send:async()=>{
+        const response=await send('https://api.tavily.com/extract',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),
+          headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
+          body:JSON.stringify({urls:[candidate.url],extract_depth:'basic',format:'markdown'})});
+        if(!response.ok)throw new Error('extract unavailable');
+        const data=await response.json();
+        if(!Array.isArray(data.results)||!Array.isArray(data.failed_results))throw new Error('unknown extract result');
+        if(data.failed_results.length||data.results.length!==1||data.results[0].url!==candidate.url||typeof data.results[0].raw_content!=='string')throw new Error('extract identity or result unknown');
+        const detailDiagnostics={};
+        // Only bounded product sections can contribute after extraction.
+        const row={...candidate,raw_content:data.results[0].raw_content};
+        const bounded=boundedOfficialFacts(row,p);
+        const extracted=bounded?.facts.size?corroborate([bounded.source],p,detailDiagnostics):null;
+        return {match:extracted,diagnostics:{...diagnostics,detail:detailDiagnostics}};
+      }});
+    if(detail.state!=='completed')return {state:detail.state};
+    match=detail.result?.match;diagnostics=detail.result?.diagnostics;
+  }
+  if (!acceptableWebResult(match)) return {state:'insufficient',diagnostics};
+  return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...match})};
 }
 export function webCopySource(body,env,owner,now=Date.now()) {
   if (body.input!=='C' || listingProvider(body.target)!==body.provider || !['threads','instagram'].includes(body.channel) ||
