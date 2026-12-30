@@ -242,11 +242,11 @@ function officialFacts(r,identity) {
   const addScale=(label,raw)=>{
     if(identity.category!=='キッチンスケール')return;
     const v=raw.trim().replace(/\s+/g,' ');
-    if(/^(?:計量範囲|最大計量)(?:\s+計量できる範囲のことです。)?$/.test(label)){
+    if(/^(?:計量範囲|最大計量)(?:\s*計量できる範囲のことです。)?$/.test(label)){
       const m=v.match(/^(?:0\s*[~〜～]\s*)?(\d{1,5})\s*g$/);
       if(m&&Number(m[1])>0)values.get('maxWeigh').add('最大計量'+Number(m[1])+'g');
     }
-    if(!/^最小表示(?:\s+表示できる最小値です。)?$/.test(label))return;
+    if(!/^最小表示(?:\s*表示できる最小値です。)?$/.test(label))return;
     const m=v.match(/^(\d+(?:\.\d+)?)\s*g(?:\s+微量モード\s*[:：]\s*(0\.\d+)g\s*\(\s*(\d+)\s*[~〜～]\s*(\d+)g\s*\)\s*(0\.\d+)g\s*\(\s*(\d+)\s*[~〜～]\s*(\d+)g\s*\))?$/);
     if(!m||Number(m[1])<=0)return;
     values.get('normalWeigh').add('通常計量単位'+m[1]+'g');
@@ -255,13 +255,16 @@ function officialFacts(r,identity) {
   for(const passage of passages) {
     let header, modelRows=false;
     for (const row of passage.split('\n')) {
-      const cells=row.replace(/^\s*\||\|\s*$/g,'').split('|').map(x=>x.trim());
+      const cells=row.replace(/^\s*\||\|\s*$/g,'').split('|').map(x=>x
+        .replace(/\[([^\]]+)\]\([^\n)]*\)/g,'$1').replace(/\*\*|__/g,'').replace(/<br\s*\/?>/gi,' ').trim());
       if(cells.length<2) {header=undefined;modelRows=false;continue;}
       if (/^(?:品番|型番|型式|商品番号|モデル)$/.test(cells[0])) {
         modelRows=cells.length===2 && /^(?:サイズ|容量|実容量)$/.test(cells[1]);
         header=tableHeader(cells);
-      } else if(cells[0]===''&&officialSeriesDetail(r,identity)){
-        header=tableHeader(cells);modelRows=false;
+      } else if(officialSeriesDetail(r,identity)&&(cells[0]===''||tableHeader(['',...cells]))){
+        // HTML-to-markdown converters sometimes omit the empty header cell.
+        // Explicit all-model cells are allowed; value row length still has to match.
+        header=cells[0]===''?tableHeader(cells):tableHeader(['',...cells]);modelRows=false;
       } else if (modelRows && cells[0].toUpperCase()===identity.model && cells.length===2) {
         add('capacity',cells[1]);
       } else if (cells[0].toUpperCase()===identity.model && cells.length===2) {
@@ -470,14 +473,14 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
     send:async()=>{
       const response=await send('https://api.tavily.com/search',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(18000),
         headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
-        body:JSON.stringify({query:(p.model?[p.model]:[p.gtin]).filter(Boolean).map(x=>'"'+x+'"').join(' ')+(p.maker?' '+p.maker:'')+(officialOnly?' '+p.category+' 商品説明 仕様・サイズ':p.category?' '+p.category+' 公式 商品仕様':' 商品 仕様 メーカー'),search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'markdown',...(officialOnly?{include_domains:makers.filter(m=>!p.maker||m.brand===p.maker).map(m=>m.domain)}:p.category?{exclude_domains:['rakuten.co.jp','rakuten.ne.jp','yahoo.co.jp','amazon.co.jp','amazon.com','mercari.com','youtube.com','x.com','facebook.com']}:{})})});
+        body:JSON.stringify({query:(p.model?[p.model]:[p.gtin]).filter(Boolean).map(x=>'"'+x+'"').join(' ')+(p.maker?' '+p.maker:'')+(officialOnly?'':p.category?' '+p.category+' 公式 商品仕様':' 商品 仕様 メーカー'),search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'markdown',...(officialOnly?{include_domains:makers.filter(m=>!p.maker||m.brand===p.maker).map(m=>m.domain)}:p.category?{exclude_domains:['rakuten.co.jp','rakuten.ne.jp','yahoo.co.jp','amazon.co.jp','amazon.com','mercari.com','youtube.com','x.com','facebook.com']}:{})})});
       if (!response.ok) throw new Error('search unavailable');
       const data=await response.json();
       if (!Array.isArray(data.results)) throw new Error('unknown result');
       const diagnostics={};
       const match=corroborate(data.results,p,diagnostics);
       const candidate=!match&&!diagnostics.conflict&&!diagnostics.factDomains?chooseOfficialCandidate(data.results,p,target):null;
-      return {match,diagnostics:{...diagnostics,route:officialOnly?'official-only':'general'},candidate};
+      return {match,diagnostics:{...diagnostics,route:officialOnly?'official-only':'general',officialCandidates:data.results.filter(r=>isOfficialCandidate(r,p)).length},candidate};
     }});
   // Read only the settled general lookup first. A previously failed search
   // is never replayed. An explicitly selected product may enter one distinct
@@ -492,10 +495,23 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
       if(recoverOnly&&result.state==='closed')return {state:'insufficient',diagnostics:prior.diagnostics};
     }
   }
-  if(!result)result=await runSearch(operation);
+  if(!result){
+    // A known manufacturer lets us search its verified domain directly with
+    // the exact model. Avoid a general search first for brand-labelled items.
+    result=p.category&&p.model&&p.maker?await runSearch(officialOperation,true):await runSearch(operation);
+  }
   if(result.state==='completed'&&result.recovered&&p.category&&p.model&&!acceptableWebResult(result.result?.match)&&!result.result?.candidate&&!result.result?.diagnostics?.conflict&&!result.result?.diagnostics?.factDomains&&result.result?.diagnostics?.route!=='official-only'){
     const official=await runSearch(officialOperation,true);
     if(!recoverOnly||official.state==='completed')result=official;
+  }
+  // Only a settled, empty official discovery can enter independent general
+  // discovery; this is a different evidence scope, not an API retry. A prior
+  // general receipt or any unresolved communication prevents new sends.
+  if(result.state==='completed'&&result.result?.diagnostics?.route==='official-only'&&p.maker&&!prior&&
+      !acceptableWebResult(result.result?.match)&&!result.result?.candidate&&!result.result?.diagnostics?.conflict&&!result.result?.diagnostics?.factDomains){
+    const independent=await runSearch(operation);
+    if(independent.state==='completed')result={...independent,result:{...independent.result,diagnostics:{...independent.result.diagnostics,route:'general-after-official'}}};
+    else if(!recoverOnly)return {state:independent.state};
   }
   if (result.state!=='completed') return {state:result.state};
   let {match,diagnostics,candidate}=result.result??{};
@@ -521,7 +537,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
     const detail=await readDetail(candidate,diagnostics);
     if(detail.state!=='completed')return {state:detail.state};
     match=detail.result?.match;diagnostics=detail.result?.diagnostics;
-    if(!acceptableWebResult(match)&&detail.recovered&&p.category&&p.model&&!diagnostics?.conflict&&diagnostics?.route!=='official-only'){
+    if(!acceptableWebResult(match)&&detail.recovered&&p.category&&p.model&&!diagnostics?.conflict&&diagnostics?.route==='general'){
       const official=await runSearch(officialOperation,true);
       if(official.state!=='completed'){
         if(!recoverOnly)return {state:official.state};
@@ -536,7 +552,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
       }
     }
   }
-  if (!acceptableWebResult(match)) return {state:'insufficient',diagnostics:{...diagnostics,route:diagnostics?.route??'general',officialAvailable:Boolean(p.category&&p.model&&!diagnostics?.conflict&&!diagnostics?.factDomains&&diagnostics?.route!=='official-only')}};
+  if (!acceptableWebResult(match)) return {state:'insufficient',diagnostics:{...diagnostics,route:diagnostics?.route??'general',officialAvailable:Boolean(p.category&&p.model&&!diagnostics?.conflict&&!diagnostics?.factDomains&&diagnostics?.route==='general')}};
   return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...match})};
 }
 export function webCopySource(body,env,owner,now=Date.now()) {

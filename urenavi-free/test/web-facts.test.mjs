@@ -382,7 +382,7 @@ test('settled insufficient general search enters distinct official-only discover
     queries.push(JSON.parse(init.body));assert.ok(url.endsWith('/search'));return Response.json({results:[official]});
   }};
   assert.equal((await searchWeb(args)).state,'completed');
-  assert.equal(queries.length,1);assert.ok(queries[0].include_domains.includes('irisplaza.co.jp'));assert.match(queries[0].query,/商品説明/);
+  assert.equal(queries.length,1);assert.ok(queries[0].include_domains.includes('irisplaza.co.jp'));assert.equal(queries[0].query,'"PDL-101"');
   // Recover-only never sends a provider request even if the diagnostic
   // resolution has not been materialized for this selection.
   const again=await searchWeb({...args,body:{...args.body,recoverOnly:true}});
@@ -441,4 +441,42 @@ test('alias migration reuses prior general receipt and reserves only the new off
   assert.equal(calls.length,3);
   assert.equal((await searchWeb({...args,body:{target,lookup:next.lookup,recoverOnly:true}})).state,'completed');
   assert.equal(calls.length,3);
+});
+
+test('new known-maker product searches the verified domain directly using only exact identity; no redundant general query',async()=>{
+  const product={...item,title:'タニタ デジタルクッキングスケール KJ-304'};
+  const lookup=webLookup(product,env,'owner');
+  const saved=new Map(),queries=[];
+  const command=async(script,keys,args)=>{
+    if(script.includes("redis.call('INCR'")){if(saved.has(keys[1]))return saved.get(keys[1]);if(args[6]==='1')return 'stopped';return 'send';}
+    saved.set(keys[1],args[3]);return 1;
+  };
+  const row={title:'デジタルクッキングスケールKJ-303/KJ-304/KD-320 | タニタ',url:'https://www.tanita.co.jp/product/scaleforkitchen/3437/',content:'仕様',
+    raw_content:'| **KJ-303/KJ-304** | KD-320 |\n| --- | --- |\n| 計量範囲<br>計量できる範囲のことです。 | 3000g | 2000g |\n| 最小表示表示できる最小値です。 | 1g | 2g |'};
+  const args={body:{target,lookup:lookup.lookup},env,owner:'owner',command,send:async(url,init)=>{
+    queries.push(JSON.parse(init.body));assert.ok(url.endsWith('/search'));return Response.json({results:[row]});
+  }};
+  const a=await searchWeb(args);assert.equal(a.state,'completed');
+  assert.equal(queries.length,1);assert.equal(queries[0].query,'"KJ-304" タニタ');assert.deepEqual(queries[0].include_domains,['tanita.co.jp']);
+  const proof=webCopySource({input:'C',provider:'yahoo',target,channel:'threads',webProof:a.proof},env,'owner');assert.ok(proof);assert.match(proof.fact,/最大計量3000g/);assert.doesNotMatch(proof.fact,/2000g/);
+  assert.equal((await searchWeb({...args,body:{...args.body,recoverOnly:true}})).state,'completed');assert.equal(queries.length,1);
+});
+
+test('distinct independent discovery only follows a settled official miss; a 429 or unknown outcome never triggers it',async()=>{
+  const lookup=webLookup({...item,title:'タニタ キッチンスケール KJ-304'},env,'owner');
+  for(const stop of [false,true]){
+    const saved=new Map(),calls=[];let pending=false;
+    const command=async(script,keys,args)=>{
+      if(script.includes("redis.call('INCR'")){if(saved.has(keys[1]))return saved.get(keys[1]);if(args[6]==='1'||pending)return 'stopped';pending=true;return 'send';}
+      saved.set(keys[1],args[3]);pending=false;return 1;
+    };
+    const args={body:{target,lookup:lookup.lookup},env,owner:'owner',command,send:async(url,init)=>{
+      calls.push(JSON.parse(init.body));return stop?new Response('',{status:429}):Response.json({results:[]});
+    }};
+    const a=await searchWeb(args);assert.equal(a.state,stop?'unconfirmed':'insufficient');
+    if(!stop){assert.equal(a.diagnostics.route,'general-after-official');assert.equal(a.diagnostics.officialAvailable,false);assert.equal(calls.length,2);assert.deepEqual(calls[0].include_domains,['tanita.co.jp']);assert.ok(calls[1].exclude_domains.includes('yahoo.co.jp'));}
+    else assert.equal(calls.length,1);
+    const again=await searchWeb({...args,body:{...args.body,recoverOnly:true}});assert.equal(calls.length,stop?1:2);
+    if(!stop)assert.equal(again.state,'insufficient');
+  }
 });
