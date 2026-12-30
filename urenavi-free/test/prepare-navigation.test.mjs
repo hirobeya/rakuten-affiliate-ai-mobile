@@ -222,3 +222,18 @@ test('personal Rakuten search keeps the original form and hands off once without
   assert.deepEqual(JSON.parse(decodeURIComponent(url.hash.split('=')[1])),{...payload,auto:false});
   assert.match(source,/location.hash.match\(\/\^#view=/);
 });
+
+test('a settled insufficient web lookup can explicitly continue official-source discovery once without another product search',async()=>{
+  const body=source.slice(source.indexOf('  let generationBusy=false;'),source.indexOf('  function restorePostControls()'));
+  let action,searches=0,runs=0;let control;
+  const selection={web:true,attempted:true,officialContinuation:true};
+  const ctx={button:(label,fn)=>(action=fn,control={textContent:label}),form:{prepend:()=>{}},note:{},daily:{},
+    approvedText:null,selectedSource:'rakuten',channel:{value:'threads'},library:new Map(),productUrl:{value:'https://item.rakuten.co.jp/shop/item/'},
+    selection,pendingBlocksChanges:()=>false,find:()=>({disabled:false,click:()=>searches++}),showView:()=>{},
+    generateCard:async()=>{runs++;assert.equal(selection.attempted,false);return false;},linkDetails:{hidden:true}};
+  vm.createContext(ctx);vm.runInContext(body+'\ngenerationFailed=true;syncCreatePosts()',ctx);
+  assert.equal(control.textContent,'この商品の公式情報を確認');
+  await action();assert.equal(runs,1);assert.equal(searches,0);assert.equal(selection.officialContinuationUsed,true);
+  vm.runInContext('syncCreatePosts()',ctx);
+  assert.equal(control.textContent,'別の商品でThreads投稿文を作成');
+});

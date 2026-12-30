@@ -203,6 +203,14 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   let generationFailed=false;
   const createPosts=button('Threads投稿文を作成',async()=>{
     if (generationBusy || pendingBlocksChanges()) return;
+    if (canGenerateCurrent() && canContinueOfficial()) {
+      selection.officialContinuationUsed=true;
+      selection.officialContinuation=false;
+      selection.attempted=false; // explicit distinct official-source operation; server receipts prohibit replay
+      const ready=await generateCard();
+      if (!linkDetails.hidden && affiliateUrl.value && (ready || generationOutcome==='partial')) await matchLink(true);
+      return;
+    }
     if (canGenerateCurrent() && !generationFailed) {
       await generateCard(Boolean(selection?.local));
       return;
@@ -220,10 +228,12 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       (library.has(productUrl.value) || selection?.web || selection?.api ||
         selection?.independent || selection?.local));
   }
+  function canContinueOfficial(){return Boolean(selection?.web && selection.officialContinuation && !selection.officialContinuationUsed);}
   function syncCreatePosts() {
     createPosts.hidden=Boolean(approvedText?.plan?.posts?.length===3);
     createPosts.disabled=generationBusy;
     createPosts.textContent=generationBusy?'Threads投稿文を作成中…':
+      canContinueOfficial()?'この商品の公式情報を確認':
       (generationFailed || (productUrl.value && !canGenerateCurrent()))?
       '別の商品でThreads投稿文を作成':'Threads投稿文を作成';
   }
@@ -418,7 +428,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         if (token!==revision || target!==productUrl.value || selection!==active) return;
         if (!active.proof) {
           generationOutcome=found.state==='insufficient'?'insufficient':'stopped';
-          note.textContent=found.state==='insufficient'?'商品仕様の根拠を確認できませんでした。'+(found.diagnostics ? '（検索結果：'+(found.diagnostics.results??0)+'件、商品一致：'+(found.diagnostics.eligibleDomains??0)+'サイト、仕様確認：'+(found.diagnostics.factDomains??0)+'サイト、一致：'+(found.diagnostics.matchedFacts??0)+'項目）' : ''):'無料枠または仕様検索結果を確認できないため停止しました。';
+          active.officialContinuation=Boolean(found.state==='insufficient' && found.diagnostics?.route==='general' && !found.diagnostics?.conflict && !found.diagnostics?.factDomains && !active.officialContinuationUsed);
+          note.textContent=found.state==='insufficient'?'商品仕様の根拠を確認できませんでした。'+(found.diagnostics ? '（検索結果：'+(found.diagnostics.results??0)+'件、商品一致：'+(found.diagnostics.eligibleDomains??0)+'サイト、仕様確認：'+(found.diagnostics.factDomains??0)+'サイト、一致：'+(found.diagnostics.matchedFacts??0)+'項目。'+(found.diagnostics.route==='official-only'?'公式情報限定検索済み':'公式情報確認準備済み')+'）' : ''):'無料枠または仕様検索結果を確認できないため停止しました。';
           localFacts.hidden=selectedSource!=='yahoo';
           return;
         }

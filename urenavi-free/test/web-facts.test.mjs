@@ -355,3 +355,36 @@ test('exact product section is used without extracting again when a search alrea
   const r=corroborate([official],{model:'PDL-101',category:'デスクライト'});assert.ok(r);assert.match(r.fact,/光の色/);assert.doesNotMatch(r.fact,/解像度/);
   assert.equal(corroborate([{...official,raw_content:official.raw_content.replace('商品説明','関連商品')}],{model:'PDL-101',category:'デスクライト'}),null);
 });
+
+test('actual official store tab-strip shape isolates description after purchase controls without reading reviews',()=>{
+  const official={title:'デスクライト PDL-101 全3色 7132613',url:'https://www.irisplaza.co.jp/index.php?KB=SHOSAI&SID=7132613',content:'商品ページ',
+    raw_content:'# デスクライト PDL-101 全3色 7132613\nカートに入れる\nレビューを見る\n[商品説明](#description) [仕様・サイズ](#spec) [商品レビュー](#review)\n調光・調色機能付きLEDデスクライトです。\n上下90度、左右各30度に角度調整できるフレキシブルアーム。\n明るさのメモリー機能付き。\n商品レビュー\nPDL-999 画面解像度1920×1080。'};
+  const out=corroborate([official],{model:'PDL-101',category:'デスクライト'});assert.ok(out);assert.match(out.fact,/光の色を調整できる/);assert.match(out.fact,/角度を調整できる/);assert.match(out.fact,/明るさの記憶機能付き/);assert.doesNotMatch(out.fact,/解像度/);
+  const copy=copyResult({provider:'yahoo',channel:'threads'},{...out,input:'C',origin:'web',assisted:true,maker:out.urls[0],sources:out.urls});
+  assert.ok(copy);assert.equal(threadsPlan({provider:'yahoo',channel:'threads'},copy).posts.length,3);
+  const other={...official,title:'キッチンスケール KS-123',url:'https://www.irisohyama.co.jp/products/kitchen/ks123/',raw_content:'# キッチンスケール KS-123\nカート\n商品説明 仕様・サイズ 商品レビュー\n最小表示 1g。\n商品レビュー\nKS-999 最小表示2g。'};
+  assert.equal(corroborate([other],{model:'KS-123',category:'キッチンスケール'}).fact,'計量単位1g。');
+  assert.equal(corroborate([{...official,raw_content:official.raw_content.replace('PDL-101','PDL-102')}],{model:'PDL-101',category:'デスクライト'}),null);
+});
+test('settled insufficient general search enters distinct official-only discovery once; no redundant general search',async()=>{
+  const product={...item,title:'デスクライト PDL-101'}, lookup=webLookup(product,env,'owner');
+  const official={title:'デスクライト PDL-101 全3色 7132613',url:'https://www.irisplaza.co.jp/index.php?KB=SHOSAI&SID=7132613',content:'調光・調色機能付きLEDデスクライト。'};
+  const saved=new Map();let reserves=0;const queries=[];
+  const command=async(script,keys,args)=>{
+    if(script.includes("redis.call('INCR'")){
+      if(saved.has(keys[1]))return saved.get(keys[1]);
+      if(args[6]==='1'){if(reserves++===0){const prior='result:'+JSON.stringify({match:null,diagnostics:{results:10,eligibleDomains:1,factDomains:0,matchedFacts:0}});saved.set(keys[1],prior);return prior;}return 'stopped';}
+      return 'send';
+    }
+    saved.set(keys[1],args[3]);return 1;
+  };
+  const args={body:{target,lookup:lookup.lookup},env,owner:'owner',command,send:async(url,init)=>{
+    queries.push(JSON.parse(init.body));assert.ok(url.endsWith('/search'));return Response.json({results:[official]});
+  }};
+  assert.equal((await searchWeb(args)).state,'completed');
+  assert.equal(queries.length,1);assert.ok(queries[0].include_domains.includes('irisplaza.co.jp'));assert.match(queries[0].query,/商品説明/);
+  // Recover-only never sends a provider request even if the diagnostic
+  // resolution has not been materialized for this selection.
+  const again=await searchWeb({...args,body:{...args.body,recoverOnly:true}});
+  assert.equal(again.state,'completed');assert.equal(queries.length,1);
+});

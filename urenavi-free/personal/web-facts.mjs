@@ -155,6 +155,16 @@ function exactOfficialDetail(r,identity) {
 }
 // Isolate explicitly labelled product sections from an exact-model page.
 // Never ingest related products, reviews, navigation or neighbouring variants.
+function chooseOfficialCandidate(results,p,target) {
+  const candidates=[...new Map(results.filter(r=>exactOfficialDetail(r,p)).map(r=>[r.url,{url:r.url,title:r.title}])).values()];
+  if(candidates.length===1)return candidates[0];
+  // Marketplace item path can corroborate the official shop's exact SKU.
+  // Never invent an official URL or pick arbitrarily between different products.
+  const sku=new URL(target).pathname.split('/').filter(Boolean).at(-1);
+  if(!/^\d{5,12}$/.test(sku??''))return null;
+  const exactSku=candidates.filter(r=>new URL(r.url).searchParams.get('SID')===sku);
+  return exactSku.length===1?exactSku[0]:null;
+}
 function boundedOfficialFacts(r,identity) {
   if(!exactOfficialDetail(r,identity))return null;
   const raw=norm(r.raw_content);
@@ -162,15 +172,19 @@ function boundedOfficialFacts(r,identity) {
   const lines=raw.split('\n');
   const start=lines.findIndex(line=>line.length<=220&&exact(line,identity.model)&&sameType(line,identity.category)&&!blocked.test(line)&&modelTokens(line).every(m=>m===identity.model)&&!/^\s*\[.*\]\(/.test(line));
   if(start<0)return null;
-  const label=line=>line.trim().replace(/^#{1,6}\s*/,'').replace(/^\*\*|\*\*$/g,'').trim();
+  const label=line=>line.trim().replace(/^#{1,6}\s*/,'').replace(/\[([^\]]+)\]\([^\n)]*\)/g,'$1').replace(/\*\*/g,'').replace(/^[*+-]\s+/,'').replace(/\s+/g,' ').trim();
+  // Some official stores put the three detail tabs on one line. The tab
+  // strip itself is not evidence; only the subsequent description is.
+  const tabs=/^商品説明\s+仕様[・･]サイズ\s+商品レビュー$/u;
   const section=/^(?:商品説明|商品詳細|商品特長|特長|特徴|製品特長|仕様・サイズ|商品仕様|製品仕様|仕様)$/u;
   const stop=/^(?:商品レビュー|レビュー|口コミ|関連商品|おすすめ商品|商品一覧|ランキング|よくある質問|送料|配送|カート|取扱説明書|注意事項|お問い合わせ|この商品を見た人)/u;
   const parts=[];let collecting=false,part=[];
   const flush=()=>{if(part.length)parts.push(part.join('\n'));part=[];};
   for(const line of lines.slice(start+1)){
     const l=label(line);
-    if(stop.test(l)){flush();break;}
+    if(tabs.test(l)){flush();collecting=true;continue;}
     if(section.test(l)){flush();collecting=true;continue;}
+    if(stop.test(l)){if(collecting){flush();break;}continue;}
     if(collecting&&/^#{1,6}\s/.test(line)){flush();collecting=false;continue;}
     if(collecting)part.push(line);
   }
@@ -398,30 +412,49 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
   const grant={unit:'tavily-free:'+createHash('sha256').update(env.PERSONAL_TAVILY_KEY).digest('hex'),start,end,remaining:1000,command,now,recover:true,recoverOnly};
   // Keep already approved results from the previous query contract; the new
   // query is only for a previously insufficient result or a new selection.
+  const officialOperation=JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10),'official-only-v1',p.category]);
+  let prior;
   if(p.category){
     const previous=await withReservation({...grant,operation:JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10),'category-v2',p.category]),recoverOnly:true,send:async()=>{throw new Error('read only');}});
+    if(previous.state==='completed')prior=previous.result;
     if(previous.state==='completed'&&acceptableWebResult(previous.result?.match))return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...previous.result.match})};
   }
-  const result=await withReservation({...grant,operation,
+  const runSearch=(operation,officialOnly=false)=>withReservation({...grant,operation,
     send:async()=>{
       const response=await send('https://api.tavily.com/search',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(18000),
         headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
-        body:JSON.stringify({query:(p.model?[p.model]:[p.gtin]).filter(Boolean).map(x=>'"'+x+'"').join(' ')+(p.maker?' '+p.maker:'')+(p.category?' '+p.category+' 公式 商品仕様':' 商品 仕様 メーカー'),search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'markdown',...(p.category?{exclude_domains:['rakuten.co.jp','rakuten.ne.jp','yahoo.co.jp','amazon.co.jp','amazon.com','mercari.com','youtube.com','x.com','facebook.com']}:{})})});
+        body:JSON.stringify({query:(p.model?[p.model]:[p.gtin]).filter(Boolean).map(x=>'"'+x+'"').join(' ')+(p.maker?' '+p.maker:'')+(officialOnly?' '+p.category+' 商品説明 仕様・サイズ':p.category?' '+p.category+' 公式 商品仕様':' 商品 仕様 メーカー'),search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'markdown',...(officialOnly?{include_domains:makers.filter(m=>!p.maker||m.brand===p.maker).map(m=>m.domain)}:p.category?{exclude_domains:['rakuten.co.jp','rakuten.ne.jp','yahoo.co.jp','amazon.co.jp','amazon.com','mercari.com','youtube.com','x.com','facebook.com']}:{})})});
       if (!response.ok) throw new Error('search unavailable');
       const data=await response.json();
       if (!Array.isArray(data.results)) throw new Error('unknown result');
       const diagnostics={};
       const match=corroborate(data.results,p,diagnostics);
-      const candidates=[...new Map(data.results.filter(r=>exactOfficialDetail(r,p)).map(r=>[r.url,{url:r.url,title:r.title}])).values()];
-      const candidate=!match&&!diagnostics.conflict&&!diagnostics.factDomains&&candidates.length===1?candidates[0]:null;
-      return {match,diagnostics,candidate};
+      const candidate=!match&&!diagnostics.conflict&&!diagnostics.factDomains?chooseOfficialCandidate(data.results,p,target):null;
+      return {match,diagnostics:{...diagnostics,route:officialOnly?'official-only':'general'},candidate};
     }});
+  // Read only the settled general lookup first. A previously failed search
+  // is never replayed. An explicitly selected product may enter one distinct
+  // official-domain-only discovery, which also has its own durable receipt.
+  let result;
+  if(p.category&&p.model){
+    const existing=await withReservation({...grant,operation,recoverOnly:true,send:async()=>{throw new Error('read only');}});
+    if(existing.state==='completed')result=existing;
+    else if(prior?.diagnostics){
+      if(prior.diagnostics.conflict||prior.diagnostics.factDomains)return {state:'insufficient',diagnostics:prior.diagnostics};
+      result=await runSearch(officialOperation,true);
+      if(recoverOnly&&result.state==='closed')return {state:'insufficient',diagnostics:prior.diagnostics};
+    }
+  }
+  if(!result)result=await runSearch(operation);
+  if(result.state==='completed'&&result.recovered&&p.category&&p.model&&!acceptableWebResult(result.result?.match)&&!result.result?.candidate&&!result.result?.diagnostics?.conflict&&!result.result?.diagnostics?.factDomains&&result.result?.diagnostics?.route!=='official-only'){
+    const official=await runSearch(officialOperation,true);
+    if(!recoverOnly||official.state==='completed')result=official;
+  }
   if (result.state!=='completed') return {state:result.state};
   let {match,diagnostics,candidate}=result.result??{};
   // A successful search with no usable facts is not retried. A separate,
   // quota-reserved detail extraction is allowed only for one exact official URL.
-  if(!acceptableWebResult(match)&&candidate&&exactOfficialDetail(candidate,p)&&!diagnostics?.conflict&&!diagnostics?.factDomains){
-    const detail=await withReservation({...grant,operation:JSON.stringify([owner,p.model,p.gtin,candidate.url,date.toISOString().slice(0,10),'official-extract-v1']),
+  const readDetail=async(candidate,diagnostics)=>withReservation({...grant,operation:JSON.stringify([owner,p.model,p.gtin,candidate.url,date.toISOString().slice(0,10),'official-extract-v1']),
       send:async()=>{
         const response=await send('https://api.tavily.com/extract',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),
           headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
@@ -437,10 +470,26 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
         const extracted=bounded?.facts.size?corroborate([bounded.source],p,detailDiagnostics):null;
         return {match:extracted,diagnostics:{...diagnostics,detail:detailDiagnostics}};
       }});
+  if(!acceptableWebResult(match)&&candidate&&exactOfficialDetail(candidate,p)&&!diagnostics?.conflict&&!diagnostics?.factDomains){
+    const detail=await readDetail(candidate,diagnostics);
     if(detail.state!=='completed')return {state:detail.state};
     match=detail.result?.match;diagnostics=detail.result?.diagnostics;
+    if(!acceptableWebResult(match)&&detail.recovered&&p.category&&p.model&&!diagnostics?.conflict&&diagnostics?.route!=='official-only'){
+      const official=await runSearch(officialOperation,true);
+      if(official.state!=='completed'){
+        if(!recoverOnly)return {state:official.state};
+      }else{
+        ({match,diagnostics,candidate}=official.result??{});
+        if(!acceptableWebResult(match)&&candidate&&exactOfficialDetail(candidate,p)&&!diagnostics?.conflict&&!diagnostics?.factDomains){
+          // The same exact URL has the same receipt key; it is never re-extracted.
+          const next=await readDetail(candidate,diagnostics);
+          if(next.state!=='completed')return {state:next.state};
+          match=next.result?.match;diagnostics=next.result?.diagnostics;
+        }
+      }
+    }
   }
-  if (!acceptableWebResult(match)) return {state:'insufficient',diagnostics};
+  if (!acceptableWebResult(match)) return {state:'insufficient',diagnostics:{...diagnostics,route:diagnostics?.route??'general'}};
   return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...match})};
 }
 export function webCopySource(body,env,owner,now=Date.now()) {
