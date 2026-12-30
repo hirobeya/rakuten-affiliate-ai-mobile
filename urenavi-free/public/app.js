@@ -296,7 +296,10 @@ async function load(query, title, provider = null, auto = false) {
     status.textContent='楽天市場の商品検索へ接続しています。';
     find('search-fields').disabled=true;
     if(todayButton)todayButton.disabled=true;
-    location.assign('https://rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app/app.html#urenavi-search='+encodeURIComponent(JSON.stringify({...query,auto})));
+    const link=document.createElement('a');
+    link.href='https://rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app/app.html#urenavi-search='+encodeURIComponent(JSON.stringify({...query,auto}));
+    link.referrerPolicy='origin';
+    document.body.append(link);link.click();link.remove();
     return false;
   }
   currentRequest?.abort();
