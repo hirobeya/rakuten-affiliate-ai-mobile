@@ -1077,7 +1077,7 @@ function showLogin(
   type=''
 ){
 
-  if(document.documentElement.dataset.personalSearchEntry==='true')document.documentElement.dataset.personalSearchPhase='login';
+  if(document.documentElement?.dataset?.personalSearchEntry==='true')document.documentElement.dataset.personalSearchPhase='login';
   document.getElementById('personal-search-unavailable').hidden=true;
   if(document.getElementById('personal-search-ui'))personalUiStyle(false);
   accessGeneration++;
@@ -1160,7 +1160,7 @@ async function showApp(session) {
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),10000);
   if(!wasVisible){
-    if(document.documentElement.dataset.personalSearchEntry==='true')document.documentElement.dataset.personalSearchPhase='loading';
+    if(document.documentElement?.dataset?.personalSearchEntry==='true')document.documentElement.dataset.personalSearchPhase='loading';
     authGate.style.display='flex';
   }
   try {
@@ -1173,7 +1173,7 @@ async function showApp(session) {
     currentAccessPlan=String(access.plan||'base');
     await updateDebugExportAccess();
     if(generation!==accessGeneration)return;
-    const personalEntry=document.documentElement.dataset.personalSearchEntry==='true';
+    const personalEntry=document.documentElement?.dataset?.personalSearchEntry==='true';
     const unavailable=document.getElementById('personal-search-unavailable');
     if(personalEntry&&(!personalSearchEnabled||currentAccessPlan!=='owner')){
       // Never fall through to the legacy ROOM interface on this entry.

@@ -43,3 +43,18 @@ test('personal search mounts before reveal; missing runtime or owner never revea
   }
   assert.deepEqual((await simulate(false,true,false)).calls,['display:block','restore','legacy']);
 });
+
+test('personal readiness is true only for the approved commit and affiliate ID without any provider request',()=>{
+  const {createHash}=require('node:crypto');
+  const handler=require('../api/runtime-env');
+  const keys=['VERCEL_ENV','VERCEL_GIT_COMMIT_REF','URENAVI_MODE_A_PREVIEW','URENAVI_PERSONAL_SEARCH_ENABLED','VERCEL_GIT_COMMIT_SHA','URENAVI_MODE_A_APPROVED_SHA','RAKUTEN_AFFILIATE_ID','URENAVI_MODE_A_AFFILIATE_HASH'];
+  const previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+  const read=()=>{let body;handler({}, {setHeader(){},status(code){assert.equal(code,200);return this;},json(value){body=value;}});return body;};
+  try{
+    Object.assign(process.env,{VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'experiment/urenavi-groq-room-copy-20261122',URENAVI_MODE_A_PREVIEW:'enabled',URENAVI_PERSONAL_SEARCH_ENABLED:'true',VERCEL_GIT_COMMIT_SHA:'a'.repeat(40),URENAVI_MODE_A_APPROVED_SHA:'a'.repeat(40),RAKUTEN_AFFILIATE_ID:'fixture-only',URENAVI_MODE_A_AFFILIATE_HASH:createHash('sha256').update('fixture-only').digest('hex')});
+    assert.equal(read().personalSearchReady,true);
+    process.env.URENAVI_MODE_A_APPROVED_SHA='b'.repeat(40);assert.equal(read().personalSearchReady,false);
+    process.env.URENAVI_MODE_A_APPROVED_SHA='a'.repeat(40);process.env.RAKUTEN_AFFILIATE_ID='different';assert.equal(read().personalSearchReady,false);
+    process.env.VERCEL_ENV='production';assert.deepEqual(read(),{preview:false});
+  }finally{for(const k of keys){if(previous[k]===undefined)delete process.env[k];else process.env[k]=previous[k];}}
+});
