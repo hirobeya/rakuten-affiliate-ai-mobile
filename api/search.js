@@ -1,3 +1,4 @@
+const {signPersonalHandoff}=require('../lib/personal-handoff');
 const {searchCaptionText}=require('../lib/urenavi-core/source-passages');
 const {authorize,db} = require('../lib/billing');
 const {isModeAPreview,approvedSlot,isApprovedDeployment,hasThreeCandidates}=require('../lib/mode-a-preview');
@@ -874,6 +875,8 @@ function createHandler(deps={}){
         affiliateUrl:
         x.affiliateUrl||
         x.itemUrl,
+
+        ...(trial && x.affiliateUrl ? {personalHandoff:signPersonalHandoff(x)} : {}),
 
         reviewCount:
         +x.reviewCount||

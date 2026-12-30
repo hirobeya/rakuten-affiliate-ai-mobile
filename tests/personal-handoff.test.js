@@ -1,0 +1,7 @@
+const test=require('node:test');const assert=require('node:assert/strict');const {generateKeyPairSync,verify}=require('node:crypto');const {signPersonalHandoff}=require('../lib/personal-handoff');
+test('only a qualified exact item gets a signed handoff with no listing description',()=>{
+const {privateKey,publicKey}=generateKeyPairSync('ed25519');const env={URENAVI_PERSONAL_HANDOFF_SIGNING_KEY:privateKey};
+const target='https://item.rakuten.co.jp/shop/product/',affiliate='https://hb.afl.rakuten.co.jp/hgc/abc/?pc='+encodeURIComponent(target);
+const item={itemName:'水筒 AB-123',itemCode:'shop:123',itemPrice:2000,reviewCount:101,reviewAverage:4.4,itemUrl:affiliate,affiliateUrl:affiliate,itemCaption:'raw text must not transfer'};
+const ticket=signPersonalHandoff(item,env,1000);assert.ok(ticket);const [value,sig]=ticket.split('.');assert.ok(verify(null,Buffer.from(value),publicKey,Buffer.from(sig,'base64url')));const p=JSON.parse(Buffer.from(value,'base64url'));assert.equal(p.target,target);assert.equal(p.affiliate,affiliate);assert.ok(!JSON.stringify(p).includes(item.itemCaption));assert.equal(signPersonalHandoff({...item,itemCode:'other:123'},env),null);assert.equal(signPersonalHandoff({...item,reviewCount:99},env),null);assert.equal(signPersonalHandoff({...item,reviewAverage:'bad'},env),null);assert.equal(signPersonalHandoff(item,{}),null);
+});

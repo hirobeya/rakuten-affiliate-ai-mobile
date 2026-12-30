@@ -3294,8 +3294,10 @@ function renderModeA(items){
         '<details><summary>商品説明の原文</summary><p>'+esc(item.itemCaption||'説明なし')+'</p></details>'+
         '<button type="button" data-mode-a-copy="'+index+'">商品情報5項目をコピー</button>'+
         '<textarea hidden aria-label="コピー用の商品情報" readonly></textarea>'+
+        (item.personalHandoff?'<button type="button" data-personal-handoff="'+index+'">ウレナビでThreads投稿準備</button>':'')+
         (modeAAffiliateLink(item)?'<p>楽天APIの商品別アフィリエイトURL</p><button type="button" data-mode-a-affiliate="'+index+'">楽天アフィリエイトリンクをコピー</button><textarea hidden aria-label="コピー用の楽天アフィリエイトURL" readonly></textarea>':'<p>楽天アフィリエイトURL：確認できません（通常URLは成果リンクとして扱いません）</p>')+'</article>';
     }).join('');
+  results.querySelectorAll('[data-personal-handoff]').forEach(button=>{button.onclick=()=>{const ticket=items[Number(button.dataset.personalHandoff)]?.personalHandoff;if(typeof ticket==='string'&&/^[\w-]+\.[\w-]+$/.test(ticket))location.assign('https://urenavi-personal.hirobeya.workers.dev/#personal-handoff='+ticket);};});
   results.querySelectorAll('[data-mode-a-affiliate]').forEach(button=>{
     button.onclick=async()=>{
       const link=modeAAffiliateLink(items[Number(button.dataset.modeAAffiliate)]);
