@@ -112,7 +112,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
       if (['/auth/github', '/auth/github/callback', '/auth/logout'].includes(url.pathname)) {
         return githubLogin(request, env, privateHeaders, oauthFetch);
       }
-      if(request.method==='GET'&&url.pathname==='/handoff-login.js')return new Response("try{const t=location.hash.match(/^#personal-handoff=([\\w-]+\\.[\\w-]+)$/);if(t){sessionStorage.setItem('urenavi-handoff',t[1]);history.replaceState(null,'',location.pathname);}}catch{}",{headers:{...privateHeaders,'Content-Type':'text/javascript; charset=utf-8'}});
+      if(request.method==='GET'&&url.pathname==='/handoff-login.js')return new Response("/* product-type-evidence-v2 */\ntry{const t=location.hash.match(/^#personal-handoff=([\\w-]+\\.[\\w-]+)$/);if(t){sessionStorage.setItem('urenavi-handoff',t[1]);history.replaceState(null,'',location.pathname);}}catch{}",{headers:{...privateHeaders,'Content-Type':'text/javascript; charset=utf-8'}});
       const owner = await auth(request, env);
       if (!owner) {
         if (request.method === 'GET' && url.pathname === '/' && githubConfigured(env)) {
