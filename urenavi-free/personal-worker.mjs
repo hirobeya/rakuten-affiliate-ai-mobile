@@ -1,3 +1,4 @@
+import {readHandoff, bridgeOwner} from './personal/bridge.mjs';
 import { webAvailable, webLookup, searchWeb, webCopySource } from './personal/web-facts.mjs';
 import { apiCopyAvailable, apiCopyProof } from './personal/api-copy.mjs';
 import { candidate, confirmedSource } from './personal/selection.mjs';
@@ -111,10 +112,11 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
       if (['/auth/github', '/auth/github/callback', '/auth/logout'].includes(url.pathname)) {
         return githubLogin(request, env, privateHeaders, oauthFetch);
       }
+      if(request.method==='GET'&&url.pathname==='/handoff-login.js')return new Response("try{const t=location.hash.match(/^#personal-handoff=([\\w-]+\\.[\\w-]+)$/);if(t){sessionStorage.setItem('urenavi-handoff',t[1]);history.replaceState(null,'',location.pathname);}}catch{}",{headers:{...privateHeaders,'Content-Type':'text/javascript; charset=utf-8'}});
       const owner = await auth(request, env);
       if (!owner) {
         if (request.method === 'GET' && url.pathname === '/' && githubConfigured(env)) {
-          return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ウレナビ</title><main><h1>ウレナビ</h1><p><a href="/auth/github">GitHubでログイン</a></p></main></html>',
+          return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ウレナビ</title><script src="/handoff-login.js" defer></script><main><h1>ウレナビ</h1><p><a href="/auth/github">GitHubでログイン</a></p></main></html>',
             { status: 401, headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
         }
         return json({ message: '本人認証が必要です。' }, 401);
@@ -161,7 +163,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: { ...release,
               ...(liveMode(env) ? { yahoo: { status: '実検索有効', live: true } } : {}),
               ...(rakutenLive(env) ? { rakuten: { status: '実検索有効', live: true } } : {}) },
-            apiCopy: apiCopyAvailable(env), webSearch: webAvailable(env),
+            apiCopy: apiCopyAvailable(env), webSearch: webAvailable(env), rakutenHandoff: owner===bridgeOwner && env.PERSONAL_FIXTURES==='false',
             // Only booleans: the owner can identify missing prerequisites without
             // opening Cloudflare or disclosing credential values/hashes. No calls.
             rakutenReadiness: {
@@ -181,6 +183,14 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
               ? env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL : null,
             version: env.WORKER_VERSION?.id ?? null,
             sha: env.WORKER_VERSION?.tag ?? null });
+        }
+        if (url.pathname === '/api/personal-handoff' && request.method === 'POST') {
+          if (Object.keys(body).length!==1 || owner!==bridgeOwner) return json({},400);
+          const product=readHandoff(body.ticket,env,owner);
+          if(!product)return json({message:'引継ぎの有効期限または商品先を確認できません。'},400);
+          const selection=webLookup(product,env,owner,Date.now(),true);
+          if(!selection)return json({message:'商品型番を確定できません。別の商品を選んでください。'},422);
+          return json({...product,selection});
         }
         if (url.pathname === '/api/personal-web-search' && request.method === 'POST') {
           if (!webAvailable(env)) return json({state:'closed'},503);
@@ -275,6 +285,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const page = (await asset.text())
             .replace('無料・ログイン不要', '本人専用')
             .replace('<body>', '<body data-personal-view="search" data-personal-fixture="' + (env.PERSONAL_FIXTURES === 'true') + '">')
+            .replace('<h1 id="heading">', '<a href="https://rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app/app.html">楽天商品を探す（既存Vercel接続）</a><h1 id="heading">')
             .replace('<h1 id="heading">', '<button type="button" id="personal-today" disabled>今日の商品をおまかせ選定</button><h1 id="heading">')
             .replace('</header>', '</header><nav id="personal-nav" class="wrap" aria-label="ウレナビの操作" hidden></nav>')
             .replace('</head>', '<link rel="stylesheet" href="/personal.css"><script src="/personal.js" type="module"></script></head>')

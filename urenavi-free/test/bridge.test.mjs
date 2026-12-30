@@ -1,0 +1,20 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,sign} from 'node:crypto';
+import {readHandoff,bridgeOwner} from '../personal/bridge.mjs';
+import {webLookup,searchWeb,webCopySource} from '../personal/web-facts.mjs';
+import {verifiedRakutenLink} from '../personal/rakuten-link.mjs';
+test('owner-only signed Vercel identity enables independent evidence without Rakuten credentials; rejects changed, expired and cross-owner tickets',async()=>{
+const {privateKey,publicKey}=generateKeyPairSync('ed25519'), now=Date.now();
+const env={PERSONAL_ORIGIN:'https://urenavi-personal.hirobeya.workers.dev',PERSONAL_FIXTURES:'false',PERSONAL_GITHUB_CLIENT_SECRET:'test-secret',PERSONAL_TAVILY_FREE_CONFIRMED:'true',PERSONAL_TAVILY_KEY:'test-key'};
+const target='https://item.rakuten.co.jp/shop/item/',affiliate='https://hb.afl.rakuten.co.jp/hgc/abc/?pc='+encodeURIComponent(target);
+const body={v:1,aud:env.PERSONAL_ORIGIN,owner:bridgeOwner,code:'shop:123',title:'スーパーソニックスクラバー NXHT-JP',target,affiliate,until:now+60000};
+const make=p=>{const v=Buffer.from(JSON.stringify(p)).toString('base64url');return v+'.'+sign(null,Buffer.from(v),privateKey).toString('base64url');};
+const t=make(body), read=(ticket,owner=bridgeOwner)=>readHandoff(ticket,env,owner,now,publicKey);
+const p=read(t);assert.ok(p);assert.equal(read(t,'other'),null);assert.equal(read(t+'x'),null);assert.equal(read(make({...body,until:now-1})),null);assert.equal(read(make({...body,target:target+'other/'})),null);
+assert.equal(verifiedRakutenLink(target,affiliate,p.rakutenLinkProof,env,bridgeOwner,now),affiliate);
+assert.equal(webLookup(p,env,bridgeOwner,now),null);
+const selection=webLookup(p,env,bridgeOwner,now,true);assert.ok(selection);let calls=0;
+const response=await searchWeb({body:{target,lookup:selection.lookup},env,owner:bridgeOwner,now,command:async script=>script.includes("redis.call('INCR'")?'send':1,send:async(_,init)=>{calls++;assert.equal(JSON.parse(init.body).query,'"NXHT-JP" 商品 仕様 メーカー');return Response.json({results:[{url:'https://maker.example.com/a',title:body.title,content:'毎分8000回反復回転。2種類のブラシ。4種類のパッド。'},{url:'https://supplier.example.jp/b',title:body.title,content:'1分間に8,000回の反復回転。ブラシは2種のブラシ。4種のパッド。'}]});}});
+assert.equal(calls,1);assert.equal(response.state,'completed');assert.ok(webCopySource({input:'C',provider:'rakuten',target,channel:'threads',webProof:response.proof},env,bridgeOwner,now));
+});

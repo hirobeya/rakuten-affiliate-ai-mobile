@@ -1044,7 +1044,19 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   document.body.dataset.personalReady='true';
   // Restore same-day approved posts on a fresh load, using the Worker review
   // of the signed evidence without contacting the external search provider.
-  try { if (dailyDraft.load()) void restoreDaily(); } catch {}
+  try {
+    const match=location.hash.match(/^#personal-handoff=([\w-]+\.[\w-]+)$/);
+    const ticket=match?.[1] ?? sessionStorage.getItem('urenavi-handoff');
+    if(match)history.replaceState(null,'',location.pathname+location.search);
+    sessionStorage.removeItem('urenavi-handoff');
+    if(ticket && info.rakutenHandoff && !pendingBlocksChanges()){
+      showView('prepare',true);
+      note.textContent='楽天から選択商品を引き継いでいます…';
+      const product=await request('/api/personal-handoff',{ticket});
+      if(product.status===200&&product.selection)dispatchEvent(new CustomEvent('urenavi-personal-select',{detail:product}));
+      else note.textContent=product.message||'商品引継ぎを確認できません。再送は行いません。';
+    }else if(!ticket && dailyDraft.load())void restoreDaily();
+  }catch{note.textContent='引継ぎまたは下書きを確認できません。再送は行いません。';}
   renderLedger().catch(() => { note.textContent = '台帳を読み込めません。'; });
 })().catch(() => {});
 

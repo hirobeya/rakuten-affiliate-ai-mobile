@@ -22,19 +22,19 @@ const norm = v => typeof v==='string' ? v.normalize('NFKC').trim() : '';
 const sign = (env,p) => createHmac('sha256',env.PERSONAL_GITHUB_CLIENT_SECRET).update('independent-web-v1:'+p).digest('hex');
 const gate = e => e.PERSONAL_FIXTURES==='false' &&
   e.PERSONAL_TAVILY_FREE_CONFIRMED==='true' && !!e.PERSONAL_TAVILY_KEY && !!e.PERSONAL_GITHUB_CLIENT_SECRET;
-export const webAvailable = e => gate(e) && (allowedProvider(e,'yahoo') || allowedProvider(e,'rakuten'));
+export const webAvailable = e => gate(e) && (allowedProvider(e,'yahoo') || allowedProvider(e,'rakuten') || e.PERSONAL_ORIGIN==='https://urenavi-personal.hirobeya.workers.dev');
 function seal(env,p) {
   const value=Buffer.from(JSON.stringify(p)).toString('base64url');
   return value+'.'+sign(env,value);
 }
 function open(env,token,owner,target,kind,now) {
-  if (!gate(env) || !owner || !allowedProvider(env,listingProvider(target)) || typeof token!=='string' || token.length>8000) return null;
+  if (!gate(env) || !owner || typeof token!=='string' || token.length>8000) return null;
   const [v,s,...rest]=token.split('.');
   if (rest.length || !/^[\w-]+$/.test(v) || !/^[a-f0-9]{64}$/.test(s??'') ||
       !timingSafeEqual(Buffer.from(s,'hex'),Buffer.from(sign(env,v),'hex'))) return null;
   try {
     const p=JSON.parse(Buffer.from(v,'base64url').toString('utf8'));
-    return p.kind===kind && p.owner===owner && p.target===target && Number.isSafeInteger(p.until) && p.until>now ? p : null;
+    return (allowedProvider(env,listingProvider(target)) || (listingProvider(target)==='rakuten' && p.bridged===true && owner==='github:53428262')) && p.kind===kind && p.owner===owner && p.target===target && Number.isSafeInteger(p.until) && p.until>now ? p : null;
   } catch { return null; }
 }
 const makers=[
@@ -42,9 +42,9 @@ const makers=[
   {brand:'象印',domain:'zojirushi.co.jp',re:/象印|ZOJIRUSHI/i},
   {brand:'サーモス',domain:'thermos.jp',re:/サーモス|THERMOS/i},
 ];
-export function webLookup(product,env,owner,now=Date.now()) {
+export function webLookup(product,env,owner,now=Date.now(), bridged=false) {
   const title=norm(product?.title);
-  if (!gate(env) || !owner || !allowedProvider(env,product?.source) || listingProvider(product?.productUrl)!==product?.source ||
+  if (!gate(env) || !owner || !(allowedProvider(env,product?.source) || (bridged && product?.source==='rakuten' && owner==='github:53428262')) || listingProvider(product?.productUrl)!==product?.source ||
       (product.lookupCondition && product.lookupCondition!=='new') || !title || title.length>300 || blocked.test(title)) return null;
   const models=modelTokens(title);
   const gtin=validGTIN(product.lookupJAN)?product.lookupJAN:null;
@@ -54,7 +54,7 @@ export function webLookup(product,env,owner,now=Date.now()) {
   // purchasable variant, even when the provider reports one JAN.
   const capacities=new Set([...title.matchAll(/(\d+(?:\.\d+)?)\s*(ml|l|リットル)(?![a-z])/gi)].map(m=>Math.round(Number(m[1])*(/^ml$/i.test(m[2])?1:1000))));
   if (models.length>1 || (!gtin && models.length!==1) || capacities.size>1) return null;
-  return {web:true,autoModel:models.length===1,modelKey:createHash('sha256').update(models[0]??gtin).digest('hex'),lookup:seal(env,{kind:'lookup',owner,target:product.productUrl,model:models[0]??null,gtin,maker,until:now+15*60000})};
+  return {web:true,autoModel:models.length===1,modelKey:createHash('sha256').update(models[0]??gtin).digest('hex'),lookup:seal(env,{kind:'lookup',owner,target:product.productUrl,...(bridged?{bridged:true}:{}),model:models[0]??null,gtin,maker,until:now+15*60000})};
 }
 function hostGroup(url) {
   try {
@@ -349,10 +349,10 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
     }});
   if (result.state!=='completed') return {state:result.state};
   if (!acceptableWebResult(result.result?.match)) return {state:'insufficient',diagnostics:result.result?.diagnostics};
-  return {state:'completed',proof:seal(env,{kind:'facts',owner,target,until:now+24*60*60000,...result.result.match})};
+  return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...result.result.match})};
 }
 export function webCopySource(body,env,owner,now=Date.now()) {
-  if (body.input!=='C' || !allowedProvider(env,body.provider) || listingProvider(body.target)!==body.provider || !['threads','instagram'].includes(body.channel) ||
+  if (body.input!=='C' || listingProvider(body.target)!==body.provider || !['threads','instagram'].includes(body.channel) ||
       Object.keys(body).some(k=>!['input','provider','target','channel','webProof','edited','action','reviewKey'].includes(k))) return null;
   const p=open(env,body.webProof,owner,body.target,'facts',now);
   const text=acceptableWebResult(p) && renderWebCopy(p.title,p.fact);
