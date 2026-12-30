@@ -233,7 +233,8 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           if (params.mode === 'capabilities') return json({
             rakuten: fixture || Boolean(hasRedis && approvedGrant('rakuten', env)),
             yahoo: fixture || Boolean(hasRedis && approvedGrant('yahoo', env)),
-            rising: false
+            rising: false,
+            rakutenHandoff: owner===bridgeOwner && env.PERSONAL_FIXTURES==='false'
           });
           const provider = url.pathname === '/api/catalog' ? 'rakuten' : 'yahoo';
           if (fixture) {
@@ -285,7 +286,6 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const page = (await asset.text())
             .replace('無料・ログイン不要', '本人専用')
             .replace('<body>', '<body data-personal-view="search" data-personal-fixture="' + (env.PERSONAL_FIXTURES === 'true') + '">')
-            .replace('<h1 id="heading">', '<a href="https://rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app/app.html">楽天商品を探す（既存Vercel接続）</a><h1 id="heading">')
             .replace('<h1 id="heading">', '<button type="button" id="personal-today" disabled>今日の商品をおまかせ選定</button><h1 id="heading">')
             .replace('</header>', '</header><nav id="personal-nav" class="wrap" aria-label="ウレナビの操作" hidden></nav>')
             .replace('</head>', '<link rel="stylesheet" href="/personal.css"><script src="/personal.js" type="module"></script></head>')

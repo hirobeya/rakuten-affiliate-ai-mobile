@@ -13,6 +13,10 @@ const codePattern = /^(?:[\w-]{1,64}:[\w-]{1,80}|yahoo\/[\w-]{1,160})$/;
 const formatter = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', timeZone: 'Asia/Tokyo' });
 const yen = value => value.toLocaleString('ja-JP') + '円';
 let currentRequest;
+let rakutenHandoff=false;
+let leavingForRakuten=false;
+function selectedProvider(){return find('personal-provider')?.value || null;}
+function useRakutenHandoff(query,provider){return rakutenHandoff&&!available.rakuten&&(!provider||provider==='rakuten')&&selectedProvider()!=='yahoo'&&['search','popular','budget','commission'].includes(query.mode)&&typeof query.keyword==='string'&&query.keyword.trim();}
 let personalCandidates = [];
 const randomUsed = new Set();
 const discoveryKeywords = new Set();
@@ -285,7 +289,16 @@ find('compare').addEventListener('click', () => {
   showPanel('商品を比較', body);
 });
 
-async function load(query, title, provider = null) {
+async function load(query, title, provider = null, auto = false) {
+  if(leavingForRakuten)return false;
+  if(useRakutenHandoff(query,provider)){
+    leavingForRakuten=true;
+    status.textContent='楽天市場の商品検索へ接続しています。';
+    find('search-fields').disabled=true;
+    if(todayButton)todayButton.disabled=true;
+    location.assign('https://rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app/app.html#urenavi-search='+encodeURIComponent(JSON.stringify({...query,auto})));
+    return false;
+  }
   currentRequest?.abort();
   personalCandidates=[];
   const request = new AbortController();
@@ -306,7 +319,7 @@ async function load(query, title, provider = null) {
     const offset = bar.getBoundingClientRect().height + safeTop + 12;
     window.scrollTo({ top: Math.max(0, window.scrollY + titleNode.getBoundingClientRect().top - offset), behavior: 'instant' });
   });
-  const chosen = find('personal-provider')?.value;
+  const chosen = selectedProvider();
   const providers = provider ? [provider] : chosen ? (available[chosen] ? [chosen] : []) : ['rakuten', 'yahoo'].filter(source => available[source]);
   const summaries = [];
   let failed = false;
@@ -506,7 +519,7 @@ if (todayButton) todayButton.addEventListener('click', async () => {
       const keyword=nextDiscoveryTopic();
       if (!keyword) { todayProgress.textContent='本日の自動検索候補を確認済みです。別のキーワードで探してください。'; return; }
       find('keyword').value=keyword;
-      if (!await load({keyword,mode:'search'},'今日の候補 ｜ '+keyword,available.rakuten?'rakuten':'yahoo')) { todayProgress.textContent=status.textContent; return; }
+      if (!await load({keyword,mode:'search'},'今日の候補 ｜ '+keyword,(selectedProvider() || (available.rakuten||rakutenHandoff?'rakuten':'yahoo')),true)) { todayProgress.textContent=status.textContent; return; }
       candidates=eligible();
     }
     if (!candidates.length) {
@@ -524,24 +537,34 @@ if (todayButton) todayButton.addEventListener('click', async () => {
     randomUsed.add(identity(product));
     const result=await prepareProduct(product,true);
     todayProgress.textContent=result.ok?'投稿文を作成しました。':status.textContent;
-  } finally {todayButton.disabled=!available.yahoo&&!available.rakuten;}
+  } finally {todayButton.disabled=leavingForRakuten||(!available.yahoo&&!available.rakuten&&!rakutenHandoff);}
 });
 Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([rakuten, yahoo]) => {
   available.rakuten = rakuten.rakuten === true;
   available.yahoo = yahoo.yahoo === true;
-  if (todayButton) todayButton.disabled=!available.yahoo&&!available.rakuten;
+  rakutenHandoff=personalMode==='false'&&rakuten.rakutenHandoff===true;
+  if(rakutenHandoff&&!available.rakuten){
+    const label=element('label','取得元');
+    const select=document.createElement('select');select.id='personal-provider';
+    for(const [value,name] of [['rakuten','楽天市場'],...(available.yahoo?[['yahoo','Yahoo!ショッピング']]:[])]){const option=element('option',name);option.value=value;select.append(option);}
+    label.append(select);find('search-options').querySelector('.options').append(label);
+  }
+  if (todayButton) todayButton.disabled=!available.yahoo&&!available.rakuten&&!rakutenHandoff;
   const enabled = ['rakuten', 'yahoo'].filter(source => available[source]);
   find('search-sources').textContent = enabled.length ? (find('personal-provider') ? '検索先を選択できます。' : '自動検索：' + enabled.map(sourceName).join('・')) : '現在、商品検索は利用できません。';
-  if (available.yahoo && !available.rakuten) find('search-sources').textContent += '（楽天市場の商品検索・アプリ内ランキングは現在停止中）';
+  if(rakutenHandoff&&!available.rakuten) find('search-sources').textContent='楽天市場・利用可能な取得元を指定できます。';
+  else if (available.yahoo && !available.rakuten) find('search-sources').textContent += '（楽天市場の商品検索・アプリ内ランキングは現在停止中）';
   if (available.rakuten && !available.yahoo) find('search-sources').textContent += '（Yahoo!ショッピングの商品検索は現在停止中）';
   for (const node of document.querySelectorAll('nav [data-mode]')) {
     node.disabled = !available[node.dataset.provider];
     if (node.dataset.mode === 'rising') node.hidden = rakuten.rising !== true;
   }
-  find('search-fields').disabled = !available.rakuten && !available.yahoo;
+  find('search-fields').disabled = !available.rakuten && !available.yahoo && !rakutenHandoff;
   for (const link of document.querySelectorAll('#themes button, #popular-ranking, #commission-ranking')) {
-    link.disabled = !available.rakuten && !available.yahoo;
+    link.disabled = !available.rakuten && !available.yahoo && !rakutenHandoff;
   }
-  if (!available.rakuten && !available.yahoo) status.textContent = '商品データを取得できません。公式ランキングのリンクをご利用ください。';
+  if (!available.rakuten && !available.yahoo && !rakutenHandoff) status.textContent = '商品データを取得できません。公式ランキングのリンクをご利用ください。';
 });
 
+
+addEventListener('pageshow',event=>{if(event.persisted&&leavingForRakuten){leavingForRakuten=false;find('search-fields').disabled=false;if(todayButton)todayButton.disabled=false;status.textContent='キーワードを入力して検索できます。';}});

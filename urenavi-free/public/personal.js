@@ -910,7 +910,9 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   }
   renderDailyHistory();
   navigation.hidden = false;
+  const initialView=location.hash.match(/^#view=(prepare|history|earnings)$/)?.[1];
   showView('search');
+  if(initialView){history.replaceState(null,'',location.pathname+location.search);navButtons.get(initialView)?.click();}
   addEventListener('urenavi-personal-select', async event => {
     const finish=event.detail.finish ?? (()=>{});
     try {
