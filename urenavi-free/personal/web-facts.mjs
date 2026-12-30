@@ -41,7 +41,13 @@ const makers=[
   {brand:'タイガー',domain:'tiger-corporation.com',re:/タイガー|TIGER/i},
   {brand:'象印',domain:'zojirushi.co.jp',re:/象印|ZOJIRUSHI/i},
   {brand:'サーモス',domain:'thermos.jp',re:/サーモス|THERMOS/i},
+  {brand:'アイリスオーヤマ',domain:'irisohyama.co.jp',re:/アイリスオーヤマ|IRIS OHYAMA/i},
+  {brand:'アイリスオーヤマ',domain:'irisplaza.co.jp',re:/アイリスプラザ/i,retail:true},
 ];
+// Controlled product-type vocabulary only; no individual model registry or merchant sales copy.
+const types=['デスクライト','テーブルランプ','電気スタンド','電気ケトル','電気ポット','キッチンスケール','モバイルモニター','電動ブラシ','衣類スチーマー','折りたたみ傘','収納ボックス','真空断熱ボトル','水筒'];
+const productType=title=>types.find(type=>title.includes(type))??null;
+const sameType=(title,type)=>!type||title.includes(type)||(['デスクライト','テーブルランプ','電気スタンド'].includes(type)&&/デスクライト|テーブルランプ|電気スタンド/.test(title))||(['水筒','真空断熱ボトル'].includes(type)&&/水筒|真空断熱ボトル|ステンレスボトル|ステンレスマグ|マグボトル/.test(title));
 export function webLookup(product,env,owner,now=Date.now(), bridged=false) {
   const title=norm(product?.title);
   if (!gate(env) || !owner || !(allowedProvider(env,product?.source) || (bridged && product?.source==='rakuten' && owner==='github:53428262')) || listingProvider(product?.productUrl)!==product?.source ||
@@ -50,11 +56,12 @@ export function webLookup(product,env,owner,now=Date.now(), bridged=false) {
   const gtin=validGTIN(product.lookupJAN)?product.lookupJAN:null;
   const brands=makers.filter(m=>m.re.test(title));
   const maker=brands.length===1 ? brands[0].brand : null;
+  const category=productType(title);
   // Listings that combine multiple capacities do not identify a specific
   // purchasable variant, even when the provider reports one JAN.
   const capacities=new Set([...title.matchAll(/(\d+(?:\.\d+)?)\s*(ml|l|リットル)(?![a-z])/gi)].map(m=>Math.round(Number(m[1])*(/^ml$/i.test(m[2])?1:1000))));
   if (models.length>1 || (!gtin && models.length!==1) || capacities.size>1) return null;
-  return {web:true,autoModel:models.length===1,modelKey:createHash('sha256').update(models[0]??gtin).digest('hex'),lookup:seal(env,{kind:'lookup',owner,target:product.productUrl,...(bridged?{bridged:true}:{}),model:models[0]??null,gtin,maker,until:now+15*60000})};
+  return {web:true,autoModel:models.length===1,modelKey:createHash('sha256').update(models[0]??gtin).digest('hex'),lookup:seal(env,{kind:'lookup',owner,target:product.productUrl,...(bridged?{bridged:true}:{}),model:models[0]??null,gtin,maker,...(category?{category}:{}),until:now+15*60000})};
 }
 function hostGroup(url) {
   try {
@@ -79,8 +86,10 @@ const generic = [
   {key:'fold',re:/折りたたんで収納(?:できる|できます)/g,format:()=> '折りたたんで収納できる',type:'fold'},
   {key:'resolution',re:/(?:画面解像度|解像度)\s*[:：]?\s*(\d{3,4})\s*[×xX]\s*(\d{3,4})(?:\s*(?:ピクセル|画素|px))?(?![\d×])/g,format:m=>'画面解像度'+m[1]+'×'+m[2],type:'display'},
   {key:'precision',re:/(?:最小表示|計量単位|最小目盛)\s*(?:[:：|]\s*)?(0\.\d{1,3}|[1-9]\d?)\s*g(?![a-z\d]|\s*(?:[〜～]|以上|以下|未満|超))/g,format:m=>'計量単位'+m[1]+'g',type:'precision'},
-  {key:'brightness',re:/明るさを(?:[1-9]\d?段階で)?調整(?:できる|できます)/g,format:m=>m[0].replace(/できます$/,'できる'),type:'brightness'},
-  {key:'adjust',re:/(高さ|角度)を調整(?:できる|できます)/g,format:m=>m[1]+'を調整できる',type:'adjust'}
+  {key:'brightness',re:/明るさを(?:[1-9]\d?段階で)?調整(?:できる|できます)|(?:無段階調光|調光・調色機能付き|調光機能付き)/g,format:m=>m[0].startsWith('明るさを')?m[0].replace(/できます$/,'できる'):'明るさを調整できる',type:'brightness'},
+  {key:'lightColor',re:/調光・調色機能付き|調色機能付き|光の色を調整(?:できる|できます)/g,format:()=>'光の色を調整できる',type:'brightness'},
+  {key:'lightMemory',re:/明るさのメモリー機能付き|明るさを記憶する機能/g,format:()=>'明るさの記憶機能付き',type:'brightness'},
+  {key:'adjust',re:/(高さ|角度)(?:を)?調整(?:できる|できます)/g,format:m=>m[1]+'を調整できる',type:'adjust'}
 ];
 function factsFrom(r,identity) {
   const title=norm(r.title), snippet=norm(r.content), raw=norm(r.raw_content);
@@ -126,6 +135,7 @@ function factsFrom(r,identity) {
       if (/非対応|できない|できません|ではな|不可|未満|以上|以下|異な|別売|比較|最大|最小|除く|含む|含ま|電池|バッテリー|本体のみ|付属品|変更|場合|オプション|対応機種/u.test(guard) || blocked.test(segment)) continue;
       for (const m of segment.matchAll(f.re)) hits.add(f.format(m));
     }
+    if(f.key==='brightness'&&hits.size>1&&[...hits].some(x=>/^明るさを\d+段階で調整できる$/.test(x)))hits.delete('明るさを調整できる');
     if (hits.size>1) facts.set(f.key,{value:null,type:f.type});
     else if (hits.size===1) facts.set(f.key,{value:[...hits][0],type:f.type});
   }
@@ -135,10 +145,16 @@ function factsFrom(r,identity) {
 // For a multi-model table, use only an exact model row or the matching column;
 // never associate neighbouring variants' values with the selected model.
 function officialFacts(r,identity) {
-  const maker=makers.find(m=>m.brand===identity.maker);
-  if (!maker || !identity.model || hostGroup(r.url)!==maker.domain) return null;
-  const u=new URL(r.url), title=norm(r.title);
+  const group=hostGroup(r.url), title=norm(r.title);
+  const maker=makers.find(m=>m.domain===group && (!identity.maker||m.brand===identity.maker));
+  if (!maker || !identity.model) return null;
+  const u=new URL(r.url);
   if (!title || blocked.test(title) || /(?:^|\/)en(?:\/|$)/.test(u.pathname)) return null;
+  // A brandless listing or official direct shop requires an exact model AND product type in its heading.
+  // Retail domains may only contribute their actual product-detail page, not listings or reviews.
+  const strict=!identity.maker||maker.retail;
+  if(strict&&(!identity.category||!sameType(title,identity.category)||!exact(title,identity.model)||modelTokens(title).some(m=>m!==identity.model)))return null;
+  if(maker.retail&&!(u.pathname==='/index.php'&&u.searchParams.get('KB')==='SHOSAI'&&/^[A-Z0-9]+$/.test(u.searchParams.get('SID')??'')))return null;
   const passages=[norm(r.content),norm(r.raw_content)].filter(x=>x.length&&x.length<=60000);
   const values=new Map([['capacity',new Set()],['mass',new Set()]]);
   const unlabelledCapacity=new Set();
@@ -181,6 +197,7 @@ function officialFacts(r,identity) {
   }
   if(values.get('capacity').size && [...unlabelledCapacity].some(v=>!values.get('capacity').has(v))) for(const v of unlabelledCapacity) values.get('capacity').add(v);
   const single=factsFrom(r,identity);
+  if(strict&&!single)return null;
   const facts=single?.facts??new Map();
   for (const [key,observed] of values) {
     const type=key==='mass'?'weight':'capacity';
@@ -216,11 +233,12 @@ function officialFacts(r,identity) {
     }
   }
   if (!facts.size) return null;
-  return {group:maker.domain,url:r.url,title,facts,jan:single?.jan??false,official:true};
+  return {group:maker.domain,url:r.url,title,facts,jan:single?.jan??false,official:true,brand:maker.retail?null:maker.brand};
 }
 export function corroborate(results,identity,diagnostics={}) {
   if (!Array.isArray(results) || !identity.model && !identity.gtin) return null;
   const sources=results.slice(0,10).map(r=>officialFacts(r,identity)??factsFrom(r,identity)).filter(Boolean);
+  if(!identity.maker&&new Set(sources.filter(s=>s.official&&s.brand).map(s=>s.brand)).size>1)return null;
   diagnostics.results=results.length;
   diagnostics.eligibleDomains=new Set(sources.map(s=>s.group)).size;
   diagnostics.factDomains=new Set(sources.filter(s=>s.facts.size).map(s=>s.group)).size;
@@ -256,7 +274,7 @@ export function corroborate(results,identity,diagnostics={}) {
   }
   const fallback=supporting.map(s=>cleanHeading(s.title.split(id)[0]).trim()).filter(s=>s.length>=3 && s.length<=65 && /[\p{Script=Han}\p{Script=Katakana}]/u.test(s));
   const authoritative=supporting.filter(s=>s.official);
-  const officialName=authoritative.map(s=>s.title.match(/真空断熱ボトル|ステンレスボトル|ステンレスマグ|ステンレスクールボトル|マグボトル|電気ケトル|電気ポット|水筒|タンブラー/u)?.[0]).find(Boolean)
+  const officialName=authoritative.map(s=>identity.category&&sameType(s.title,identity.category)?identity.category:null).find(Boolean)??authoritative.map(s=>s.title.match(/真空断熱ボトル|ステンレスボトル|ステンレスマグ|ステンレスクールボトル|マグボトル|電気ケトル|電気ポット|水筒|タンブラー/u)?.[0]).find(Boolean)
     ?? authoritative.map(s=>{
       const path=new URL(s.url).pathname;
       if (/\/(?:vacuum-insulated-products|bottle|bottle_tumbler)\//.test(path)) return 'ボトル';
@@ -265,7 +283,7 @@ export function corroborate(results,identity,diagnostics={}) {
     }).find(Boolean);
   // An exact manufacturer model with verified facts is itself a reliable
   // name. Do not discard it merely because the page title is a series label.
-  const name=authoritative.length ? [identity.maker,officialName].filter(Boolean).join(' ') : [...candidates].sort((a,b)=>b.length-a.length)[0]??fallback.find(n=>fallback.filter(x=>x.includes(n)).length>=2);
+  const name=authoritative.length ? [identity.maker??authoritative.find(s=>s.brand)?.brand,officialName].filter(Boolean).join(' ') : [...candidates].sort((a,b)=>b.length-a.length)[0]??fallback.find(n=>fallback.filter(x=>x.includes(n)).length>=2);
   diagnostics.nameMatched=Boolean(name);
   if (!name) return null;
   const title=name+' '+id;
@@ -313,7 +331,8 @@ export function renderWebCopy(title,evidence) {
   const precision=get(/^計量単位[\d.]+g$/);
   if (precision && /スケール|はかり/u.test(title)) return paragraph('お菓子作りや料理では、材料を少しずつ足して量りたい場面がありますね。',title+'。'+specs,'レシピに合わせて、どの単位で量れるかを重視する方に。');
   const brightness=get(/^明るさを(?:\d+段階で)?調整できる$/);
-  if (brightness && /ライト|照明/u.test(title)) return paragraph('机で読書や書き物をするとき、時間帯によって欲しい明るさは変わりますよね。',title+'。'+specs,'読書やデスク作業に合わせて明るさを選びたい方に。');
+  if (brightness && /ライト|照明|ランプ|電気スタンド/u.test(title)) return paragraph('日中の書き物と夜の読書では、手元に欲しい明るさが違いますよね。',title+'。'+specs,
+    has('光の色を調整できる')?'明るさだけでなく光の色も選べるので、作業や読書の場面に合わせて机の照明を使い分けたい方に。':'読書やデスク作業に合わせて明るさを選びたい方に。');
   const capability=get(/を(?:調整できる|取り外せる|確認できる)$/);
   if (capability) return paragraph('道具を毎日使うなら、使う場所や作業の手順に合う機能があるか気になりますね。', title+'。'+specs,capability+'ことを重視する方に。');
   if (has('折りたたんで収納できる')) return paragraph('使い終わった道具を出しっぱなしにせず、片付けたい。', title+'。'+specs,'使う時だけ広げ、普段は収納しておきたい方に。');
@@ -335,12 +354,12 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
   const date=new Date(now);
   const start=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),1)/1000;
   const end=Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,1)/1000;
-  const operation=JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10)]);
+  const operation=JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10),...(p.category?['category-v2',p.category]:[])]);
   const result=await withReservation({unit:'tavily-free:'+createHash('sha256').update(env.PERSONAL_TAVILY_KEY).digest('hex'),start,end,remaining:1000,operation,command,now,recover:true,recoverOnly,
     send:async()=>{
       const response=await send('https://api.tavily.com/search',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(18000),
         headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
-        body:JSON.stringify({query:(p.model?[p.model]:[p.gtin]).filter(Boolean).map(x=>'"'+x+'"').join(' ')+(p.maker?' '+p.maker:'')+' 商品 仕様 メーカー',search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'text'})});
+        body:JSON.stringify({query:(p.model?[p.model]:[p.gtin]).filter(Boolean).map(x=>'"'+x+'"').join(' ')+(p.maker?' '+p.maker:'')+(p.category?' '+p.category+' 公式 商品仕様':' 商品 仕様 メーカー'),search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'text'})});
       if (!response.ok) throw new Error('search unavailable');
       const data=await response.json();
       if (!Array.isArray(data.results)) throw new Error('unknown result');

@@ -284,3 +284,22 @@ test('Rakuten unregistered model uses independent facts and three posts, never a
   assert.match(copy.text,/^PR\n\n/);assert.match(copy.text,/▼楽天市場で見る$/);
   assert.equal(threadsPlan(input,copy)?.posts.length,3);
 });
+
+test('brandless exact-model light uses official product-detail facts without registering an individual product',async()=>{
+  const identity={model:'PDL-101',category:'デスクライト',maker:null};
+  const official={title:'デスクライト PDL-101 全3色',url:'https://www.irisplaza.co.jp/index.php?KB=SHOSAI&SID=7132615F',content:'調光・調色機能付きLEDデスクライト。角度調整できるアーム。明るさのメモリー機能付き。'};
+  const out=corroborate([official],identity);
+  assert.ok(out);assert.equal(out.title,'デスクライト PDL-101');assert.match(out.fact,/明るさを調整できる/);assert.match(out.fact,/光の色を調整できる/);assert.match(out.fact,/角度を調整できる/);assert.match(out.text,/夜の読書/);
+  const input={provider:'yahoo',channel:'threads'};
+  const copy=copyResult(input,{...out,input:'C',origin:'web',assisted:true,maker:out.urls[0],sources:out.urls});
+  assert.ok(copy);assert.equal(threadsPlan(input,copy)?.posts.length,3);
+  for(const bad of [{...official,title:'電気ケトル PDL-101'},{...official,title:'デスクライト PDL-102'},{...official,url:'https://unrelated.example.com/item'},{...official,url:'https://www.irisplaza.co.jp/index.php?KB=LIST&SID=7132615F'}])assert.equal(corroborate([bad],identity),null);
+  // An actual new model, not the original product, exercises the same path.
+  const other={...official,title:'デスクライト DL-204',url:'https://www.irisohyama.co.jp/products/light/dl204/',content:'明るさを調整できる。角度を調整できる。'};
+  assert.match(corroborate([other],{model:'DL-204',category:'デスクライト'}).title,/DL-204/);
+  const lookup=webLookup({...item,title:'デスクライト PDL-101'},env,'owner');let sends=0;
+  const r=await searchWeb({body:{target,lookup:lookup.lookup},env,owner:'owner',command:async script=>script.includes("redis.call('INCR'")?'send':1,send:async(_,init)=>{
+    sends++;const query=JSON.parse(init.body).query;assert.equal(query,'"PDL-101" デスクライト 公式 商品仕様');return Response.json({results:[official]});
+  }});
+  assert.equal(sends,1);assert.equal(r.state,'completed');
+});
