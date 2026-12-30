@@ -694,10 +694,19 @@ input,select{
 // reload or an authentication return on the dedicated branch alias.
 if(location.hostname==='rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app'||location.hash.startsWith('#urenavi-search=')){
   document.documentElement.dataset.personalSearchEntry='true';
+  document.documentElement.dataset.personalSearchPhase='loading';
 }
 </script>
 <style id="personal-entry-guard">
 html[data-personal-search-entry="true"] #appRoot > main.w { display: none !important; }
+html[data-personal-search-entry="true"]:not([data-personal-search-phase="login"]) #authGate { display: none !important; }
+html[data-personal-search-entry="true"][data-personal-search-phase="loading"] #appRoot { display: none !important; }
+#personal-search-loading { display: none; }
+html[data-personal-search-entry="true"][data-personal-search-phase="loading"] #personal-search-loading { display: block; color:#19336c; padding:24px 16px; }
+#personal-search-loading h1 { color:#123c92; font-size:28px; margin:0 0 20px; }
+html[data-personal-search-entry="true"][data-personal-search-phase="loading"] body { background:#edf8ff; }
+html[data-personal-search-entry="true"][data-personal-search-phase="login"] #authGate { background:#edf8ff; }
+html[data-personal-search-entry="true"][data-personal-search-phase="login"] .authBtn { background:#1766b4; }
 #personal-search-unavailable { display: none; }
 html[data-personal-search-entry="true"] #personal-search-unavailable:not([hidden]) {
   display: block; margin: 24px auto; max-width: 480px; padding: 24px;
@@ -708,6 +717,7 @@ html[data-personal-search-entry="true"] #personal-search-unavailable:not([hidden
 
 <body>
 
+<div id="personal-search-loading" role="status"><h1>ウレナビ</h1><p>本人専用の商品検索を準備しています…</p></div>
 <div id="authGate">
   <div class="authCard">
 
@@ -1067,6 +1077,7 @@ function showLogin(
   type=''
 ){
 
+  if(document.documentElement.dataset.personalSearchEntry==='true')document.documentElement.dataset.personalSearchPhase='login';
   document.getElementById('personal-search-unavailable').hidden=true;
   if(document.getElementById('personal-search-ui'))personalUiStyle(false);
   accessGeneration++;
@@ -1148,7 +1159,10 @@ async function showApp(session) {
   const wasVisible=appRoot.style.display==='block';
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),10000);
-  if(!wasVisible) authGate.style.display='flex';
+  if(!wasVisible){
+    if(document.documentElement.dataset.personalSearchEntry==='true')document.documentElement.dataset.personalSearchPhase='loading';
+    authGate.style.display='flex';
+  }
   try {
     const response=await fetch('/api/access?action=status',{headers:{Authorization:`Bearer ${session.access_token}`},cache:'no-store',credentials:'include',signal:controller.signal});
     if(generation!==accessGeneration) return;
@@ -1166,6 +1180,7 @@ async function showApp(session) {
       appRoot.style.display='none';
       authGate.style.display='none';
       unavailable.hidden=false;
+      document.documentElement.dataset.personalSearchPhase='unavailable';
       return;
     }
     unavailable.hidden=true;
@@ -1176,6 +1191,7 @@ async function showApp(session) {
       document.documentElement.dataset.personalSearchEntry='true';
       restoreSearchState(session.user.email||'');
       mountPersonalSearchUI();
+      document.documentElement.dataset.personalSearchPhase='ready';
       authGate.style.display='none';
       appRoot.style.display='block';
       return;

@@ -16,8 +16,10 @@ test('personal entry hides the old ROOM main before body paint and after auth re
     const dataset={};
     vm.runInNewContext(guard,{location:{hostname,hash},document:{documentElement:{dataset}}});
     assert.equal(dataset.personalSearchEntry==='true',expected);
+    assert.equal(dataset.personalSearchPhase==='loading',expected);
   }
   assert.match(html,/data-personal-search-entry="true"\] #appRoot > main\.w \{ display: none !important; \}/);
+  assert.ok(html.includes('html[data-personal-search-entry="true"]:not([data-personal-search-phase="login"]) #authGate { display: none !important; }'));
 });
 async function simulate(enabled,owner,entry){
   const calls=[],style={},unavailable={};
@@ -30,14 +32,14 @@ async function simulate(enabled,owner,entry){
     updateUpgradeUi:()=>calls.push('legacy'),configureIntegratedPro:async()=>{},showLogin:()=>calls.push('login')};
   vm.createContext(ctx);
   await vm.runInContext(showApp+';showApp({access_token:"fixture",user:{email:"owner@example.test"}})',ctx);
-  return {calls,unavailable};
+  return {calls,unavailable,phase:ctx.document.documentElement.dataset.personalSearchPhase};
 }
 test('personal search mounts before reveal; missing runtime or owner never reveals legacy',async()=>{
-  assert.deepEqual((await simulate(true,true,true)).calls,['restore','mount','display:block']);
+  const ready=await simulate(true,true,true);assert.deepEqual(ready.calls,['restore','mount','display:block']);assert.equal(ready.phase,'ready');
   for(const [enabled,owner] of [[false,true],[true,false]]){
     const result=await simulate(enabled,owner,true);
     assert.deepEqual(result.calls,['display:none']);
-    assert.equal(result.unavailable.hidden,false);
+    assert.equal(result.unavailable.hidden,false);assert.equal(result.phase,'unavailable');
   }
   assert.deepEqual((await simulate(false,true,false)).calls,['display:block','restore','legacy']);
 });
