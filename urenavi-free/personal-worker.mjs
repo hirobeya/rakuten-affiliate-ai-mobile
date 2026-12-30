@@ -182,7 +182,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             approvedMedium: yahooReferralSettings(env)
               ? env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL : null,
             version: env.WORKER_VERSION?.id ?? null,
-            sha: env.WORKER_VERSION?.tag ?? null, evidenceBuild: 'official-table-columns-v2' });
+            sha: env.WORKER_VERSION?.tag ?? null, evidenceBuild: 'official-structured-extract-v3' });
         }
         if (url.pathname === '/api/personal-handoff' && request.method === 'POST') {
           if (Object.keys(body).length!==1 || owner!==bridgeOwner) return json({},400);

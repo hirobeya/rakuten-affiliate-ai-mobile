@@ -181,7 +181,7 @@ function chooseOfficialCandidate(results,p,target) {
 function boundedOfficialFacts(r,identity) {
   if(!exactOfficialDetail(r,identity))return null;
   const raw=norm(r.raw_content);
-  if(!raw||raw.length>60000)return null;
+  if(!raw||raw.length>250000)return null;
   const lines=raw.split('\n');
   const start=lines.findIndex(line=>line.length<=220&&exact(line,identity.model)&&sameType(line,identity.category)&&!blocked.test(line)&&modelTokens(line).every(m=>m===identity.model)&&!/^\s*\[.*\]\(/.test(line));
   if(start<0)return null;
@@ -189,7 +189,7 @@ function boundedOfficialFacts(r,identity) {
   // Some official stores put the three detail tabs on one line. The tab
   // strip itself is not evidence; only the subsequent description is.
   const tabs=/^商品説明\s+仕様[・･]サイズ\s+商品レビュー$/u;
-  const section=/^(?:商品説明|商品詳細|商品特長|特長|特徴|製品特長|仕様・サイズ|商品仕様|製品仕様|仕様)$/u;
+  const section=/^(?:商品説明|商品詳細|商品特長|特長|特徴|製品特長|仕様・サイズ|商品仕様|製品仕様|仕様|SPECIFICATION\s+仕様)$/iu;
   const stop=/^(?:商品レビュー|レビュー|口コミ|関連商品|おすすめ商品|商品一覧|ランキング|よくある質問|送料|配送|カート|取扱説明書|注意事項|お問い合わせ|この商品を見た人)/u;
   const parts=[];let collecting=false,part=[];
   const flush=()=>{if(part.length)parts.push(part.join('\n'));part=[];};
@@ -206,6 +206,41 @@ function boundedOfficialFacts(r,identity) {
   if(!text||text.length>18000||modelTokens(text).some(m=>m!==identity.model)||/機種によ|モデルによ|別モデル|複数機種|関連商品|異なる仕様/u.test(text))return null;
   return {source:{...r,content:text,raw_content:''},...(factsFrom({...r,content:text,raw_content:''},identity)??{})};
 }
+// Some Markdown extractors preserve complex tables as HTML. Convert only
+// explicit rectangular cells. Never infer missing columns or rowspan/colspan.
+function officialTableLines(raw) {
+  const lines=[];
+  for(const found of raw.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table\s*>/gi)){
+    const table=found[1];
+    if(table.length>60000||/<table\b|<(?:script|style|iframe)\b/i.test(table))continue;
+    const rows=[];let valid=true;
+    for(const tr of table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)){
+      const cells=[];
+      for(const cell of tr[1].matchAll(/<(th|td)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi)){
+        const spans=[...cell[2].matchAll(/\b(?:colspan|rowspan)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)];
+        if(spans.some(m=>(m[1]??m[2]??m[3])!=='1') || /\b(?:colspan|rowspan)\b/i.test(cell[2]) && !spans.length){valid=false;break;}
+        const value=cell[3].replace(/<br\b[^>]*>|<\/(?:p|div|small|li)>/gi,' ')
+          .replace(/<[^>]+>/g,'').replace(/&nbsp;|&#160;/gi,' ')
+          .replace(/&amp;/gi,'&').replace(/&#(\d{1,6});|&#x([a-f0-9]{1,6});/gi,(_,d,h)=>{
+            const n=d?Number(d):parseInt(h,16);return n>0&&n<=0x10ffff?String.fromCodePoint(n):' ';
+          }).replace(/\s+/g,' ').trim();
+        if(value.includes('|')||value.length>3000){valid=false;break;}
+        cells.push(value);
+      }
+      if(!valid||cells.length<2){valid=false;break;}
+      rows.push('| '+cells.join(' | ')+' |');
+    }
+    if(valid&&rows.length>=2)lines.push(rows.join('\n'));
+  }
+  return lines.join('\n\n');
+}
+function rawShape(raw,p){
+  const chars=typeof raw==='string'?raw.length:0;
+  const value=norm(typeof raw==='string'?raw.slice(0,250000):'');
+  return {chars,pipeRows:value.split('\n').filter(line=>line.split('|').length>=3).length,
+    htmlTables:(value.match(/<table\b/gi)??[]).length,modelPresent:Boolean(p.model&&exact(value,p.model)),
+    specLabelPresent:/仕様|SPECIFICATION|計量範囲|最大計量|最小表示|実容量|本体重量/u.test(value)};
+}
 function officialFacts(r,identity) {
   const group=hostGroup(r.url), title=norm(r.title);
   const maker=makers.find(m=>m.domain===group && (!identity.maker||m.brand===identity.maker));
@@ -217,7 +252,8 @@ function officialFacts(r,identity) {
   const strict=!identity.maker||maker.retail;
   if(strict&&(!identity.category||!sameType(title,identity.category)||!exact(title,identity.model)||modelTokens(title).some(m=>m!==identity.model)))return null;
   if(maker.retail&&!(u.pathname==='/index.php'&&u.searchParams.get('KB')==='SHOSAI'&&/^[A-Z0-9]+$/.test(u.searchParams.get('SID')??'')))return null;
-  const passages=[norm(r.content),norm(r.raw_content)].filter(x=>x.length&&x.length<=60000);
+  const passages=[norm(r.content),norm(r.raw_content)].filter(x=>x.length&&x.length<=250000);
+  const tablePassages=passages.flatMap(x=>[x,officialTableLines(x)]).filter(Boolean);
   const values=new Map(['capacity','mass','maxWeigh','normalWeigh','microWeigh'].map(key=>[key,new Set()]));
   const unlabelledCapacity=new Set();
   const add=(key,v,label='')=>{
@@ -252,7 +288,7 @@ function officialFacts(r,identity) {
     values.get('normalWeigh').add('通常計量単位'+m[1]+'g');
     if(m[2]&&Number(m[3])<Number(m[4])&&Number(m[4])===Number(m[6])&&Number(m[6])<Number(m[7])&&Number(m[2])<Number(m[5])&&Number(m[5])<Number(m[1]))values.get('microWeigh').add('微量計量'+m[2]+'g（'+m[3]+'〜'+m[4]+'g）・'+m[5]+'g（'+m[6]+'〜'+m[7]+'g）');
   };
-  for(const passage of passages) {
+  for(const passage of tablePassages) {
     let header, modelRows=false;
     for (const row of passage.split('\n')) {
       const cells=row.replace(/^\s*\||\|\s*$/g,'').split('|').map(x=>x
@@ -286,7 +322,7 @@ function officialFacts(r,identity) {
   if(values.get('capacity').size && [...unlabelledCapacity].some(v=>!values.get('capacity').has(v))) for(const v of unlabelledCapacity) values.get('capacity').add(v);
   const bounded=boundedOfficialFacts(r,identity);
   const single=factsFrom(exactOfficialDetail(r,identity)?{...r,raw_content:''}:r,identity);
-  if(strict&&!single&&!bounded?.facts)return null;
+  if(strict&&!single&&!bounded?.facts&&!(exactOfficialDetail(r,identity)&&[...values.values()].some(v=>v.size)))return null;
   const facts=new Map(single?.facts??[]);
   for(const [key,entry] of bounded?.facts??[]){
     if(facts.has(key)&&facts.get(key).value!==entry.value)facts.set(key,{value:null,type:entry.type});
@@ -328,9 +364,9 @@ function officialFacts(r,identity) {
   if (!facts.size) return null;
   return {group:maker.domain,url:r.url,title,facts,jan:single?.jan??false,official:true,brand:maker.retail?null:maker.brand};
 }
-export function corroborate(results,identity,diagnostics={}) {
+export function corroborate(results,identity,diagnostics={},officialOnly=false) {
   if (!Array.isArray(results) || !identity.model && !identity.gtin) return null;
-  const sources=results.slice(0,10).map(r=>officialFacts(r,identity)??factsFrom(r,identity)).filter(Boolean);
+  const sources=results.slice(0,10).map(r=>officialFacts(r,identity)??(officialOnly?null:factsFrom(r,identity))).filter(Boolean);
   if(!identity.maker&&new Set(sources.filter(s=>s.official&&s.brand).map(s=>s.brand)).size>1){diagnostics.conflict=true;return null;}
   diagnostics.results=results.length;
   diagnostics.eligibleDomains=new Set(sources.map(s=>s.group)).size;
@@ -519,9 +555,9 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
   // quota-reserved detail extraction is allowed only for one exact official URL.
   const readDetail=async(candidate,diagnostics)=>withReservation({...grant,operation:JSON.stringify([owner,p.model,p.gtin,candidate.url,date.toISOString().slice(0,10),'official-extract-v1']),
       send:async()=>{
-        const response=await send('https://api.tavily.com/extract',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),
+        const response=await send('https://api.tavily.com/extract',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(32000),
           headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
-          body:JSON.stringify({urls:[candidate.url],extract_depth:'basic',format:'markdown'})});
+          body:JSON.stringify({urls:[candidate.url],extract_depth:'advanced',format:'markdown',timeout:25})});
         if(!response.ok)throw new Error('extract unavailable');
         const data=await response.json();
         if(!Array.isArray(data.results)||!Array.isArray(data.failed_results))throw new Error('unknown extract result');
@@ -529,9 +565,9 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
         const detailDiagnostics={};
         // Only bounded product sections can contribute after extraction.
         const row={...candidate,raw_content:data.results[0].raw_content};
-        const bounded=boundedOfficialFacts(row,p);
-        const extracted=officialSeriesDetail(row,p)?corroborate([row],p,detailDiagnostics):bounded?.facts.size?corroborate([bounded.source],p,detailDiagnostics):null;
-        return {match:extracted,diagnostics:{...diagnostics,detail:detailDiagnostics}};
+        const shape=rawShape(row.raw_content,p);
+        const extracted=corroborate([row],p,detailDiagnostics,true);
+        return {match:extracted,diagnostics:{...diagnostics,detail:{...detailDiagnostics,shape,depth:'advanced'}}};
       }});
   if(!acceptableWebResult(match)&&candidate&&isOfficialCandidate(candidate,p)&&!diagnostics?.conflict&&!diagnostics?.factDomains){
     const detail=await readDetail(candidate,diagnostics);

@@ -323,7 +323,7 @@ test('official detail extraction is a separate reserved operation and does not r
       assert.ok(JSON.parse(init.body).exclude_domains.includes('rakuten.co.jp'));
       return Response.json({results:[official]});
     }
-    assert.deepEqual(JSON.parse(init.body),{urls:[official.url],extract_depth:'basic',format:'markdown'});
+    assert.deepEqual(JSON.parse(init.body),{urls:[official.url],extract_depth:'advanced',format:'markdown',timeout:25});
     return Response.json({results:[{url:official.url,raw_content:raw}],failed_results:[]});
   };
   const params={body:{target,lookup:lookup.lookup},env,owner:'owner',command,send};
@@ -479,4 +479,28 @@ test('distinct independent discovery only follows a settled official miss; a 429
     const again=await searchWeb({...args,body:{...args.body,recoverOnly:true}});assert.equal(calls.length,stop?1:2);
     if(!stop)assert.equal(again.state,'insufficient');
   }
+});
+
+test('advanced extraction preserves exact HTML model columns, rejects merged tables and reuses receipt',async()=>{
+  const lookup=webLookup({...item,title:'タニタ キッチンスケール KJ-304'},env,'owner');
+  const saved=new Map(),calls=[];
+  const row={title:'デジタルクッキングスケールKJ-303/KJ-304/KD-320 | タニタ',url:'https://www.tanita.co.jp/product/scaleforkitchen/3437/',content:'商品仕様'};
+  const html='<table><tr><th></th><th>KJ-303/KJ-304</th><th>KD-320</th></tr><tr><th>計量範囲</th><td>2000g</td><td>3000g</td></tr><tr><th>最小表示</th><td>1g</td><td>2g</td></tr></table>';
+  const identity={model:'KJ-304',maker:'タニタ',category:'キッチンスケール'};
+  const matched=corroborate([{...row,raw_content:html}],identity);
+  assert.ok(matched);assert.match(matched.fact,/最大計量2000g/);assert.doesNotMatch(matched.fact,/3000g|単位2g/);
+  assert.equal(corroborate([{...row,raw_content:html.replace('<td>2000g','<td colspan="2">2000g')}],identity),null);
+  const command=async(script,keys,args)=>{
+    if(script.includes("redis.call('INCR'"))return saved.get(keys[1])??(args[6]==='1'?'stopped':'send');
+    saved.set(keys[1],args[3]);return 1;
+  };
+  const args={body:{target,lookup:lookup.lookup},env,owner:'owner',command,send:async(url,init)=>{
+    const input=JSON.parse(init.body);calls.push({url,input});
+    if(url.endsWith('/search'))return Response.json({results:[row]});
+    assert.equal(input.extract_depth,'advanced');assert.equal(input.format,'markdown');assert.deepEqual(input.urls,[row.url]);
+    return Response.json({results:[{url:row.url,raw_content:html}],failed_results:[]});
+  }};
+  const a=await searchWeb(args);assert.equal(a.state,'completed');
+  assert.equal((await searchWeb({...args,body:{...args.body,recoverOnly:true}})).state,'completed');
+  assert.equal(calls.length,2);
 });
