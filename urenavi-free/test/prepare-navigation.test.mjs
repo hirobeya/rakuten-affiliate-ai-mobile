@@ -96,7 +96,7 @@ test('random selection accepts a signed JAN-only web route and retains review th
   const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
   const item={source:'yahoo',rating:4.4,reviews:110,code:'qualified',receivedAt:Date.now(),selection:{web:true,autoModel:false,modelKey:'jan'}};
   const chosen=[]; let action;
-  const ctx={todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{},
+  const ctx={leavingForRakuten:false,rakutenHandoff:false,selectedProvider:()=>null,todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{},
     personalCandidates:[{...item,code:'weak',rating:4.2,selection:{web:true,modelKey:'weak'}}, {...item,code:'unverified',selection:null},{...item,code:'expired',receivedAt:Date.now()-16*60000,selection:{web:true,modelKey:'expired'}},item],
     randomUsed:new Set(),available:{yahoo:true},prepareProduct:async(p)=>{chosen.push(p.code);return {ok:true,outcome:'completed'};}};
   vm.runInNewContext(block,ctx);await action();
@@ -151,7 +151,7 @@ test('one random action selects exactly one unregistered candidate even on insuf
   const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
   let action;const chosen=[];
   const item=id=>({source:'yahoo',rating:4.5,reviews:101,code:id,receivedAt:Date.now(),selection:{web:true,modelKey:id}});
-  const ctx={todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{textContent:'根拠不足'},
+  const ctx={leavingForRakuten:false,rakutenHandoff:false,selectedProvider:()=>null,todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{textContent:'根拠不足'},
     personalCandidates:[item('unregistered-a'),item('unregistered-b')],randomUsed:new Set(),available:{yahoo:true},
     prepareProduct:async(p)=>{chosen.push(p.code);return {ok:false,outcome:'insufficient'};}};
   vm.runInNewContext(block,ctx);await action();
@@ -186,7 +186,7 @@ test('automatic selection prefers explicit model while retaining JAN-only fallba
   const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
   let action;const chosen=[];
   const item=(id,autoModel)=>({source:'yahoo',rating:4.5,reviews:101,code:id,receivedAt:Date.now(),selection:{web:true,autoModel,modelKey:id}});
-  const ctx={todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{textContent:'根拠不足'},
+  const ctx={leavingForRakuten:false,rakutenHandoff:false,selectedProvider:()=>null,todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{textContent:'根拠不足'},
     personalCandidates:[item('jan',false),item('model',true)],randomUsed:new Set(),available:{yahoo:true},
     prepareProduct:async(p)=>{chosen.push(p.code);return {ok:false,outcome:'insufficient'};}};
   vm.runInNewContext(block,ctx);await action();assert.deepEqual(chosen,['model']);
@@ -202,4 +202,23 @@ test('Rakuten combined copying requires an approved text, link and unexpired API
   assert.equal(vm.runInContext('canCombineLink()',ctx),false);
   ctx.rakutenLinkProof.until=Date.now()+60000;ctx.approvedText=null;
   assert.equal(vm.runInContext('canCombineLink()',ctx),false);
+});
+
+test('personal Rakuten search keeps the original form and hands off once without sending a product API request',async()=>{
+  const helper=app.slice(app.indexOf('let rakutenHandoff='),app.indexOf('let personalCandidates'));
+  const load=app.slice(app.indexOf('async function load('),app.indexOf("  currentRequest?.abort();",app.indexOf('async function load(')))+'\n}';
+  let paths=[],calls=0;
+  const fields={disabled:false},today={disabled:false};
+  const ctx={available:{rakuten:false,yahoo:true},find:id=>id==='personal-provider'?{value:'rakuten'}:fields,status:{},todayButton:today,location:{assign:u=>paths.push(u)},fetch:()=>{calls++;}};
+  vm.createContext(ctx);vm.runInContext(helper+load,ctx);
+  vm.runInContext('rakutenHandoff=true',ctx);
+  const payload={keyword:'デスクライト',mode:'popular',minPrice:'2000',maxPrice:'8000'};
+  ctx.payload=payload;
+  await vm.runInContext("load(payload,'検索結果')",ctx);
+  await vm.runInContext("load(payload,'検索結果')",ctx);
+  assert.equal(calls,0);assert.equal(paths.length,1);assert.equal(fields.disabled,true);
+  const url=new URL(paths[0]);
+  assert.equal(url.hostname,'rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app');
+  assert.deepEqual(JSON.parse(decodeURIComponent(url.hash.split('=')[1])),{...payload,auto:false});
+  assert.match(source,/location.hash.match\(\/\^#view=/);
 });

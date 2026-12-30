@@ -234,7 +234,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             rakuten: fixture || Boolean(hasRedis && approvedGrant('rakuten', env)),
             yahoo: fixture || Boolean(hasRedis && approvedGrant('yahoo', env)),
             rising: false,
-            rakutenHandoff: owner===bridgeOwner && env.PERSONAL_FIXTURES==='false'
+            ...(owner===bridgeOwner && env.PERSONAL_FIXTURES==='false' ? {rakutenHandoff:true} : {})
           });
           const provider = url.pathname === '/api/catalog' ? 'rakuten' : 'yahoo';
           if (fixture) {
