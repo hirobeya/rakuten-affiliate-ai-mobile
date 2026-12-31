@@ -21,7 +21,7 @@ function useRakutenHandoff(query,provider){return rakutenHandoff&&!available.rak
 let personalCandidates = [];
 const randomUsed = new Set();
 const discoveryKeywords = new Set();
-const discoveryTopics=['水筒','電気ケトル','電動掃除ブラシ','キッチンスケール','衣類スチーマー','デスクライト','折りたたみ傘','収納ボックス','モバイルモニター','携帯工具'];
+const discoveryTopics=['水筒','電気ケトル','電動掃除ブラシ','キッチンスケール','衣類スチーマー','デスクライト','折りたたみ傘','収納ボックス','モバイルモニター','携帯工具','炊飯器','電子レンジ','冷蔵庫'];
 const discoveryDate=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date());
 let discoveryDay=discoveryDate();
 function nextDiscoveryTopic() {
@@ -544,7 +544,7 @@ if (todayButton) todayButton.addEventListener('click', async () => {
     const identifiable=candidates.filter(p=>p.selection?.autoModel===true || p.selection?.api || p.selection?.independent || p.selection?.registered);
     // When several candidates already qualify, use verified independent facts
     // before spending an external search credit. Do not fall through on failure.
-    const verified=identifiable.filter(p=>p.selection?.api||p.selection?.independent||p.selection?.registered);
+    const verified=identifiable.filter(p=>p.selection?.api||p.selection?.independent||p.selection?.registered||(p.selection?.web&&p.selection?.proof));
     const pool=verified.length?verified:identifiable.length?identifiable:candidates;
     const product=pool[Math.floor(Math.random()*pool.length)];
     randomUsed.add(identity(product));

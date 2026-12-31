@@ -168,7 +168,7 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
         // Signed, owner-bound independent factual proof only; no API originals,
         // affiliation URL, credentials, or cached publication text.
         if (input.match !== undefined || typeof input.webProof !== 'string' ||
-            input.webProof.length>8000 || !/^(?:wikidata-public-v1\.)?[\w-]+\.[a-f0-9]{64}$/.test(input.webProof)) return null;
+            input.webProof.length>8000 || !/^(?:(?:wikidata-public-v1|energy-public-v1)\.)?[\w-]+\.[a-f0-9]{64}$/.test(input.webProof)) return null;
         return {...clean,webProof:input.webProof};
       }
       if (input.match === undefined) return clean;

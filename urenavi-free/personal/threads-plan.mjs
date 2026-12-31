@@ -3,6 +3,16 @@ import { createHash } from 'node:crypto';
 // usage situations, not products or brands. The first two posts make no
 // assertion about the listed product, and never borrow its sales language.
 const facets = [
+  {key:'rice-cooker',match:/最大炊飯容量 [\d.]+L/u,
+    morning:'朝食とお弁当のごはんを一度に炊く日もあれば、夕食だけのために炊く日もありますね。いつも一度に何合炊いているか、振り返ってみませんか？',
+    midday:'炊飯器を比べるときは、最大炊飯容量だけでなく普段の炊飯量や使いたい機能を確認。年間消費電力量も選ぶ基準の一つに。'},
+  {key:'microwave',match:/総庫内容量 [\d.]+L/u,
+    morning:'忙しい日の食事、作り置きを一皿温めるだけでも助かりますよね。普段どんな容器を使っているか、意外と気にしていないかもしれません。',
+    midday:'電子レンジを選ぶ前に、よく使うお皿の幅と高さを測ってみる。庫内容量だけでなく、庫内寸法や設置スペースも確認したいですね。'},
+  {key:'refrigerator',match:/定格内容積 [\d.]+L/u,
+    morning:'週末にまとめ買いする日と、少しずつ買い足す日。食材のしまい方も変わりますよね。冷蔵室と冷凍室、いつもどちらがいっぱいになりますか？',
+    midday:'冷蔵庫を比べるなら、全体の容量と冷蔵室・冷凍室の内訳を確認。買い物の頻度や保存したい食材に合わせて考えてみたいところです。'},
+
   {key:'precision',match:/計量単位[\d.]+g/u,
     morning:'料理の途中で材料を少しずつ足すとき、どのくらい入れたか分かりにくいことがありますね。レシピによって必要な計量の細かさも違います。',
     midday:'キッチンスケールを比べるなら、計量単位と計量できる範囲を確認。普段使う容器の重さも含めて選びたいですね。'},

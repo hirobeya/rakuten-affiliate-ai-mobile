@@ -1,0 +1,18 @@
+import p0 from './part-00.mjs';
+import p1 from './part-01.mjs';
+import p2 from './part-02.mjs';
+import p3 from './part-03.mjs';
+import p4 from './part-04.mjs';
+import p5 from './part-05.mjs';
+import p6 from './part-06.mjs';
+import p7 from './part-07.mjs';
+import p8 from './part-08.mjs';
+import p9 from './part-09.mjs';
+import p10 from './part-10.mjs';
+import p11 from './part-11.mjs';
+import p12 from './part-12.mjs';
+import p13 from './part-13.mjs';
+import p14 from './part-14.mjs';
+import p15 from './part-15.mjs';
+export const rows=[...p0,...p1,...p2,...p3,...p4,...p5,...p6,...p7,...p8,...p9,...p10,...p11,...p12,...p13,...p14,...p15];
+export const metadata={"source":"https://seihinjyoho.go.jp/csvdl.html","license":"https://www.digital.go.jp/resources/open_data/public_data_license_v1.0","downloaded":"2026-12-31","rows":6342,"categories":[{"category":"rice","rawRows":1596,"usableRows":1577,"csvSha256":"ac24c9c1fa6ba54f94b00e8787b8c9990774a4b1c80c22336780f6d6ae59351f"},{"category":"microwave","rawRows":824,"usableRows":818,"csvSha256":"5a5fa9989bb24fe5e090c28b66e35e4a701df62781120f9f7493cfcd8e81335c"},{"category":"fridge","rawRows":3984,"usableRows":3980,"csvSha256":"dfd969078829306846bad83cd317a740fed4e16afcc0090d08c1ba589d9ffb05"}]};

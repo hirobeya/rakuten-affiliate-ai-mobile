@@ -1,3 +1,4 @@
+import {energySelection,energyCopySource,isEnergyToken,energyStatus} from './personal/energy-catalog.mjs';
 import {readHandoff, bridgeOwner} from './personal/bridge.mjs';
 import {publicDataAvailable,publicDataLookup,isPublicDataToken,searchPublicData,publicDataCopySource} from './personal/public-data.mjs';
 import { webAvailable, webLookup, searchWeb, webCopySource } from './personal/web-facts.mjs';
@@ -184,13 +185,13 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             approvedMedium: yahooReferralSettings(env)
               ? env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL : null,
             version: env.WORKER_VERSION?.id ?? null,
-            sha: env.WORKER_VERSION?.tag ?? null, evidenceBuild: 'source-independent-evidence-v9', communicationBuild:'separate-communication-v2' });
+            sha: env.WORKER_VERSION?.tag ?? null, evidenceBuild: 'source-independent-evidence-v10', energyCatalog:energyStatus(env), communicationBuild:'separate-communication-v2' });
         }
         if (url.pathname === '/api/personal-handoff' && request.method === 'POST') {
           if (Object.keys(body).length!==1 || owner!==bridgeOwner) return json({},400);
           const product=readHandoff(body.ticket,env,owner);
           if(!product)return json({message:'引継ぎの有効期限または商品先を確認できません。'},400);
-          const selection=publicDataLookup(product,env,owner,Date.now(),true) ?? webLookup(product,env,owner,Date.now(),true);
+          const selection=energySelection(product,env,owner,Date.now(),true) ?? publicDataLookup(product,env,owner,Date.now(),true) ?? webLookup(product,env,owner,Date.now(),true);
           if(!selection)return json({message:'商品型番を確定できません。別の商品を選んでください。'},422);
           return json({...product,selection});
         }
@@ -220,7 +221,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           return json({...result,...(result.reason?{message:communicationMessage(result.reason)}:{})},result.state==='completed' ? 200 : result.state==='insufficient' ? 422 : 503);
         }
         if (url.pathname === '/api/personal-copy' && request.method === 'POST') {
-          const source = body.webProof ? (isPublicDataToken(body.webProof)?publicDataCopySource(body,env,owner):webCopySource(body,env,owner)) : body.selection ? confirmedSource(body,env,owner) : resolveCopySource(body, env, owner);
+          const source = body.webProof ? (isEnergyToken(body.webProof)?energyCopySource(body,env,owner):isPublicDataToken(body.webProof)?publicDataCopySource(body,env,owner):webCopySource(body,env,owner)) : body.selection ? confirmedSource(body,env,owner) : resolveCopySource(body, env, owner);
           const output = copyResult(body, source);
           const reviewKey = output?.text ? createHash('sha256').update(JSON.stringify([
             owner, source.provider, source.origin, ...(source.grantHash ? [source.grantHash] : []), source.target, source.title, source.fact, ...(source.sources ?? []), body.channel, output.text
@@ -281,14 +282,14 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             if (!Array.isArray(data.products)) return json(data);
             if (provider === 'rakuten') return json({...data, products:data.products.map(p => {
               const proof=rakutenLinkProof(p,env,owner);
-              const selection = publicDataLookup(p,env,owner) ?? webLookup(p,env,owner);
+              const selection = energySelection(p,env,owner) ?? publicDataLookup(p,env,owner) ?? webLookup(p,env,owner);
               return {...p,...(proof ? {rakutenLinkProof:proof} : {affiliateUrl:null}),...(selection ? {selection} : {})};
             })});
             const matchIndependent = independentMatcher(env,owner);
             const known = new Set(editorialProducts(env).map(row=>row.target));
             return json({...data, products:data.products.map(p => {
               const {lookupJAN,lookupCondition,...publicProduct} = p;
-              const independent = matchIndependent(p);
+              const independent = matchIndependent(p) ?? energySelection(p,env,owner);
               const proof = independent ? null : apiCopyProof(publicProduct,env,owner);
               const selection = (known.has(p.productUrl) ? {registered:true} : null) ?? independent ?? (proof ? {api:true,proof} : publicDataLookup(p,env,owner) ?? webLookup(p,env,owner) ?? candidate(publicProduct,env,owner));
               return selection ? {...publicProduct,selection} : publicProduct;

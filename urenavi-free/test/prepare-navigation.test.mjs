@@ -142,9 +142,9 @@ test('automatic discovery varies genres and remembers only static search topics 
   vm.createContext(reload);vm.runInContext(block,reload);
   const third=vm.runInContext('nextDiscoveryTopic()',reload);
   assert.notEqual(third,first);assert.notEqual(third,second);
-  for(let i=0;i<7;i++) assert.ok(vm.runInContext('nextDiscoveryTopic()',reload));
+  for(let i=0;i<10;i++) assert.ok(vm.runInContext('nextDiscoveryTopic()',reload));
   assert.equal(vm.runInContext('nextDiscoveryTopic()',reload),null);
-  assert.equal(JSON.parse([...memory.values()][0]).topics.length,10);
+  assert.equal(JSON.parse([...memory.values()][0]).topics.length,13);
 });
 
 test('one random action selects exactly one unregistered candidate even on insufficient evidence',async()=>{
