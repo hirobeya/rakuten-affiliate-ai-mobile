@@ -244,6 +244,23 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     card.insertBefore(makerEvidence, card.querySelector('button'));
     for (const control of [linkState, direct, officialProduct, yahooHelp]) form.insertBefore(control, linkUnavailable);
   }
+  function crossMarketAction() {
+    // Only a reviewed canonical name from independent evidence is used across
+    // markets. Merchant descriptions and existing affiliate links stay scoped
+    // to the original provider. A match is never inferred from a search result.
+    if(info.fixture!==false||!approvedText?.value||!editorialTarget||
+      !(selection?.web&&selection.proof||selection?.independent))return null;
+    const canonical=selection.title;
+    const provider=selectedSource==='yahoo'?'rakuten':selectedSource==='rakuten'?'yahoo':null;
+    if(!provider||typeof canonical!=='string'||!canonical.trim()||canonical.length>120||canonical!==title.value)return null;
+    const approval=approvedText;
+    const action=button(provider==='rakuten'?'同じ商品を楽天市場で探す':'同じ商品をYahoo!で探す',()=>{
+      if(approval!==approvedText||generationBusy||pendingBlocksChanges()||section.hidden)return;
+      showView('search',true);
+      searchOtherMarket(provider,canonical);
+    });
+    return action;
+  }
   function syncDaily() {
     restorePostControls();
     daily.replaceChildren();
@@ -267,6 +284,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       const description = element('p',approvedText.original);
       description.style.whiteSpace='pre-wrap';
       daily.append(element('h3','商品紹介文'),description,button('商品紹介文をコピー（PR付き）',()=>copyReviewed(false,false,true)));
+      const otherMarket=crossMarketAction();
+      if(otherMarket)daily.append(otherMarket,element('p','候補の型番・仕様を照合し、リンクは通販サイトごとに準備します。','meta'));
     }
     daily.append(element('h3', '今日のThreads投稿（3本）'),
       element('p', '朝・昼は商品を宣伝しない投稿。夜はPRと公式リンクで紹介します。投稿前に内容を確認し、必要ならThreadsで編集してください。広告にあたる内容を追加する際はPR表記を付けてください。', 'meta'));

@@ -21,7 +21,16 @@ function useRakutenHandoff(query,provider){return rakutenHandoff&&!available.rak
 let personalCandidates = [];
 const randomUsed = new Set();
 const discoveryKeywords = new Set();
-const discoveryTopics=['水筒','電気ケトル','電動掃除ブラシ','キッチンスケール','衣類スチーマー','デスクライト','折りたたみ傘','収納ボックス','モバイルモニター','携帯工具','炊飯器','電子レンジ','冷蔵庫','シーリングライト','LED電球','テレビ'];
+// The owner's ROOM is about practical everyday goods. Rotate lifestyle
+// categories without narrowing manual search or changing evidence thresholds.
+const discoveryGroups=[
+  ['水筒','キッチンスケール','キッチンペーパーホルダー','保存容器','調理器具','弁当箱','水切りラック'],
+  ['収納ボックス','引き出し収納','収納ラック','仕切りケース','圧縮袋','ケーブル収納'],
+  ['電動掃除ブラシ','洗濯ネット','掃除ブラシ','フローリングワイパー','洗濯ハンガー','室内物干し'],
+  ['折りたたみ傘','携帯工具','保冷バッグ','詰め替えボトル','スマホスタンド','針なしホッチキス'],
+  ['電気ケトル','衣類スチーマー','デスクライト','モバイルモニター','炊飯器','電子レンジ','冷蔵庫','シーリングライト','LED電球','テレビ']
+];
+const discoveryTopics=discoveryGroups.flat();
 const discoveryDate=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date());
 let discoveryDay=discoveryDate();
 function nextDiscoveryTopic() {
@@ -32,7 +41,14 @@ function nextDiscoveryTopic() {
     const history=JSON.parse(localStorage.getItem('urenavi-personal-discovery-topics-v1')||'null');
     if(history?.day===day && Array.isArray(history.topics)) for(const topic of history.topics) if(discoveryTopics.includes(topic)) discoveryKeywords.add(topic);
   } catch {}
-  const remaining=discoveryTopics.filter(topic=>!discoveryKeywords.has(topic));
+  // In each five-topic cycle, four daily-goods areas precede one appliance.
+  // Exhausted groups do not create duplicate searches or automatic retries.
+  const start=discoveryKeywords.size%discoveryGroups.length;
+  let remaining=[];
+  for(let offset=0;offset<discoveryGroups.length;offset++){
+    remaining=discoveryGroups[(start+offset)%discoveryGroups.length].filter(topic=>!discoveryKeywords.has(topic));
+    if(remaining.length)break;
+  }
   if(!remaining.length) return null;
   const keyword=remaining[Math.floor(Math.random()*remaining.length)];
   discoveryKeywords.add(keyword);
@@ -393,6 +409,23 @@ async function load(query, title, provider = null, auto = false) {
   }
   return !request.signal.aborted && !failed;
   } finally {if(personalMode==='false')personalSearchBusy=false;}
+}
+
+function searchOtherMarket(provider,keyword) {
+  if(personalMode!=='false'||personalSearchBusy||leavingForRakuten||
+      !['rakuten','yahoo'].includes(provider)||typeof keyword!=='string'||!keyword.trim()||keyword.length>120||
+      !(available[provider]||provider==='rakuten'&&rakutenHandoff)){
+    status.textContent='現在、この検索先を利用できません。通信は行っていません。';
+    return false;
+  }
+  const chooser=find('personal-provider');
+  if(chooser && [...chooser.options].some(option=>option.value===provider))chooser.value=provider;
+  find('keyword').value=keyword;
+  find('mode').value='search';
+  find('min-price').value='';
+  find('price').value='';
+  find('price').setCustomValidity('');
+  return load({keyword,mode:'search'},'同じ商品の候補 ｜ '+sourceName(provider),provider);
 }
 
 function search(mode) {

@@ -233,3 +233,34 @@ test('arbitrary licensed models are found by complete identity if JAN is absent,
     assert.equal((await post({...env,PERSONAL_SUPPLIER_GRANT:JSON.stringify({...JSON.parse(env.PERSONAL_SUPPLIER_GRANT),until:0})},body)).status,400);
   }
 });
+
+test('household capabilities from licensed unregistered products create distinct grounded three-post plans',async()=>{
+  const cases=[
+    ['保存容器','積み重ねて収納できる','stacking'],
+    ['洗濯用品','吊り下げて収納できる','hanging'],
+    ['キッチン収納用品','マグネットで固定できる','magnetic'],
+    ['収納トレー','仕切りの位置を変更できる','partition'],
+    ['調理用品','食器洗い乾燥機で洗える','dishwasher'],
+    ['掃除用具','長さを調整できる','length']
+  ];
+  const rows=cases.map(([category,action],i)=>{
+    const row=make(category,[['機能',action]]);
+    row.model='HX-'+(101+i);row.name=[row.brand,category,row.model].join(' ');return row;
+  });
+  // make() supplies an undefined unit for these unitless facts; JSON omits it.
+  const env=environment(rows);
+  const topics=new Set();
+  for(const [i,row] of rows.entries()){
+    const input={input:'C',channel:'threads',provider:'yahoo',target:row.offers.url};
+    const response=await post(env,input);
+    assert.equal(response.status,200,cases[i][0]+' '+await response.clone().text());
+    const draft=await response.json();
+    assert.ok(draft.text.includes(cases[i][1]));
+    assert.equal(draft.plan.topic,cases[i][2]);
+    assert.equal(new Set(draft.plan.posts.map(p=>p.text)).size,3);
+    topics.add(draft.plan.posts[0].text);
+    assert.equal((await post(env,{...input,action:'copy',edited:draft.original,reviewKey:draft.reviewKey})).status,200);
+    assert.equal((await post(environment(rows,{generation:false}),input)).status,400);
+  }
+  assert.equal(topics.size,cases.length);
+});

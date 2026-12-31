@@ -104,7 +104,7 @@ test('random selection accepts a signed JAN-only web route and retains review th
 });
 
 test('web-derived Threads drafts offer confirmation on all slots without storing text or a link',()=>{
-  const block=source.slice(source.indexOf('  function syncDaily()'),source.indexOf('  async function copyDaily('));
+  const block=source.slice(source.indexOf('  function crossMarketAction()'),source.indexOf('  async function copyDaily('));
   const nodes=(tag,text)=>({tag,textContent:text,children:[],style:{},dataset:{},hidden:false,
     append(...children){this.children.push(...children);},replaceChildren(){this.children=[];}});
   const posts=['morning','midday','evening'].map(slot=>({slot,text:'draft '+slot}));
@@ -142,9 +142,16 @@ test('automatic discovery varies genres and remembers only static search topics 
   vm.createContext(reload);vm.runInContext(block,reload);
   const third=vm.runInContext('nextDiscoveryTopic()',reload);
   assert.notEqual(third,first);assert.notEqual(third,second);
-  for(let i=0;i<13;i++) assert.ok(vm.runInContext('nextDiscoveryTopic()',reload));
+  const groups=vm.runInContext('discoveryGroups',reload);
+  const fourth=vm.runInContext('nextDiscoveryTopic()',reload);
+  const fifth=vm.runInContext('nextDiscoveryTopic()',reload);
+  assert.ok(groups[0].includes(first));assert.ok(groups[1].includes(second));
+  assert.ok(groups[2].includes(third));assert.ok(groups[3].includes(fourth));assert.ok(groups[4].includes(fifth));
+  const total=groups.flat().length;
+  for(let i=5;i<total;i++) assert.ok(vm.runInContext('nextDiscoveryTopic()',reload));
   assert.equal(vm.runInContext('nextDiscoveryTopic()',reload),null);
-  assert.equal(JSON.parse([...memory.values()][0]).topics.length,16);
+  const history=JSON.parse([...memory.values()][0]).topics;
+  assert.equal(history.length,total);assert.equal(new Set(history).size,total);
 });
 
 test('one random action selects exactly one unregistered candidate even on insufficient evidence',async()=>{
@@ -276,4 +283,34 @@ test('personal sales ranking remains usable without sending to an unavailable AP
    if(expected==='official') assert.equal(calls[0][1],'https://ranking.rakuten.co.jp/');
    node.disabled=true;tap();assert.equal(calls.length,1);
  }
+});
+
+test('other market uses only the approved independent identity, explicit user tap, and no existing link',()=>{
+ const block=source.slice(source.indexOf('  function crossMarketAction()'),source.indexOf('  function syncDaily()'));
+ const calls=[];
+ const ctx={info:{fixture:false},approvedText:{value:'reviewed PR'},editorialTarget:'https://store.shopping.yahoo.co.jp/shop/item.html',
+   selection:{web:true,proof:'signed',title:'メーカー 保存容器 ABC-123'},title:{value:'メーカー 保存容器 ABC-123'},selectedSource:'yahoo',
+   generationBusy:false,pendingBlocksChanges:()=>false,section:{hidden:false},button:(label,fn)=>({label,fn}),
+   showView:(...args)=>calls.push(['view',...args]),searchOtherMarket:(...args)=>calls.push(['search',...args])};
+ vm.createContext(ctx);vm.runInContext(block,ctx);
+ const btn=vm.runInContext('crossMarketAction()',ctx);
+ assert.equal(btn.label,'同じ商品を楽天市場で探す');assert.deepEqual(calls,[]);
+ btn.fn();assert.deepEqual(calls,[['view','search',true],['search','rakuten','メーカー 保存容器 ABC-123']]);
+ ctx.approvedText={value:'changed'};btn.fn();assert.equal(calls.length,2);
+ ctx.selection={api:true,title:ctx.title.value};assert.equal(vm.runInContext('crossMarketAction()',ctx),null);
+ ctx.selection={web:true,title:ctx.title.value};assert.equal(vm.runInContext('crossMarketAction()',ctx),null);
+ ctx.selection={web:true,proof:'signed',title:'別商品'};assert.equal(vm.runInContext('crossMarketAction()',ctx),null);
+});
+
+test('cross-market handoff uses the canonical query once and refuses an unavailable provider',()=>{
+ const block=app.slice(app.indexOf('function searchOtherMarket('),app.indexOf('function search(mode)'));
+ const calls=[], fields=Object.fromEntries(['personal-provider','keyword','mode','min-price','price'].map(k=>[k,{value:'old',options:[{value:'rakuten'},{value:'yahoo'}],setCustomValidity:()=>{}}]));
+ const ctx={personalMode:'false',personalSearchBusy:false,leavingForRakuten:false,available:{yahoo:true,rakuten:false},rakutenHandoff:true,status:{textContent:''},find:k=>fields[k],sourceName:s=>s,load:(...args)=>{calls.push(args);return true;}};
+ vm.createContext(ctx);vm.runInContext(block,ctx);
+ assert.equal(vm.runInContext("searchOtherMarket('rakuten','メーカー HX-101')",ctx),true);
+ assert.equal(calls.length,1);assert.equal(calls[0][0].keyword,'メーカー HX-101');assert.equal(calls[0][2],'rakuten');
+ assert.equal(fields['price'].value,'');assert.equal(fields['min-price'].value,'');
+ ctx.rakutenHandoff=false;
+ assert.equal(vm.runInContext("searchOtherMarket('rakuten','メーカー HX-101')",ctx),false);
+ assert.equal(calls.length,1);assert.match(ctx.status.textContent,/通信は行っていません/);
 });

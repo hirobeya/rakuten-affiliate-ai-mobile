@@ -211,7 +211,7 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
 // Only measured, explicitly labelled fields are accepted across categories.
 const positiveMeasure = '(?:[1-9]\\d*(?:\\.\\d+)?|0\\.\\d*[1-9]\\d*)';
 // Explicit independent capabilities: no inferred function from product name or measurements.
-const capabilityPattern = /^(?:左右(?:どちら側)?から(?:でも)?(?:水量|残量|温度|充電残量)を確認できる|(?:高さ|角度|高さと角度|角度と高さ)を調整できる|折りたたんで収納できる|(?:ふた|カバー|取っ手|仕切り|トレー)を取り外せる)$/u;
+const capabilityPattern = /^(?:左右(?:どちら側)?から(?:でも)?(?:水量|残量|温度|充電残量)を確認できる|(?:高さ|角度|高さと角度|角度と高さ)を調整できる|折りたたんで収納できる|積み重ねて収納できる|吊り下げて収納できる|マグネットで固定できる|仕切りの位置を変更できる|食器洗い乾燥機で洗える|長さを調整できる|(?:ふた|カバー|取っ手|仕切り|トレー)を取り外せる)$/u;
 const genericFields = {
   '機能': capabilityPattern,
   '重量': new RegExp('^(?:約)?'+positiveMeasure+'\\s*(?:g|kg)$','i'),
