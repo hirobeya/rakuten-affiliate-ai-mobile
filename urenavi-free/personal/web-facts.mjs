@@ -318,7 +318,7 @@ function independentTableFacts(r,p){
   // labelled exact identifier in the table AND same product type when known.
   const headingModel=p.model&&officialHeadingModels(title);
   const headingExact=exact(title,id);
-  if(p.category&&!sameType(title,p.category))return null;
+  if(p.category&&!sameType(title,p.category)&&(!headingExact||productType(title)))return null;
   const facts=new Map();
   const add=(label,value)=>{
     const hit=structuredFields(label,value);
@@ -644,14 +644,14 @@ function acceptableWebResult(value) {
   return typeof value?.title==='string' && !/通販サイト|オンラインショップ|ショッピングサイト|検索結果|価格比較|商品一覧/u.test(value.title) &&
     Array.isArray(value.urls) && value.urls.length>0 && value.urls.every(url=>hostGroup(url));
 }
-function independentDetailPair(results,p){
+function independentDetailPair(results,p,matchedURLs=new Set()){
   const selected=[],groups=new Set(),id=p.model??p.gtin;
   for(const r of results){
     const title=norm(r.title),group=hostGroup(r.url);
     if(!group||groups.has(group)||!id||!title||title.length>220||blocked.test(title)||
       /検索結果|商品一覧|比較一覧|ランキング/u.test(title)||isOfficialCandidate(r,p)||
-      !(exact(title,id)||exact(r.url,id))||
-      (p.category&&!sameType(title,p.category))||
+      !(exact(title,id)||exact(r.url,id)||matchedURLs.has(r.url))||
+      (p.category&&!sameType(title,p.category)&&productType(title))||
       (p.model&&officialHeadingModels(title).some(x=>x!==p.model)))continue;
     groups.add(group);selected.push({url:r.url,title});
     if(selected.length===2)return selected.sort((a,b)=>a.url.localeCompare(b.url));
@@ -702,9 +702,10 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
       const diagnostics={};
       const match=corroborate(data.results,p,diagnostics);
       const candidate=!match&&!diagnostics.conflict&&!diagnostics.factDomains?chooseOfficialCandidate(data.results,p,target):null;
-      const pair=!officialOnly&&!match&&!diagnostics.conflict?independentDetailPair(data.results,p):null;
+      const observed=!officialOnly&&!match&&!diagnostics.conflict?collectSources(data.results,p):[];
+      const pair=!officialOnly&&!match&&!diagnostics.conflict?independentDetailPair(data.results,p,new Set(observed.map(s=>s.url))):null;
       return {match,diagnostics:{...diagnostics,route:officialOnly?'official-only':'general',officialCandidates:data.results.filter(r=>isOfficialCandidate(r,p)).length},candidate,
-        ...(pair?{pair,priorSources:compactSources(collectSources(data.results,p))}:{})};
+        ...(pair?{pair,priorSources:compactSources(observed)}:{})};
     }});
   // Read only the settled general lookup first. A previously failed search
   // is never replayed. An explicitly selected product may enter one distinct
@@ -724,7 +725,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
     // the exact model. Avoid a general search first for brand-labelled items.
     result=p.category&&p.model&&p.maker?await runSearch(officialOperation,true):await runSearch(operation);
   }
-  if(result.state==='completed'&&result.recovered&&p.category&&p.model&&!acceptableWebResult(result.result?.match)&&!result.result?.candidate&&!result.result?.pair&&!result.result?.diagnostics?.conflict&&!result.result?.diagnostics?.factDomains&&result.result?.diagnostics?.route!=='official-only'){
+  if(result.state==='completed'&&result.recovered&&p.category&&p.model&&!acceptableWebResult(result.result?.match)&&!result.result?.candidate&&!result.result?.pair&&(p.maker||!result.result?.diagnostics?.eligibleDomains)&&!result.result?.diagnostics?.conflict&&!result.result?.diagnostics?.factDomains&&result.result?.diagnostics?.route!=='official-only'){
     const official=await runSearch(officialOperation,true);
     if(!recoverOnly||official.state==='completed')result=official;
   }
@@ -732,7 +733,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
   // discovery; this is a different evidence scope, not an API retry. A prior
   // general receipt or any unresolved communication prevents new sends.
   if(result.state==='completed'&&result.result?.diagnostics?.route==='official-only'&&p.maker&&!prior&&
-      !acceptableWebResult(result.result?.match)&&!result.result?.candidate&&!result.result?.pair&&!result.result?.diagnostics?.conflict&&!result.result?.diagnostics?.factDomains){
+      !acceptableWebResult(result.result?.match)&&!result.result?.candidate&&!result.result?.pair&&(p.maker||!result.result?.diagnostics?.eligibleDomains)&&!result.result?.diagnostics?.conflict&&!result.result?.diagnostics?.factDomains){
     const independent=await runSearch(operation);
     if(independent.state==='completed')result={...independent,result:{...independent.result,diagnostics:{...independent.result.diagnostics,route:'general-after-official'}}};
     else if(!recoverOnly)return {state:independent.state};
@@ -797,7 +798,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
   // never a single unverified source, and never repeat a completed extraction.
   const pair=result.result?.pair;
   if(!acceptableWebResult(match)&&!diagnostics?.conflict&&!candidate&&Array.isArray(pair)&&pair.length===2&&
-    independentDetailPair(pair,p)?.length===2){
+    independentDetailPair(pair,p,new Set((result.result.priorSources??[]).map(s=>s.url)))?.length===2){
     const urls=pair.map(x=>x.url);
     const detail=await withReservation({...grant,
       operation:JSON.stringify([owner,p.model,p.gtin,urls,date.toISOString().slice(0,10),'independent-detail-v1']),
@@ -822,7 +823,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
     if(detail.state!=='completed')return {state:detail.state};
     match=detail.result?.match;diagnostics=detail.result?.diagnostics;
   }
-  if (!acceptableWebResult(match)) return {state:'insufficient',diagnostics:{...diagnostics,route:diagnostics?.route??'general',officialAvailable:Boolean(p.category&&p.model&&!diagnostics?.conflict&&!diagnostics?.factDomains&&diagnostics?.route==='general')}};
+  if (!acceptableWebResult(match)) return {state:'insufficient',diagnostics:{...diagnostics,route:diagnostics?.route??'general',officialAvailable:Boolean(p.category&&p.model&&(p.maker||!diagnostics?.eligibleDomains)&&!diagnostics?.conflict&&!diagnostics?.factDomains&&diagnostics?.route==='general')}};
   return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...match})};
 }
 export function webCopySource(body,env,owner,now=Date.now()) {

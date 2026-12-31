@@ -630,3 +630,25 @@ test('settled official navigation shell enters independent evidence scope withou
   assert.equal(calls.length,4);assert.deepEqual(calls.map(x=>x.url.split('/').at(-1)),['search','extract','search','extract']);
   assert.equal((await searchWeb({...args,body:{...args.body,recoverOnly:true}})).state,'completed');assert.equal(calls.length,4);
 });
+
+test('exact identified sources advance to detail extraction even when heading uses a broader category term',async()=>{
+  const lookup=webLookup({...item,title:'未登録メーカー 衣類スチーマー AB-321'},env,'owner');
+  const rows=[
+    {title:'ハンディアイロン AB-321',url:'https://maker.example.com/products/ab-321',content:'商品情報'},
+    {title:'ハンディアイロン AB-321',url:'https://supplier.example.jp/detail/ab-321',content:'商品情報'}
+  ];
+  const saved=new Map(),calls=[];
+  const command=async(script,keys,args)=>{
+    if(script.includes("redis.call('INCR'"))return saved.get(keys[1])??(args[6]==='1'?'stopped':'send');
+    saved.set(keys[1],args[3]);return 1;
+  };
+  const args={body:{target,lookup:lookup.lookup},env,owner:'owner',command,send:async(url,init)=>{
+    calls.push(url);
+    if(url.endsWith('/search'))return Response.json({results:rows});
+    return Response.json({results:rows.map(s=>({url:s.url,raw_content:'| 型番 | AB-321 |\n| 本体質量 | 600g |'})),failed_results:[]});
+  }};
+  assert.equal((await searchWeb(args)).state,'completed');assert.equal(calls.length,2);
+  assert.equal((await searchWeb({...args,body:{...args.body,recoverOnly:true}})).state,'completed');assert.equal(calls.length,2);
+  const wrong={...rows[0],title:'電気ケトル AB-321',raw_content:'| 型番 | AB-321 |\n| 本体質量 | 600g |'};
+  assert.equal(corroborate([wrong,{...wrong,url:rows[1].url}],{model:'AB-321',category:'衣類スチーマー'}),null);
+});
