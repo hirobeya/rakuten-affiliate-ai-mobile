@@ -8,7 +8,7 @@ import { authenticate, githubConfigured, githubLogin } from './personal/auth.mjs
 import { fixtureCatalog, release, reservedCatalog, resolveCopySource } from './personal/providers.mjs';
 import { copyResult } from './personal/copy.mjs';
 import { threadsPlan } from './personal/threads-plan.mjs';
-import { activeGrant, redisCommand, withReservation, reservationStatus } from './personal/reservation.mjs';
+import { activeGrant, redisCommand, withReservation, reservationDetails } from './personal/reservation.mjs';
 import {webUsage,webQuotaUnit,communicationMessage} from './personal/communication.mjs';
 import { ledger, officialLink, yahooReferralSettings } from './personal/ledger.mjs';
 import rakuten from './lib/rakuten.js';
@@ -183,7 +183,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             approvedMedium: yahooReferralSettings(env)
               ? env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL : null,
             version: env.WORKER_VERSION?.id ?? null,
-            sha: env.WORKER_VERSION?.tag ?? null, evidenceBuild: 'universal-structured-evidence-v6', communicationBuild:'separate-communication-v1' });
+            sha: env.WORKER_VERSION?.tag ?? null, evidenceBuild: 'universal-structured-evidence-v6', communicationBuild:'separate-communication-v2' });
         }
         if (url.pathname === '/api/personal-handoff' && request.method === 'POST') {
           if (Object.keys(body).length!==1 || owner!==bridgeOwner) return json({},400);
@@ -196,9 +196,10 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
         if (url.pathname === '/api/personal-communication-status' && request.method === 'GET') {
           if(!webAvailable(env))return json({state:'closed',reason:'configuration_required'},503);
           const command=redisCommand(env.URENAVI_FREE_REDIS_URL,env.URENAVI_FREE_REDIS_TOKEN,redisFetch);
-          const reservation=await reservationStatus(webQuotaUnit(env),command);
+          const details=await reservationDetails(webQuotaUnit(env),command);
+          const reservation=details.state;
           const usage=await webUsage(env,providerFetch);
-          return json({reservation,usage,canSend:reservation==='idle'&&usage.state==='observed'&&usage.remaining>0});
+          return json({reservation,details,usage,canSend:reservation==='idle'&&usage.state==='observed'&&usage.remaining>0});
         }
         if (url.pathname === '/api/personal-web-search' && request.method === 'POST') {
           if (!webAvailable(env)) return json({state:'closed'},503);

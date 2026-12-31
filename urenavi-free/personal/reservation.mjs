@@ -39,6 +39,27 @@ export async function reservationStatus(unit,command) {
 }
 const hash = value => createHash('sha256').update(value).digest('hex');
 
+// Diagnostic metadata is read without changing the original reservation.
+// Old UUID-only reservations remain locked; their operation/time is unknown.
+const inspectDetails = `
+local pending = redis.call('GET', KEYS[1])
+if not pending then return {'idle'} end
+local at, op = string.match(pending, '^v2:(%d+):([a-f0-9]+):')
+if not at or not op then return {'legacy_pending'} end
+return {'pending', at, op}
+`;
+export async function reservationDetails(unit,command){
+  try{
+    const result=await command(inspectDetails,['urenavi:personal:v1:'+hash(unit)+':pending'],[]);
+    if(Array.isArray(result)){
+      if(result[0]==='idle')return {state:'idle'};
+      if(result[0]==='legacy_pending')return {state:'unresolved',record:'legacy',reservedAt:null,operationRef:null};
+      if(result[0]==='pending'&&/^\d{10}$/.test(String(result[1]))&&/^[a-f0-9]{64}$/.test(result[2]??''))return {state:'unresolved',record:'v2',reservedAt:new Date(Number(result[1])*1000).toISOString(),operationRef:result[2]};
+    }
+    return {state:'unconfirmed'};
+  }catch{return {state:'unconfirmed'};}
+}
+
 export function redisCommand(rawUrl, token, send = fetch) {
   const endpoint = new URL(rawUrl);
   if (endpoint.protocol !== 'https:' || !/^[a-z0-9-]+\.upstash\.io$/.test(endpoint.hostname) ||
@@ -73,7 +94,7 @@ export async function withReservation({ unit, start, end, remaining, operation, 
   const intent = scope + ':intent:' + hash(operation);
   const count = scope + ':window:' + start;
   const pacing = scope + ':pace';
-  const nonce = crypto.randomUUID();
+  const nonce = 'v2:'+Math.floor(now/1000)+':'+hash(operation)+':'+crypto.randomUUID();
   const receiptExpiry=Math.max(end,Math.floor(now/1000)+intentRetentionSeconds);
   try {
     const reserved = await command(reserve, [pending, intent, count, pacing], [start, end, remaining, nonce, minimumIntervalSeconds,...(recover||recoverOnly?[recover?'1':'0',recoverOnly?'1':'0']:[])]);

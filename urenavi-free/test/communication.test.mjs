@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {withReservation,reservationStatus} from '../personal/reservation.mjs';
+import {withReservation,reservationStatus,reservationDetails} from '../personal/reservation.mjs';
 import {webUsage} from '../personal/communication.mjs';
 import {reservedCatalog} from '../personal/providers.mjs';
 import {webLookup,searchWeb} from '../personal/web-facts.mjs';
@@ -80,4 +80,34 @@ test('settled partial detail result with exact credit receipt does not lock anot
     assert.equal(next.state,known?'insufficient':'closed');
     assert.equal(sends,known?3:2);
   }
+});
+
+test('read-only diagnostics preserve old locks and identify new reservations without a secret nonce',async()=>{
+  const {command}=redis();
+  const now=Date.now();
+  let key,stored;
+  const wrapped=async(s,k,a)=>{
+    if(s.includes("redis.call('INCR'")){key=k[0];stored=a[3];}
+    if(s.includes("string.match(pending")){
+      const match=stored?.match(/^v2:(\d+):([a-f0-9]+):/);
+      return match?['pending',match[1],match[2]]:['legacy_pending'];
+    }
+    return command(s,k,a);
+  };
+  await withReservation({...grant,operation:'example',now,command:wrapped,send:async()=>{throw Error('unknown');}});
+  const details=await reservationDetails(grant.unit,wrapped);
+  assert.equal(details.state,'unresolved');
+  assert.equal(details.record,'v2');
+  assert.equal(details.reservedAt,new Date(Math.floor(now/1000)*1000).toISOString());
+  assert.equal(details.operationRef.length,64);
+  assert.ok(!JSON.stringify(details).includes(stored));
+  assert.ok(key.endsWith(':pending'));
+  stored='legacy-opaque-value';
+  assert.deepEqual(await reservationDetails(grant.unit,wrapped),{state:'unresolved',record:'legacy',reservedAt:null,operationRef:null});
+  assert.equal(await reservationStatus(grant.unit,command),'unresolved');
+});
+test('unconfirmed PAYGO still reports observed aggregate usage without allowing a request',async()=>{
+  const usage=await webUsage(env,async()=>Response.json({account:{current_plan:'Researcher',plan_limit:1000,paygo_limit:null,paygo_usage:0,plan_usage:12},key:{usage:12,limit:1000,search_usage:8,extract_usage:4}}));
+  assert.equal(usage.state,'plan_unconfirmed');
+  assert.deepEqual([usage.planUsage,usage.keyUsage,usage.keyLimit,usage.keySearchUsage,usage.keyExtractUsage],[12,12,1000,8,4]);
 });
