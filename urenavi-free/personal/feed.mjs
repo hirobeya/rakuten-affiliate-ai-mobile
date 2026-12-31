@@ -94,7 +94,7 @@ export function validGTIN(value) {
   return (10-digits.reverse().reduce((sum,d,i)=>sum+d*(i%2===0?3:1),0)%10)%10 === check;
 }
 function readFeed(env, reserved) {
-  const empty = {listings:new Map(), gtins:new Map()};
+  const empty = {listings:new Map(), gtins:new Map(), models:new Map()};
   if (env?.PERSONAL_FIXTURES !== 'false' || !env.PERSONAL_SUPPLIER_JSON || !env.PERSONAL_SUPPLIER_GRANT) return empty;
   try {
     const raw = env.PERSONAL_SUPPLIER_JSON;
@@ -107,7 +107,7 @@ function readFeed(env, reserved) {
         createHash('sha256').update(raw).digest('hex') !== grant.sha256) return empty;
     const rows = JSON.parse(raw);
     if (!Array.isArray(rows)) return empty;
-    const listings = new Map(), gtins = new Map(), seen = new Set(), seenGTIN = new Set();
+    const listings = new Map(), gtins = new Map(), models = new Map(), seen = new Set(), seenGTIN = new Set();
     for (const row of rows) {
       if (!row || typeof row !== 'object') return empty;
       const target = row.offers?.url;
@@ -124,13 +124,19 @@ function readFeed(env, reserved) {
       const data = prepare(row,grant.host);
       if (!data) continue;
       const source = {...data,grantHash:grant.sha256,provider:'yahoo',input:'C',origin:'supplier'};
+      // Exact identity matching additionally supports licensed records for which
+      // the catalogue did not provide a JAN. Duplicate identity is ambiguous.
+      const identity=JSON.stringify([row.brand,row.category,row.model.toUpperCase()]);
+      const modelKey=createHash('sha256').update(JSON.stringify([grant.sha256,identity])).digest('hex');
+      models.set(modelKey,models.has(modelKey)?null:Object.freeze({...source,brand:row.brand,model:row.model,category:row.category,gtin}));
       if (target) listings.set(target,Object.freeze({...source,target}));
       if (gtin) gtins.set(gtin,Object.freeze({...source,gtin,brand:row.brand,model:row.model,category:row.category}));
     }
-    return {listings,gtins};
+    return {listings,gtins,models};
   } catch { return empty; }
 }
 
 
 export const permittedFeed = (env,reserved) => readFeed(env,reserved).listings;
 export const permittedGTINs = (env,reserved) => readFeed(env,reserved).gtins;
+export const permittedModels = (env,reserved) => readFeed(env,reserved).models;

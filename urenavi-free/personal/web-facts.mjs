@@ -21,15 +21,18 @@ function modelTokens(value) {
 const blocked = /中古|互換|交換用|専用ケース|対応機種|ジャンク|別モデル|選べる|関連商品|別売|オプション|医療|治療|薬品/u;
 const norm = v => typeof v==='string' ? v.normalize('NFKC').trim() : '';
 const sign = (env,p) => createHmac('sha256',env.PERSONAL_GITHUB_CLIENT_SECRET).update('independent-web-v1:'+p).digest('hex');
-const gate = e => e.PERSONAL_FIXTURES==='false' &&
-  e.PERSONAL_TAVILY_FREE_CONFIRMED==='true' && !!e.PERSONAL_TAVILY_KEY && !!e.PERSONAL_GITHUB_CLIENT_SECRET;
+// Verified facts do not require an active search credential. Keep the
+// source approval, signing key, owner, destination and expiry checks.
+const proofGate = e => e.PERSONAL_FIXTURES==='false' &&
+  e.PERSONAL_TAVILY_FREE_CONFIRMED==='true' && !!e.PERSONAL_GITHUB_CLIENT_SECRET;
+const gate = e => proofGate(e) && !!e.PERSONAL_TAVILY_KEY;
 export const webAvailable = e => gate(e) && (allowedProvider(e,'yahoo') || allowedProvider(e,'rakuten') || e.PERSONAL_ORIGIN==='https://urenavi-personal.hirobeya.workers.dev');
 function seal(env,p) {
   const value=Buffer.from(JSON.stringify(p)).toString('base64url');
   return value+'.'+sign(env,value);
 }
 function open(env,token,owner,target,kind,now) {
-  if (!gate(env) || !owner || typeof token!=='string' || token.length>8000) return null;
+  if (!(kind==='facts'?proofGate(env):gate(env)) || !owner || typeof token!=='string' || token.length>8000) return null;
   const [v,s,...rest]=token.split('.');
   if (rest.length || !/^[\w-]+$/.test(v) || !/^[a-f0-9]{64}$/.test(s??'') ||
       !timingSafeEqual(Buffer.from(s,'hex'),Buffer.from(sign(env,v),'hex'))) return null;

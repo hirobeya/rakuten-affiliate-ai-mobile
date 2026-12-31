@@ -38,6 +38,11 @@ test('one reserved basic search; no raw listing text; signed proof bound to owne
   assert.equal(r.state,'completed'); assert.equal(calls,1);
   const input={input:'C',provider:'yahoo',channel:'threads',target,webProof:r.proof};
   const s=webCopySource(input,env,'owner'); assert.ok(s);
+  const withoutSearchKey={...env,PERSONAL_TAVILY_KEY:undefined};
+  assert.equal(webAvailable(withoutSearchKey),false);
+  assert.deepEqual(webCopySource(input,withoutSearchKey,'owner'),s);
+  assert.equal(webCopySource(input,{...withoutSearchKey,PERSONAL_TAVILY_FREE_CONFIRMED:'false'},'owner'),null);
+  assert.equal(webLookup(item,withoutSearchKey,'owner'),null);
   const copy=copyResult(input,s); assert.ok(copy?.text); assert.equal(copy.sources.length,2); assert.equal(threadsPlan(input,copy)?.posts.length,3);
   assert.equal(webCopySource(input,env,'other'),null);
   assert.equal(webCopySource({...input,target:target+'x'},env,'owner'),null);

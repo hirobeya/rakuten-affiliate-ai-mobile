@@ -1,5 +1,5 @@
-import { permittedFeed, permittedGTINs, validGTIN } from './feed.mjs';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { permittedFeed, permittedGTINs, permittedModels, validGTIN } from './feed.mjs';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 const verifiedSources = new WeakSet();
 import { plan } from './scenes.mjs';
 // Checked manufacturer specs, 2026-12-16. Marketplace data is never a prompt.
@@ -12,12 +12,12 @@ const bottles = [
 ];
 const records = [
   ...bottles.map(([ml,paths]) => ({
-    paths, title:'サーモス 真空断熱ケータイマグ JNL-S'+ml, brand:'サーモス',
+    paths, title:'サーモス 真空断熱ケータイマグ JNL-S'+ml, brand:'サーモス', category:'真空断熱ケータイマグ',
     maker:'https://www.thermos.jp/product/series/jnl-s00.html',
     spec:{kind:'bottle', ml, dishwasher:'all', lid:true, gasket:true}
   })),
   {
-    paths:['otogizakka/nof627ed7539'], title:'コクヨ ハリナックスプレス 青 SLN-MPH105B',
+    paths:['otogizakka/nof627ed7539'], title:'コクヨ ハリナックスプレス 青 SLN-MPH105B', brand:'コクヨ', category:'ハリナックスプレス',
     maker:'https://www.kokuyo.com/stationery/category/stapler-punch/stapler/8158/',
     spec:{kind:'binder', binding:'pressure', staples:false, release:'rub', sheets:5}
   },
@@ -28,9 +28,20 @@ const records = [
   }
 ];
 const index = new Map();
-for (const {paths,title,maker,spec,brand} of records) {
+const canonical = new Map();
+const normalize = value => value.normalize('NFKC').toUpperCase();
+const modelTokens = title => [...new Set(normalize(title).match(/(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9]{2,20}(?:-[A-Z0-9]{1,8})?(?![A-Z0-9-])/gu) ?? [])];
+for (const {paths,title,maker,spec,brand,category} of records) {
   const draft = plan(spec,title,brand);
   if (!draft) continue;
+  // Index independently verified evidence by identity, not by seller URL.
+  // Ambiguous multi-model records remain exact-listing only.
+  const models=modelTokens(title);
+  if (brand && category && models.length===1) {
+    const source=Object.freeze({input:'C',origin:'editorial',provider:'yahoo',title,maker,fact:draft.fact,text:draft.text});
+    const key=createHash('sha256').update(JSON.stringify([source,brand,category,models[0]])).digest('hex');
+    canonical.set(key,{source,brand:normalize(brand),category:normalize(category),model:models[0],ml:spec.ml});
+  }
   for (const path of paths) {
     const target = 'https://store.shopping.yahoo.co.jp/'+path+'.html';
     if (index.has(target)) throw new Error('Duplicate editorial listing');
@@ -42,14 +53,38 @@ const listing = /^https:\/\/store\.shopping\.yahoo\.co\.jp\/[\w-]+\/[\w.-]+\.htm
 function matchSignature(secret, owner, target, source) {
   return createHmac('sha256',secret).update(JSON.stringify(['independent-gtin-v1',owner,target,source.gtin,source.grantHash])).digest('hex');
 }
+function modelSignature(secret,owner,target,key) {
+  return createHmac('sha256',secret).update(JSON.stringify(['independent-model-v1',owner,target,key])).digest('hex');
+}
+function matchModel(p,env,owner,licensed) {
+  const title=normalize(p.title);
+  const models=modelTokens(title);
+  const ambiguous=/交換用|互換|対応機種|専用ケース|中古|ジャンク|部品|セット|いずれか|選べる|別売|オプション|カバー|レフィル|詰め替え|非対応|対応品|類似品/u.test(title);
+  const capacities=[...title.matchAll(/(\d+(?:\.\d+)?)\s*(ML|L|リットル)(?![A-Z])/gu)].map(m=>Number(m[1])*(m[2]==='ML'?1:1000));
+  const matches=[...canonical].filter(([,r])=>!ambiguous&&models.length===1&&r.model===models[0]&&title.includes(r.brand)&&title.includes(r.category)&&
+    (r.ml===undefined||capacities.every(v=>v===r.ml)));
+  // For arbitrary licensed categories, require the complete normalized
+  // identity, not merely a partial model token. A different known JAN is
+  // never overridden by a name match.
+  const compact=value=>normalize(value).replace(/\s+/gu,'');
+  for(const [key,source] of licensed){
+    if(!source || (p.lookupJAN && p.lookupJAN!==source.gtin) ||
+       compact(title)!==compact(source.title))continue;
+    matches.push([key,{source}]);
+  }
+  if(matches.length!==1)return null;
+  const [key,r]=matches[0];
+  return {independent:true,title:r.source.title,modelKey:key,match:{modelEvidence:key,signature:modelSignature(env.PERSONAL_GITHUB_CLIENT_SECRET,owner,p.productUrl,key)}};
+}
 export function independentMatcher(env, owner) {
   if (!owner || !env.PERSONAL_GITHUB_CLIENT_SECRET || env.PERSONAL_FIXTURES !== 'false') return () => null;
   const available = permittedGTINs(env,index);
+  const licensed = permittedModels(env,index);
   return p => {
   if (p.source !== 'yahoo' || !listing.test(p.productUrl) || p.lookupCondition !== 'new' ||
-      !validGTIN(p.lookupJAN) || typeof p.title !== 'string' || index.has(p.productUrl)) return null;
-  const source = available.get(p.lookupJAN);
-  if (!source) return null;
+      typeof p.title !== 'string' || index.has(p.productUrl)) return null;
+  const source = validGTIN(p.lookupJAN) ? available.get(p.lookupJAN) : null;
+  if (!source) return matchModel(p,env,owner,licensed);
   // Corroborate identity, never copy merchant specifications or seller claims.
   const title = p.title.normalize('NFKC').toUpperCase();
   const model = source.model.toUpperCase();
@@ -70,10 +105,18 @@ export function editorialSource(body, env, owner) {
   if (body.match !== undefined) {
     const m = body.match;
     if (!owner || !env.PERSONAL_GITHUB_CLIENT_SECRET || !listing.test(body.target) ||
-        !m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).length !== 2 || !validGTIN(m.gtin) || typeof m.signature !== 'string' || !/^[a-f0-9]{64}$/.test(m.signature)) return null;
-    const record = permittedGTINs(env,index).get(m.gtin);
-    if (!record || !timingSafeEqual(Buffer.from(m.signature,'hex'),Buffer.from(matchSignature(env.PERSONAL_GITHUB_CLIENT_SECRET,owner,body.target,record),'hex'))) return null;
-    source = Object.freeze({...record,target:body.target});
+        !m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).length !== 2 || typeof m.signature !== 'string' || !/^[a-f0-9]{64}$/.test(m.signature)) return null;
+    if (typeof m.modelEvidence==='string' && /^[a-f0-9]{64}$/.test(m.modelEvidence)) {
+      const record=canonical.get(m.modelEvidence);
+      const approved=record?.source ?? permittedModels(env,index).get(m.modelEvidence);
+      if (!approved || !timingSafeEqual(Buffer.from(m.signature,'hex'),Buffer.from(modelSignature(env.PERSONAL_GITHUB_CLIENT_SECRET,owner,body.target,m.modelEvidence),'hex'))) return null;
+      source=Object.freeze({...approved,target:body.target});
+    } else {
+      if (!validGTIN(m.gtin)) return null;
+      const record = permittedGTINs(env,index).get(m.gtin);
+      if (!record || !timingSafeEqual(Buffer.from(m.signature,'hex'),Buffer.from(matchSignature(env.PERSONAL_GITHUB_CLIENT_SECRET,owner,body.target,record),'hex'))) return null;
+      source = Object.freeze({...record,target:body.target});
+    }
   } else source = index.get(body.target) ?? permittedFeed(env,index).get(body.target);
   if (source) verifiedSources.add(source);
   return source ?? null;

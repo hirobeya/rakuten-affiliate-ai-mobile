@@ -186,3 +186,50 @@ test('licensed independent capability leads generic product copy, invalid capabi
   assert.equal((await post(environment([row],{generation:false}),input)).status,400);
   assert.equal((await post(environment([{...row,additionalProperty:[{...row.additionalProperty[0],value:'絶対安全'}]}]),input)).status,400);
 });
+
+test('verified model evidence works at a different seller without Tavily, rejects conflicting identity and restores a signed draft',async()=>{
+  const env={PERSONAL_ORIGIN:origin,PERSONAL_FIXTURES:'false',PERSONAL_GITHUB_CLIENT_SECRET:'test-only-secret'};
+  for(const [title,expected] of [
+    ['サーモス 真空断熱ケータイマグ JNL-S500 500mL',/食洗機/],
+    ['コクヨ ハリナックスプレス 青 SLN-MPH105B',/針を使わず/]
+  ]){
+    const target='https://store.shopping.yahoo.co.jp/other-shop/'+encodeURIComponent(title.includes('JNL')?'new-bottle':'new-binder')+'.html';
+    assert.ok(!editorialProducts(env).some(p=>p.target===target));
+    const item={source:'yahoo',productUrl:target,title,lookupCondition:'new',description:'売り文句は使わない'};
+    const selection=independentMatch(item,env,'test-owner');
+    assert.ok(selection?.match.modelEvidence);
+    const input={input:'C',provider:'yahoo',target,channel:'threads',match:selection.match};
+    const result=await (await post(env,input)).json();
+    assert.match(result.text,expected);
+    assert.equal(result.plan.posts.length,3);
+    assert.equal(new Set(result.plan.posts.map(p=>p.text)).size,3);
+    assert.equal((await post(env,{...input,action:'copy',edited:result.original,reviewKey:result.reviewKey})).status,200);
+    assert.equal((await post(env,{...input,target:target.replace('other-shop','bad-shop')})).status,400);
+    assert.equal((await post(env,{...input,match:{...selection.match,signature:'0'.repeat(64)}})).status,400);
+    const memory=new Map();
+    const saved=threadsDraft({getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)},'test-owner',false);
+    assert.equal(saved.save(input),true);assert.deepEqual(saved.load(),input);
+    for(const changed of [{lookupCondition:'used'},{title:title+' 交換用'},{title:title+' 別売'},{title:title+' XX-999'},{title:title.replace('サーモス','別メーカー').replace('コクヨ','別メーカー')}]){
+      assert.equal(independentMatch({...item,...changed},env,'test-owner'),null);
+    }
+    if(title.includes('500mL'))assert.equal(independentMatch({...item,title:title+' 750mL'},env,'test-owner'),null);
+  }
+});
+test('arbitrary licensed models are found by complete identity if JAN is absent, never by partial or contradictory identifier',async()=>{
+  const specs=[
+    {brand:'検証メーカーA',category:'マウス',model:'M650',additionalProperty:[{'@type':'PropertyValue',name:'重量',value:101,unitText:'g'}]},
+    {brand:'検証メーカーB',category:'折りたたみ傘',model:'UM-90',additionalProperty:[{'@type':'PropertyValue',name:'収納時全長',value:23,unitText:'cm'},{'@type':'PropertyValue',name:'重量',value:185,unitText:'g'},{'@type':'PropertyValue',name:'親骨の長さ',value:55,unitText:'cm'}]}
+  ].map((row,i)=>({...row,'@type':'Product',name:[row.brand,row.category,row.model].join(' '),url:'https://maker.example/p'+i,gtin:['4901234567894','4901234567887'][i]}));
+  const env={...environment(specs),PERSONAL_GITHUB_CLIENT_SECRET:'test-only-secret'};
+  for(const [i,row] of specs.entries()){
+    const item={source:'yahoo',productUrl:'https://store.shopping.yahoo.co.jp/unregistered/p'+i+'.html',title:row.name,lookupCondition:'new',lookupJAN:null};
+    const selection=independentMatch(item,env,'test-owner');
+    assert.ok(selection?.match.modelEvidence);
+    const body={input:'C',provider:'yahoo',target:item.productUrl,channel:'threads',match:selection.match};
+    const result=await (await post(env,body)).json();
+    assert.equal(result.plan.posts.length,3);
+    assert.match(result.text,i===0?/101g/:/185g/);
+    for(const change of [{lookupJAN:'4901234567895'},{title:row.name+'X'},{title:row.name+' 交換用'}])assert.equal(independentMatch({...item,...change},env,'test-owner'),null);
+    assert.equal((await post({...env,PERSONAL_SUPPLIER_GRANT:JSON.stringify({...JSON.parse(env.PERSONAL_SUPPLIER_GRANT),until:0})},body)).status,400);
+  }
+});

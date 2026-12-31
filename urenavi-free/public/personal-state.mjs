@@ -174,8 +174,10 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
       if (input.match === undefined) return clean;
       const m = input.match;
       if (!m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).length !== 2 ||
-          typeof m.gtin !== 'string' || !/^(?:\d{8}|\d{13})$/.test(m.gtin) ||
           typeof m.signature !== 'string' || !/^[a-f0-9]{64}$/.test(m.signature)) return null;
+      if (typeof m.modelEvidence==='string' && /^[a-f0-9]{64}$/.test(m.modelEvidence))
+        return {...clean,match:{modelEvidence:m.modelEvidence,signature:m.signature}};
+      if (typeof m.gtin!=='string'||!/^(?:\d{8}|\d{13})$/.test(m.gtin))return null;
       return {...clean,match:{gtin:m.gtin,signature:m.signature}};
     }
     if (input.input !== 'B' || input.confirmed !== true) return null;

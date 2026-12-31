@@ -250,3 +250,14 @@ test('automatic search never hands off to an unavailable Rakuten API, but explic
   assert.equal(Boolean(vm.runInContext('useRakutenHandoff(query,null)',ctx)),true);
   assert.equal(Boolean(vm.runInContext("useRakutenHandoff(query,'yahoo')",ctx)),false);
 });
+
+test('one automatic selection prioritizes verified evidence over a new external discovery without changing score rules',async()=>{
+  const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
+  let action;const chosen=[];
+  const item=(id,selection,rating=4.5)=>({source:'yahoo',rating,reviews:101,code:id,receivedAt:Date.now(),selection});
+  const ctx={leavingForRakuten:false,rakutenHandoff:false,selectedProvider:()=>null,todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{textContent:''},
+    personalCandidates:[item('new',{web:true,autoModel:true}),item('known',{independent:true}),item('weak',{registered:true},4.2)],
+    randomUsed:new Set(),available:{yahoo:true},prepareProduct:async(p)=>{chosen.push(p.code);return {ok:false,outcome:'insufficient'};}};
+  vm.runInNewContext(block,ctx);await action();assert.deepEqual(chosen,['known']);
+  await action();assert.deepEqual(chosen,['known','new']);
+});

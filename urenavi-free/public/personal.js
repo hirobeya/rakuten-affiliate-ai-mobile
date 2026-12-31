@@ -450,13 +450,13 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
           !result.title || (expectedTitle !== undefined && result.title !== expectedTitle)) throw new Error();
       // Restored proof is validated by the Worker against current grant and owner.
       // The browser does not store or supply the product name for this path.
-      if ((selection?.independent || selection?.web) && expectedTitle === undefined) {
+      if (selection?.independent || selection?.web) {
         selection.title = result.title;
         title.value = catalogTitle = result.title;
       }
       editorialTarget = target;
       preview.textContent = result.text;
-      heading.textContent = selection?.web ? '確認済みの商品仕様に基づく紹介文' : selection?.api ? '商品情報に基づく紹介文' : selection?.independent ? '許諾済み商品仕様に基づく紹介文' : selection ? '本人確認済みの仕様に基づく紹介文' : 'メーカー仕様に基づく紹介文';
+      heading.textContent = selection?.web ? '確認済みの商品仕様に基づく紹介文' : selection?.api ? '商品情報に基づく紹介文' : selection?.independent ? '確認済みの商品仕様に基づく紹介文' : selection ? '本人確認済みの仕様に基づく紹介文' : 'メーカー仕様に基づく紹介文';
       maker.hidden = !result.maker;
       if (result.maker) maker.href = result.maker;
       else maker.removeAttribute('href');

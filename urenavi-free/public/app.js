@@ -542,7 +542,10 @@ if (todayButton) todayButton.addEventListener('click', async () => {
     // Prefer an explicit model or an already verified source, but keep
     // JAN-only lookup eligible when no stronger identity is available.
     const identifiable=candidates.filter(p=>p.selection?.autoModel===true || p.selection?.api || p.selection?.independent || p.selection?.registered);
-    const pool=identifiable.length?identifiable:candidates;
+    // When several candidates already qualify, use verified independent facts
+    // before spending an external search credit. Do not fall through on failure.
+    const verified=identifiable.filter(p=>p.selection?.api||p.selection?.independent||p.selection?.registered);
+    const pool=verified.length?verified:identifiable.length?identifiable:candidates;
     const product=pool[Math.floor(Math.random()*pool.length)];
     randomUsed.add(identity(product));
     const result=await prepareProduct(product,true);
