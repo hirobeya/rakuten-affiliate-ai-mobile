@@ -11,7 +11,7 @@ const field=(value)=>({type:'literal',value});
 function row(name,amount,unit,extra={}){
  return Object.fromEntries(Object.entries({item:'http://www.wikidata.org/entity/Q12345',label:'架空ブランド ABC-123',brand:'架空ブランド',website:'https://example.com/',model:'ABC-123',field:name,amount,unit:'http://www.wikidata.org/entity/'+unit,ref:'https://example.com/products/abc',...extra}).map(([k,v])=>[k,field(v)]));
 }
-const rows=[row('P2049','40','Q174728'),row('P2048','300','Q174789'),row('P2067','2','Q11570')];
+const rows=[row('P2049','40','Q174728'),row('P2048','300.5','Q174789'),row('P2067','2','Q11570')];
 const identity={title:product.title,model:'ABC-123',gtin:null};
 function redis(saveFails=false){const m=new Map();return async(s,k,a)=>{
  if(s.includes("redis.call('INCR'")){

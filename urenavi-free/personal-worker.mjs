@@ -184,7 +184,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             approvedMedium: yahooReferralSettings(env)
               ? env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL : null,
             version: env.WORKER_VERSION?.id ?? null,
-            sha: env.WORKER_VERSION?.tag ?? null, evidenceBuild: 'source-independent-evidence-v8', communicationBuild:'separate-communication-v2' });
+            sha: env.WORKER_VERSION?.tag ?? null, evidenceBuild: 'source-independent-evidence-v9', communicationBuild:'separate-communication-v2' });
         }
         if (url.pathname === '/api/personal-handoff' && request.method === 'POST') {
           if (Object.keys(body).length!==1 || owner!==bridgeOwner) return json({},400);
@@ -193,6 +193,11 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const selection=publicDataLookup(product,env,owner,Date.now(),true) ?? webLookup(product,env,owner,Date.now(),true);
           if(!selection)return json({message:'商品型番を確定できません。別の商品を選んでください。'},422);
           return json({...product,selection});
+        }
+        if (url.pathname === '/api/personal-public-data-status' && request.method === 'GET') {
+          const command=redisCommand(env.URENAVI_FREE_REDIS_URL,env.URENAVI_FREE_REDIS_TOKEN,redisFetch);
+          const details=await reservationDetails('wikidata-public-v1',command);
+          return json({enabled:publicDataAvailable(env),details,canSend:publicDataAvailable(env)&&details.state==='idle'});
         }
         if (url.pathname === '/api/personal-communication-status' && request.method === 'GET') {
           if(!webAvailable(env))return json({state:'closed',reason:'configuration_required'},503);

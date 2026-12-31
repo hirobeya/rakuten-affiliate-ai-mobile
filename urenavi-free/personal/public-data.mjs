@@ -22,7 +22,7 @@ function open(env,token,owner,target,kind,now){
 const normalize=v=>typeof v==='string'?v.normalize('NFKC').trim():'';
 const modelRE=/(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9]{2,15}(?:-[A-Z0-9]{1,8})?(?![A-Z0-9-])/g;
 const exact=(s,m)=>new RegExp('(?<![A-Z0-9-])'+m+'(?![A-Z0-9-])','i').test(s);
-const blocked=/中古|互換|交換用|専用ケース|対応機種|ジャンク|別モデル|選べる|関連商品|別売|オプション|医療|治療|薬品|セット品/u;
+const blocked=/中古|互換|交換用|専用ケース|対応機種|ジャンク|別モデル|選べる|関連商品|別売|オプション|医療|治療|薬品|セット品|欠品|アウトレット|未使用品/u;
 export function publicDataLookup(product,env,owner,now=Date.now(),bridged=false){
   const title=normalize(product?.title);
   if(!publicDataAvailable(env)||!owner||providerOf(product?.productUrl)!==product?.source||!allowed(env,product.source,owner,bridged)||!title||title.length>300||blocked.test(title)||(product.lookupCondition&&product.lookupCondition!=='new'))return null;
@@ -98,8 +98,9 @@ export function publicDataMatch(rows,p){
     if(typeof raw!=='string'||!/^\+?\d+(?:\.\d+)?$/.test(raw))return null;
     const factor=field==='P2067'?({Q11570:1000,Q41803:1})[u]:({Q174728:10,Q174789:1,Q11573:1000})[u];
     if(!factor)return null;
-    const amount=Number(raw)*factor;
-    if(!Number.isSafeInteger(amount)||amount<=0||amount>1000000)return null;
+    const converted=Number(raw)*factor;
+    const amount=Number(converted.toFixed(3));
+    if(!Number.isFinite(amount)||Math.abs(converted-amount)>1e-8||amount<=0||amount>1000000)return null;
     if(seen.has(field)&&seen.get(field)!==amount)return null;
     seen.set(field,amount);
     const ref=val(row,'ref');
