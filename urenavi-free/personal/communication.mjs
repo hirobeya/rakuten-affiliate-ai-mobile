@@ -10,7 +10,12 @@ export async function webUsage(env,send=fetch){
     const {key,account}=await r.json();
     const integer=x=>Number.isSafeInteger(x)&&x>=0;
     // No PAYGO allowance is accepted. Do not infer a free plan from quota size alone.
-    if(!account||!['researcher','free'].includes(String(account.current_plan).toLowerCase())||account.plan_limit!==1000||account.paygo_limit!==0||account.paygo_usage!==0)return {state:'plan_unconfirmed'};
+    if(!account||!['researcher','free'].includes(String(account.current_plan).toLowerCase())||account.plan_limit!==1000||account.paygo_limit!==0||account.paygo_usage!==0){
+      // Report only non-secret plan fields and never interpret missing/null
+      // PAYGO information as permission to spend.
+      const safeNumber=v=>integer(v)||v===null?v:'missing_or_invalid';
+      return {state:'plan_unconfirmed',plan:typeof account?.current_plan==='string'&&/^[a-z0-9 ()_-]{1,50}$/i.test(account.current_plan)?account.current_plan:'missing_or_invalid',planLimit:safeNumber(account?.plan_limit),paygoLimit:safeNumber(account?.paygo_limit),paygoUsage:safeNumber(account?.paygo_usage)};
+    }
     if(!integer(account.plan_usage)||!integer(key?.usage)||!(key.limit===null||integer(key.limit)))return {state:'unconfirmed'};
     return {state:'observed',used:account.plan_usage,limit:account.plan_limit,remaining:Math.max(0,Math.min(account.plan_limit-account.plan_usage,key.limit===null?Infinity:key.limit-key.usage))};
   }catch{return {state:'unconfirmed'};}

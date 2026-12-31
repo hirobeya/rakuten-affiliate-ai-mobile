@@ -237,3 +237,16 @@ test('a settled insufficient web lookup can explicitly continue official-source 
   vm.runInContext('syncCreatePosts()',ctx);
   assert.equal(control.textContent,'別の商品でThreads投稿文を作成');
 });
+
+test('automatic search never hands off to an unavailable Rakuten API, but explicit Rakuten selection can',()=>{
+  const helper=app.slice(app.indexOf('let rakutenHandoff='),app.indexOf('let personalCandidates'));
+  let choice='';
+  const ctx={available:{rakuten:false,yahoo:true},find:id=>({value:choice}),query:{keyword:'収納ラック',mode:'search'}};
+  vm.createContext(ctx);vm.runInContext(helper+'\nrakutenHandoff=true;',ctx);
+  assert.equal(Boolean(vm.runInContext('useRakutenHandoff(query,null)',ctx)),false);
+  choice='yahoo';
+  assert.equal(Boolean(vm.runInContext('useRakutenHandoff(query,null)',ctx)),false);
+  choice='rakuten';
+  assert.equal(Boolean(vm.runInContext('useRakutenHandoff(query,null)',ctx)),true);
+  assert.equal(Boolean(vm.runInContext("useRakutenHandoff(query,'yahoo')",ctx)),false);
+});
