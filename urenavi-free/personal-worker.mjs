@@ -1,4 +1,5 @@
 import {readHandoff, bridgeOwner} from './personal/bridge.mjs';
+import {publicDataAvailable,publicDataLookup,isPublicDataToken,searchPublicData,publicDataCopySource} from './personal/public-data.mjs';
 import { webAvailable, webLookup, searchWeb, webCopySource } from './personal/web-facts.mjs';
 import { apiCopyAvailable, apiCopyProof } from './personal/api-copy.mjs';
 import { candidate, confirmedSource } from './personal/selection.mjs';
@@ -164,7 +165,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: { ...release,
               ...(liveMode(env) ? { yahoo: { status: '実検索有効', live: true } } : {}),
               ...(rakutenLive(env) ? { rakuten: { status: '実検索有効', live: true } } : {}) },
-            apiCopy: apiCopyAvailable(env), webSearch: webAvailable(env), rakutenHandoff: owner===bridgeOwner && env.PERSONAL_FIXTURES==='false',
+            apiCopy: apiCopyAvailable(env), webSearch: webAvailable(env), publicData:publicDataAvailable(env), rakutenHandoff: owner===bridgeOwner && env.PERSONAL_FIXTURES==='false',
             // Only booleans: the owner can identify missing prerequisites without
             // opening Cloudflare or disclosing credential values/hashes. No calls.
             rakutenReadiness: {
@@ -183,13 +184,13 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             approvedMedium: yahooReferralSettings(env)
               ? env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL : null,
             version: env.WORKER_VERSION?.id ?? null,
-            sha: env.WORKER_VERSION?.tag ?? null, evidenceBuild: 'source-independent-evidence-v7', communicationBuild:'separate-communication-v2' });
+            sha: env.WORKER_VERSION?.tag ?? null, evidenceBuild: 'source-independent-evidence-v8', communicationBuild:'separate-communication-v2' });
         }
         if (url.pathname === '/api/personal-handoff' && request.method === 'POST') {
           if (Object.keys(body).length!==1 || owner!==bridgeOwner) return json({},400);
           const product=readHandoff(body.ticket,env,owner);
           if(!product)return json({message:'引継ぎの有効期限または商品先を確認できません。'},400);
-          const selection=webLookup(product,env,owner,Date.now(),true);
+          const selection=publicDataLookup(product,env,owner,Date.now(),true) ?? webLookup(product,env,owner,Date.now(),true);
           if(!selection)return json({message:'商品型番を確定できません。別の商品を選んでください。'},422);
           return json({...product,selection});
         }
@@ -202,18 +203,19 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           return json({reservation,details,usage,canSend:reservation==='idle'&&usage.state==='observed'&&usage.remaining>0});
         }
         if (url.pathname === '/api/personal-web-search' && request.method === 'POST') {
-          if (!webAvailable(env)) return json({state:'closed'},503);
+          const publicRoute=isPublicDataToken(body.lookup);
+          if (!(publicRoute?publicDataAvailable(env):webAvailable(env))) return json({state:'closed'},503);
           const usage = await personalUsage(env,usageFetch);
           if (usage.state !== 'observed' || usage.monthlyRequests >= usage.reportedLimit) return json({state:'closed',reason:'usage_unconfirmed',message:'予約台帳の無料枠を確認できません。'},503);
           const command = redisCommand(env.URENAVI_FREE_REDIS_URL,env.URENAVI_FREE_REDIS_TOKEN,redisFetch);
           // A previous result can be read without new provider traffic. The
           // provider usage observation is necessary only for a new operation.
           const usageCheck=async()=>webUsage(env,providerFetch);
-          const result=await searchWeb({body,env,owner,command,send:providerFetch,usageCheck});
+          const result=publicRoute?await searchPublicData({body,env,owner,command,send:providerFetch}):await searchWeb({body,env,owner,command,send:providerFetch,usageCheck});
           return json({...result,...(result.reason?{message:communicationMessage(result.reason)}:{})},result.state==='completed' ? 200 : result.state==='insufficient' ? 422 : 503);
         }
         if (url.pathname === '/api/personal-copy' && request.method === 'POST') {
-          const source = body.webProof ? webCopySource(body,env,owner) : body.selection ? confirmedSource(body,env,owner) : resolveCopySource(body, env, owner);
+          const source = body.webProof ? (isPublicDataToken(body.webProof)?publicDataCopySource(body,env,owner):webCopySource(body,env,owner)) : body.selection ? confirmedSource(body,env,owner) : resolveCopySource(body, env, owner);
           const output = copyResult(body, source);
           const reviewKey = output?.text ? createHash('sha256').update(JSON.stringify([
             owner, source.provider, source.origin, ...(source.grantHash ? [source.grantHash] : []), source.target, source.title, source.fact, ...(source.sources ?? []), body.channel, output.text
@@ -274,7 +276,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             if (!Array.isArray(data.products)) return json(data);
             if (provider === 'rakuten') return json({...data, products:data.products.map(p => {
               const proof=rakutenLinkProof(p,env,owner);
-              const selection = webLookup(p,env,owner);
+              const selection = publicDataLookup(p,env,owner) ?? webLookup(p,env,owner);
               return {...p,...(proof ? {rakutenLinkProof:proof} : {affiliateUrl:null}),...(selection ? {selection} : {})};
             })});
             const matchIndependent = independentMatcher(env,owner);
@@ -283,7 +285,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
               const {lookupJAN,lookupCondition,...publicProduct} = p;
               const independent = matchIndependent(p);
               const proof = independent ? null : apiCopyProof(publicProduct,env,owner);
-              const selection = (known.has(p.productUrl) ? {registered:true} : null) ?? independent ?? (proof ? {api:true,proof} : webLookup(p,env,owner) ?? candidate(publicProduct,env,owner));
+              const selection = (known.has(p.productUrl) ? {registered:true} : null) ?? independent ?? (proof ? {api:true,proof} : publicDataLookup(p,env,owner) ?? webLookup(p,env,owner) ?? candidate(publicProduct,env,owner));
               return selection ? {...publicProduct,selection} : publicProduct;
             })});
           }

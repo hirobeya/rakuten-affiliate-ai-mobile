@@ -6,7 +6,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "keep_vars": true,
-  "vars": { "PERSONAL_ORIGIN": "https://urenavi-personal.hirobeya.workers.dev", "PERSONAL_RAKUTEN_SEARCH_ENABLED": "true" },
+  "vars": { "PERSONAL_ORIGIN": "https://urenavi-personal.hirobeya.workers.dev", "PERSONAL_RAKUTEN_SEARCH_ENABLED": "true", "PERSONAL_WIKIDATA_ENABLED": "true" },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
@@ -19,3 +19,4 @@
   }],
   "version_metadata": { "binding": "WORKER_VERSION" }
 }
+

@@ -162,13 +162,13 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
     if (fixture !== false || input?.channel !== 'threads') return null;
     const {provider} = input;
     if (!['yahoo','rakuten'].includes(provider)) return null;
-    if (input.input === 'C' && provider === 'yahoo' && typeof input.target === 'string' && listing.test(input.target)) {
+    if (input.input === 'C' && typeof input.target === 'string' && (provider === 'yahoo' && listing.test(input.target) || provider === 'rakuten' && /^https:\/\/item\.rakuten\.co\.jp\/[\w-]+\/[\w.-]+\/$/.test(input.target) && typeof input.webProof === 'string')) {
       const clean = {input:'C',provider,target:input.target,channel:'threads'};
       if (input.webProof !== undefined) {
         // Signed, owner-bound independent factual proof only; no API originals,
         // affiliation URL, credentials, or cached publication text.
         if (input.match !== undefined || typeof input.webProof !== 'string' ||
-            input.webProof.length>8000 || !/^[\w-]+\.[a-f0-9]{64}$/.test(input.webProof)) return null;
+            input.webProof.length>8000 || !/^(?:wikidata-public-v1\.)?[\w-]+\.[a-f0-9]{64}$/.test(input.webProof)) return null;
         return {...clean,webProof:input.webProof};
       }
       if (input.match === undefined) return clean;
