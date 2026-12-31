@@ -108,7 +108,7 @@ export async function fixtureCatalog(provider, params) {
 
 // Shared adapter path. The production release is controlled by trusted server configuration.
 // The grant and command are supplied only by a trusted server-side caller, never HTTP input.
-export async function reservedCatalog(provider, params, env, grant, command, providerFetch, approved = release) {
+export async function reservedCatalog(provider, params, env, grant, command, providerFetch, approved = release, operationId = null) {
   if (!Object.hasOwn(release, provider) || approved[provider]?.live !== true || !grant || typeof command !== 'function') return { state: 'closed' };
   const query = (provider === 'rakuten' ? catalog.parseQuery : yahoo.parseYahooQuery)(params);
   if (!query || query.mode === 'rising') return { state: 'invalid' };
@@ -118,8 +118,8 @@ export async function reservedCatalog(provider, params, env, grant, command, pro
   const upstream = provider === 'rakuten' && ['popular', 'commission'].includes(query.mode) ? { ...query, mode: 'search' } : query;
   // Yahoo! item search v3 allows 30 requests per minute per app ID.
   const minimumIntervalSeconds = provider === 'yahoo' ? 2 : 1;
-  return withReservation({ ...grant, minimumIntervalSeconds,
-    operation: JSON.stringify([provider, upstream]), command, send: async () => {
+  return withReservation({ ...grant, minimumIntervalSeconds,...(operationId?{intentRetentionSeconds:86400}:{}),
+    operation: JSON.stringify(operationId?[provider,operationId]:[provider,upstream]), command, send: async () => {
     const data = provider === 'rakuten' ? await api.get(upstream) : await api.search(upstream);
     const products = data.products.filter(p => (!query.minPrice || p.price >= Number(query.minPrice)) &&
       (!query.maxPrice || p.price <= Number(query.maxPrice)));

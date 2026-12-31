@@ -1,7 +1,8 @@
 // Independent factual corroboration, not a catalogue-text generation prompt.
 import { createHmac, createHash, timingSafeEqual } from 'node:crypto';
 import { validGTIN } from './feed.mjs';
-import { withReservation } from './reservation.mjs';
+import { withReservation, reservationStatus } from './reservation.mjs';
+import {webQuotaUnit} from './communication.mjs';
 import rakuten from '../lib/rakuten.js';
 const listing = /^https:\/\/store\.shopping\.yahoo\.co\.jp\/[\w-]+\/[\w.-]+\.html$/u;
 const rakutenListing = /^https:\/\/item\.rakuten\.co\.jp\/[\w-]+\/[\w.-]+\/$/u;
@@ -664,7 +665,7 @@ function compactSources(sources){
 function restoreSources(sources){
   return (Array.isArray(sources)?sources:[]).map(s=>({...s,facts:new Map(s.facts)}));
 }
-export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now()}) {
+export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(),usageCheck}) {
   const {target,lookup,recoverOnly=false}=body;
   const p=open(env,lookup,owner,target,'lookup',now);
   if (!p || typeof recoverOnly!=='boolean' || Object.keys(body).some(k=>!['target','lookup','recoverOnly'].includes(k))) return {state:'closed'};
@@ -672,7 +673,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
   const start=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),1)/1000;
   const end=Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,1)/1000;
   const operation=JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10),...(p.category?['official-detail-v3',p.category]:[])]);
-  const grant={unit:'tavily-free:'+createHash('sha256').update(env.PERSONAL_TAVILY_KEY).digest('hex'),start,end,remaining:1000,command,now,recover:true,recoverOnly};
+  const grant={unit:webQuotaUnit(env),start,end,remaining:1000,command,now,recover:true,recoverOnly};
   // Keep already approved results from the previous query contract; the new
   // query is only for a previously insufficient result or a new selection.
   const officialOperation=JSON.stringify([owner,p.model,p.gtin,date.toISOString().slice(0,10),'official-only-v1',p.category]);
@@ -691,22 +692,46 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
     }
     if(previous.state==='completed'&&acceptableWebResult(previous.result?.match))return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...previous.result.match})};
   }
-  const runSearch=(operation,officialOnly=false)=>withReservation({...grant,operation,
+  // Read-only recovery never initiates provider traffic. A new operation
+  // must pass the observed free plan and reserve before sending.
+  let budget;
+  const reserveWeb=async(opts,cost)=>{
+    if(!usageCheck)return withReservation(opts);
+    const cached=await withReservation({...opts,recoverOnly:true});
+    if(cached.state==='completed'||opts.recoverOnly||cached.reason==='reservation_unknown')return cached;
+    // An existing unresolved operation is never cleared using aggregate usage.
+    const state=await reservationStatus(grant.unit,command);
+    if(state!=='idle')return {state:'closed',reason:state==='unresolved'?'pending_unresolved':'reservation_unknown'};
+    if(!budget)budget=await usageCheck();
+    if(budget.state!=='observed')return {state:'closed',reason:budget.state==='rate_limit'?'rate_limit':budget.state==='plan_unconfirmed'?'plan_unconfirmed':'usage_unconfirmed'};
+    if(budget.remaining<cost)return {state:'closed',reason:'quota_limit'};
+    const result=await withReservation(opts);
+    if(result.state==='completed'&&!result.recovered)budget={...budget,remaining:budget.remaining-cost};
+    return result;
+  };
+  const credits=(data,max)=>{
+    const n=data?.usage?.credits;
+    if(Number.isSafeInteger(n)&&n>=0&&n<=max)return n;
+    if(usageCheck)throw new Error('TAVILY_USAGE_UNKNOWN');
+    return null;
+  };
+  const runSearch=(operation,officialOnly=false)=>reserveWeb({...grant,operation,
     send:async()=>{
       const response=await send('https://api.tavily.com/search',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(18000),
         headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
-        body:JSON.stringify({query:(p.model?[p.model]:[p.gtin]).filter(Boolean).map(x=>'"'+x+'"').join(' ')+(p.maker?' '+p.maker:'')+(officialOnly?'':p.category?' '+p.category+' 公式 商品仕様':' 商品 仕様 メーカー'),search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'markdown',...(officialOnly?{include_domains:makers.filter(m=>!p.maker||m.brand===p.maker).map(m=>m.domain)}:p.category?{exclude_domains:['rakuten.co.jp','rakuten.ne.jp','yahoo.co.jp','amazon.co.jp','amazon.com','mercari.com','youtube.com','x.com','facebook.com']}:{})})});
-      if (!response.ok) throw new Error('search unavailable');
+        body:JSON.stringify({query:(p.model?[p.model]:[p.gtin]).filter(Boolean).map(x=>'"'+x+'"').join(' ')+(p.maker?' '+p.maker:'')+(officialOnly?'':p.category?' '+p.category+' 公式 商品仕様':' 商品 仕様 メーカー'),search_depth:'basic',auto_parameters:false,max_results:10,include_answer:false,include_raw_content:'markdown',include_usage:true,...(officialOnly?{include_domains:makers.filter(m=>!p.maker||m.brand===p.maker).map(m=>m.domain)}:p.category?{exclude_domains:['rakuten.co.jp','rakuten.ne.jp','yahoo.co.jp','amazon.co.jp','amazon.com','mercari.com','youtube.com','x.com','facebook.com']}:{})})});
+      if (!response.ok) throw new Error('TAVILY_HTTP_'+response.status);
       const data=await response.json();
+      const consumed=credits(data,1);
       if (!Array.isArray(data.results)) throw new Error('unknown result');
       const diagnostics={};
       const match=corroborate(data.results,p,diagnostics);
       const candidate=!match&&!diagnostics.conflict&&!diagnostics.factDomains?chooseOfficialCandidate(data.results,p,target):null;
       const observed=!officialOnly&&!match&&!diagnostics.conflict?collectSources(data.results,p):[];
       const pair=!officialOnly&&!match&&!diagnostics.conflict?independentDetailPair(data.results,p,new Set(observed.map(s=>s.url))):null;
-      return {match,diagnostics:{...diagnostics,route:officialOnly?'official-only':'general',officialCandidates:data.results.filter(r=>isOfficialCandidate(r,p)).length},candidate,
+      return {match,...(consumed!==null?{credits:consumed}:{}),diagnostics:{...diagnostics,route:officialOnly?'official-only':'general',officialCandidates:data.results.filter(r=>isOfficialCandidate(r,p)).length},candidate,
         ...(pair?{pair,priorSources:compactSources(observed)}:{})};
-    }});
+    }},1);
   // Read only the settled general lookup first. A previously failed search
   // is never replayed. An explicitly selected product may enter one distinct
   // official-domain-only discovery, which also has its own durable receipt.
@@ -736,36 +761,39 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
       !acceptableWebResult(result.result?.match)&&!result.result?.candidate&&!result.result?.pair&&(p.maker||!result.result?.diagnostics?.eligibleDomains)&&!result.result?.diagnostics?.conflict&&!result.result?.diagnostics?.factDomains){
     const independent=await runSearch(operation);
     if(independent.state==='completed')result={...independent,result:{...independent.result,diagnostics:{...independent.result.diagnostics,route:'general-after-official'}}};
-    else if(!recoverOnly)return {state:independent.state};
+    else if(!recoverOnly)return {state:independent.state,...(independent.reason?{reason:independent.reason}:{})};
   }
-  if (result.state!=='completed') return {state:result.state};
+  if (result.state!=='completed') return {state:result.state,...(result.reason?{reason:result.reason}:{})};
   let {match,diagnostics,candidate}=result.result??{};
   // A successful search with no usable facts is not retried. A separate,
   // quota-reserved detail extraction is allowed only for one exact official URL.
-  const readDetail=async(candidate,diagnostics)=>withReservation({...grant,operation:JSON.stringify([owner,p.model,p.gtin,candidate.url,date.toISOString().slice(0,10),'official-extract-v1']),
+  const readDetail=async(candidate,diagnostics)=>reserveWeb({...grant,operation:JSON.stringify([owner,p.model,p.gtin,candidate.url,date.toISOString().slice(0,10),'official-extract-v1']),
       send:async()=>{
         const response=await send('https://api.tavily.com/extract',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(32000),
           headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
-          body:JSON.stringify({urls:[candidate.url],extract_depth:'advanced',format:'markdown',timeout:25})});
-        if(!response.ok)throw new Error('extract unavailable');
+          body:JSON.stringify({urls:[candidate.url],extract_depth:'advanced',format:'markdown',timeout:25,include_usage:true})});
+        if(!response.ok)throw new Error('TAVILY_HTTP_'+response.status);
         const data=await response.json();
         if(!Array.isArray(data.results)||!Array.isArray(data.failed_results))throw new Error('unknown extract result');
+        const consumed=credits(data,2);
+        if(data.failed_results.length===1&&data.results.length===0&&data.failed_results[0]?.url===candidate.url&&consumed!==null)
+          return {match:null,credits:consumed,diagnostics:{...diagnostics,detail:{results:0,matchedFacts:0,failedURLs:1}}};
         if(data.failed_results.length||data.results.length!==1||data.results[0].url!==candidate.url||typeof data.results[0].raw_content!=='string')throw new Error('extract identity or result unknown');
         const detailDiagnostics={};
         // Only bounded product sections can contribute after extraction.
         const row={...candidate,raw_content:data.results[0].raw_content};
         const shape=rawShape(row.raw_content,p);
         const extracted=corroborate([row],p,detailDiagnostics,true);
-        return {match:extracted,diagnostics:{...diagnostics,detail:{...detailDiagnostics,shape,depth:'advanced'}}};
-      }});
+        return {match:extracted,...(consumed!==null?{credits:consumed}:{}),diagnostics:{...diagnostics,detail:{...detailDiagnostics,shape,depth:'advanced'}}};
+      }},2);
   if(!acceptableWebResult(match)&&candidate&&isOfficialCandidate(candidate,p)&&!diagnostics?.conflict&&!diagnostics?.factDomains){
     const detail=await readDetail(candidate,diagnostics);
-    if(detail.state!=='completed')return {state:detail.state};
+    if(detail.state!=='completed')return {state:detail.state,...(detail.reason?{reason:detail.reason}:{})};
     match=detail.result?.match;diagnostics=detail.result?.diagnostics;
     if(!acceptableWebResult(match)&&detail.recovered&&p.category&&p.model&&!diagnostics?.conflict&&diagnostics?.route==='general'){
       const official=await runSearch(officialOperation,true);
       if(official.state!=='completed'){
-        if(!recoverOnly)return {state:official.state};
+        if(!recoverOnly)return {state:official.state,...(official.reason?{reason:official.reason}:{})};
       }else{
         ({match,diagnostics,candidate}=official.result??{});
         if(!acceptableWebResult(match)&&candidate&&isOfficialCandidate(candidate,p)&&!diagnostics?.conflict&&!diagnostics?.factDomains){
@@ -791,7 +819,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
       match=result.result?.match;
       diagnostics={...result.result?.diagnostics,route:'general-after-official',officialDetail:diagnostics.detail};
       candidate=null; // never re-extract the official URL
-    }else if(!recoverOnly)return {state:independent.state};
+    }else if(!recoverOnly)return {state:independent.state,...(independent.reason?{reason:independent.reason}:{})};
   }
   // A settled general discovery may have exact product headings but lack
   // the actual specifications. Read two independent detail URLs together,
@@ -800,17 +828,26 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
   if(!acceptableWebResult(match)&&!diagnostics?.conflict&&!candidate&&Array.isArray(pair)&&pair.length===2&&
     independentDetailPair(pair,p,new Set((result.result.priorSources??[]).map(s=>s.url)))?.length===2){
     const urls=pair.map(x=>x.url);
-    const detail=await withReservation({...grant,
+    const detail=await reserveWeb({...grant,
       operation:JSON.stringify([owner,p.model,p.gtin,urls,date.toISOString().slice(0,10),'independent-detail-v1']),
       send:async()=>{
         const response=await send('https://api.tavily.com/extract',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(32000),
           headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
-          body:JSON.stringify({urls,extract_depth:'advanced',format:'markdown',timeout:25})});
-        if(!response.ok)throw new Error('extract unavailable');
+          body:JSON.stringify({urls,extract_depth:'advanced',format:'markdown',timeout:25,include_usage:true})});
+        if(!response.ok)throw new Error('TAVILY_HTTP_'+response.status);
         const data=await response.json();
-        if(!Array.isArray(data.results)||!Array.isArray(data.failed_results)||data.failed_results.length||
-          data.results.length!==2||new Set(data.results.map(x=>x.url)).size!==2||
-          data.results.some(x=>!urls.includes(x.url)||typeof x.raw_content!=='string'))throw new Error('unknown extract result');
+        const consumed=credits(data,2);
+        if(!Array.isArray(data.results)||!Array.isArray(data.failed_results)||
+          data.results.some(x=>!urls.includes(x.url)||typeof x.raw_content!=='string')||
+          data.failed_results.some(x=>!urls.includes(x.url))||
+          data.results.length+data.failed_results.length!==2||
+          new Set([...data.results,...data.failed_results].map(x=>x.url)).size!==2)throw new Error('unknown extract result');
+        // A complete provider receipt with explicit credits is a settled
+        // product failure, not a transport failure; never re-extract it.
+        if(data.failed_results.length){
+          if(consumed===null)throw new Error('TAVILY_USAGE_UNKNOWN');
+          return {match:null,credits:consumed,diagnostics:{...diagnostics,independentDetail:{results:data.results.length,failedURLs:data.failed_results.length,matchedFacts:0}}};
+        }
         const rows=pair.map(x=>({...x,raw_content:data.results.find(y=>y.url===x.url).raw_content}));
         const observed=restoreSources(result.result.priorSources);
         for(const source of collectSources(rows,p)){
@@ -818,9 +855,9 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
           if(i<0)observed.push(source);else observed[i]=mergeSourceFacts(observed[i],source);
         }
         const d={};const match=corroborateSources(observed,p,d,rows.length);
-        return {match,diagnostics:{...diagnostics,independentDetail:{...d,shapes:rows.map(row=>rawShape(row.raw_content,p))}}};
-      }});
-    if(detail.state!=='completed')return {state:detail.state};
+        return {match,...(consumed!==null?{credits:consumed}:{}),diagnostics:{...diagnostics,independentDetail:{...d,shapes:rows.map(row=>rawShape(row.raw_content,p))}}};
+      }},2);
+    if(detail.state!=='completed')return {state:detail.state,...(detail.reason?{reason:detail.reason}:{})};
     match=detail.result?.match;diagnostics=detail.result?.diagnostics;
   }
   if (!acceptableWebResult(match)) return {state:'insufficient',diagnostics:{...diagnostics,route:diagnostics?.route??'general',officialAvailable:Boolean(p.category&&p.model&&(p.maker||!diagnostics?.eligibleDomains)&&!diagnostics?.conflict&&!diagnostics?.factDomains&&diagnostics?.route==='general')}};

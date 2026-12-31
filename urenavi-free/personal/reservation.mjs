@@ -6,7 +6,8 @@ if current < tonumber(ARGV[1]) or current >= tonumber(ARGV[2]) then return 'wind
 local previous = redis.call('GET', KEYS[2])
 if ARGV[6] == '1' and previous and string.sub(previous,1,7) == 'result:' then return previous end
 if ARGV[7] == '1' then return 'stopped' end
-if redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then return 'stopped' end
+if redis.call('EXISTS', KEYS[1]) > 0 then return 'pending' end
+if redis.call('EXISTS', KEYS[2]) > 0 then return 'duplicate' end
 if tonumber(ARGV[5]) > 0 and redis.call('EXISTS', KEYS[4]) > 0 then return 'paced' end
 if tonumber(redis.call('GET', KEYS[3]) or '0') >= tonumber(ARGV[3]) then return 'limit' end
 redis.call('INCR', KEYS[3])
@@ -25,6 +26,17 @@ redis.call('DEL', KEYS[1])
 return 1
 `;
 
+// Read-only diagnosis: never disclose the nonce or erase an unresolved intent.
+const inspect = `
+if redis.call('EXISTS', KEYS[1]) > 0 then return 'pending' end
+return 'idle'
+`;
+export async function reservationStatus(unit,command) {
+  try {
+    const result=await command(inspect,['urenavi:personal:v1:'+hash(unit)+':pending'],[]);
+    return result==='pending'?'unresolved':result==='idle'?'idle':'unconfirmed';
+  } catch {return 'unconfirmed';}
+}
 const hash = value => createHash('sha256').update(value).digest('hex');
 
 export function redisCommand(rawUrl, token, send = fetch) {
@@ -52,9 +64,9 @@ export function activeGrant({ unit, start, end, remaining } = {}, now = Date.now
 }
 
 // Each grant is scoped to the measured quota unit and remaining allowance for the current window.
-export async function withReservation({ unit, start, end, remaining, operation, command, send, minimumIntervalSeconds = 0, recover = false, recoverOnly = false, now = Date.now() }) {
+export async function withReservation({ unit, start, end, remaining, operation, command, send, minimumIntervalSeconds = 0, recover = false, recoverOnly = false, now = Date.now(), intentRetentionSeconds = 0 }) {
   if (!activeGrant({ unit, start, end, remaining }, now) || typeof operation !== 'string' || !operation) {
-    return { state: 'closed' };
+    return { state: 'closed', reason:'grant_invalid' };
   }
   const scope = 'urenavi:personal:v1:' + hash(unit);
   const pending = scope + ':pending';
@@ -62,22 +74,27 @@ export async function withReservation({ unit, start, end, remaining, operation, 
   const count = scope + ':window:' + start;
   const pacing = scope + ':pace';
   const nonce = crypto.randomUUID();
+  const receiptExpiry=Math.max(end,Math.floor(now/1000)+intentRetentionSeconds);
   try {
     const reserved = await command(reserve, [pending, intent, count, pacing], [start, end, remaining, nonce, minimumIntervalSeconds,...(recover||recoverOnly?[recover?'1':'0',recoverOnly?'1':'0']:[])]);
     if (recover && typeof reserved==='string' && reserved.startsWith('result:')) {
       return {state:'completed',result:JSON.parse(reserved.slice(7)),recovered:true};
     }
-    if (reserved !== 'send' || recoverOnly) return { state: 'closed' };
+    if (reserved !== 'send' || recoverOnly) return { state: 'closed', reason:recoverOnly?'receipt_only':({
+      pending:'pending_unresolved',duplicate:'duplicate_operation',paced:'interval',limit:'quota_limit',window:'grant_window',stopped:'reservation_blocked'
+    })[reserved]??'reservation_unknown' };
   } catch {
-    return { state: 'closed' };
+    return { state: 'closed', reason:'reservation_unknown' };
   }
   try {
     const result = await send();
-    if (await command(settle, [pending, intent, pacing], [nonce, end, minimumIntervalSeconds,...(recover?['result:'+JSON.stringify(result)]:[])]) !== 1) return { state: 'unconfirmed' };
+    try {
+      if (await command(settle, [pending, intent, pacing], [nonce, receiptExpiry, minimumIntervalSeconds,...(recover?['result:'+JSON.stringify(result)]:[])]) !== 1) return { state: 'unconfirmed', reason:'save_unconfirmed' };
+    } catch {return {state:'unconfirmed',reason:'save_unconfirmed'};}
     return { state: 'completed', result };
-  } catch {
+  } catch (error) {
     // The durable pending state blocks the whole quota unit on a timeout, 429 or unknown result.
-    return { state: 'unconfirmed' };
+    return { state: 'unconfirmed', reason:error?.message==='rate-limited'||/^(?:YAHOO_HTTP_429|provider 429|TAVILY_HTTP_429)$/.test(error?.message??'')?'rate_limit':error?.message==='TAVILY_USAGE_UNKNOWN'?'provider_usage_unknown':'provider_result_unknown' };
   }
 }
 

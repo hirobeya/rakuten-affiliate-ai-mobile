@@ -8,7 +8,8 @@ import { authenticate, githubConfigured, githubLogin } from './personal/auth.mjs
 import { fixtureCatalog, release, reservedCatalog, resolveCopySource } from './personal/providers.mjs';
 import { copyResult } from './personal/copy.mjs';
 import { threadsPlan } from './personal/threads-plan.mjs';
-import { activeGrant, redisCommand, withReservation } from './personal/reservation.mjs';
+import { activeGrant, redisCommand, withReservation, reservationStatus } from './personal/reservation.mjs';
+import {webUsage,webQuotaUnit,communicationMessage} from './personal/communication.mjs';
 import { ledger, officialLink, yahooReferralSettings } from './personal/ledger.mjs';
 import rakuten from './lib/rakuten.js';
 import { rakutenLinkProof } from './personal/rakuten-link.mjs';
@@ -182,7 +183,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             approvedMedium: yahooReferralSettings(env)
               ? env.PERSONAL_YAHOO_VALUECOMMERCE_CHANNEL : null,
             version: env.WORKER_VERSION?.id ?? null,
-            sha: env.WORKER_VERSION?.tag ?? null, evidenceBuild: 'universal-structured-evidence-v6' });
+            sha: env.WORKER_VERSION?.tag ?? null, evidenceBuild: 'universal-structured-evidence-v6', communicationBuild:'separate-communication-v1' });
         }
         if (url.pathname === '/api/personal-handoff' && request.method === 'POST') {
           if (Object.keys(body).length!==1 || owner!==bridgeOwner) return json({},400);
@@ -192,13 +193,23 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           if(!selection)return json({message:'商品型番を確定できません。別の商品を選んでください。'},422);
           return json({...product,selection});
         }
+        if (url.pathname === '/api/personal-communication-status' && request.method === 'GET') {
+          if(!webAvailable(env))return json({state:'closed',reason:'configuration_required'},503);
+          const command=redisCommand(env.URENAVI_FREE_REDIS_URL,env.URENAVI_FREE_REDIS_TOKEN,redisFetch);
+          const reservation=await reservationStatus(webQuotaUnit(env),command);
+          const usage=await webUsage(env,providerFetch);
+          return json({reservation,usage,canSend:reservation==='idle'&&usage.state==='observed'&&usage.remaining>0});
+        }
         if (url.pathname === '/api/personal-web-search' && request.method === 'POST') {
           if (!webAvailable(env)) return json({state:'closed'},503);
           const usage = await personalUsage(env,usageFetch);
-          if (usage.state !== 'observed' || usage.monthlyRequests >= usage.reportedLimit) return json({state:'closed'},503);
+          if (usage.state !== 'observed' || usage.monthlyRequests >= usage.reportedLimit) return json({state:'closed',reason:'usage_unconfirmed',message:'予約台帳の無料枠を確認できません。'},503);
           const command = redisCommand(env.URENAVI_FREE_REDIS_URL,env.URENAVI_FREE_REDIS_TOKEN,redisFetch);
-          const result=await searchWeb({body,env,owner,command,send:providerFetch});
-          return json(result,result.state==='completed' ? 200 : result.state==='insufficient' ? 422 : 503);
+          // A previous result can be read without new provider traffic. The
+          // provider usage observation is necessary only for a new operation.
+          const usageCheck=async()=>webUsage(env,providerFetch);
+          const result=await searchWeb({body,env,owner,command,send:providerFetch,usageCheck});
+          return json({...result,...(result.reason?{message:communicationMessage(result.reason)}:{})},result.state==='completed' ? 200 : result.state==='insufficient' ? 422 : 503);
         }
         if (url.pathname === '/api/personal-copy' && request.method === 'POST') {
           const source = body.webProof ? webCopySource(body,env,owner) : body.selection ? confirmedSource(body,env,owner) : resolveCopySource(body, env, owner);
@@ -229,6 +240,9 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const fixture = env.PERSONAL_FIXTURES === 'true';
           const params = Object.fromEntries(url.searchParams);
           if (Object.keys(params).length !== url.searchParams.size) return json({}, 400);
+          const operationId=params.operationId??null;
+          if(operationId!==null&&!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId))return json({},400);
+          delete params.operationId;
           const hasRedis = Boolean(env.URENAVI_FREE_REDIS_URL && env.URENAVI_FREE_REDIS_TOKEN);
           if (params.mode === 'capabilities') return json({
             rakuten: fixture || Boolean(hasRedis && approvedGrant('rakuten', env)),
@@ -253,7 +267,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const command = redisCommand(env.URENAVI_FREE_REDIS_URL, env.URENAVI_FREE_REDIS_TOKEN, redisFetch);
           const policy = (provider === 'yahoo' && liveMode(env)) || (provider === 'rakuten' && rakutenLive(env))
             ? { [provider]: { live: true } } : catalogPolicy;
-          const result = await reservedCatalog(provider, params, env, grant, command, providerFetch, policy);
+          const result = await reservedCatalog(provider, params, env, grant, command, providerFetch, policy, operationId);
           if (result.state === 'completed') {
             const data = result.result;
             if (!Array.isArray(data.products)) return json(data);
@@ -273,9 +287,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             })});
           }
           if (result.state === 'invalid') return json({ message: '検索条件を確認してください。' }, 400);
-          return json({ message: result.state === 'unconfirmed'
-            ? '通信結果を確認できないため停止しました。自動再送は行いません。'
-            : '通信を予約できませんでした。' }, 503);
+          return json({reason:result.reason,message:communicationMessage(result.reason)},503);
         }
         if (!['GET', 'HEAD'].includes(request.method) ||
             !['/', '/index.html', '/style.css', '/app.js', '/personal.js', '/personal-state.mjs', '/personal.css'].includes(url.pathname)) return json({}, 404);

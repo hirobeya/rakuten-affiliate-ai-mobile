@@ -206,10 +206,10 @@ test('Rakuten combined copying requires an approved text, link and unexpired API
 
 test('personal Rakuten search keeps the original form and hands off once without sending a product API request',async()=>{
   const helper=app.slice(app.indexOf('let rakutenHandoff='),app.indexOf('let personalCandidates'));
-  const load=app.slice(app.indexOf('async function load('),app.indexOf("  currentRequest?.abort();",app.indexOf('async function load(')))+'\n}';
+  const load=app.slice(app.indexOf('async function load('),app.indexOf("  // A deliberate fresh search",app.indexOf('async function load(')))+'\n}';
   let paths=[],calls=0;
   const fields={disabled:false},today={disabled:false};
-  const ctx={available:{rakuten:false,yahoo:true},find:id=>id==='personal-provider'?{value:'rakuten'}:fields,status:{},todayButton:today,document:{createElement:()=>({click(){assert.equal(this.referrerPolicy,'origin');paths.push(this.href);},remove(){}}),body:{append(){}}},fetch:()=>{calls++;}};
+  const ctx={personalMode:'false',personalSearchBusy:false,available:{rakuten:false,yahoo:true},find:id=>id==='personal-provider'?{value:'rakuten'}:fields,status:{},todayButton:today,document:{createElement:()=>({click(){assert.equal(this.referrerPolicy,'origin');paths.push(this.href);},remove(){}}),body:{append(){}}},fetch:()=>{calls++;}};
   vm.createContext(ctx);vm.runInContext(helper+load,ctx);
   vm.runInContext('rakutenHandoff=true',ctx);
   const payload={keyword:'デスクライト',mode:'popular',minPrice:'2000',maxPrice:'8000'};

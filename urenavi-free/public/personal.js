@@ -397,8 +397,15 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   }
   async function generateCardInternal(verified = false) {
     generationOutcome='stopped';
-    resetCard();
     const target = productUrl.value;
+    if(approvedText?.value&&editorialTarget===target&&approvedText.input){
+      try{if(JSON.parse(approvedText.input).channel===channel.value){
+        syncTransfer();syncCombined();
+        generationOutcome=approvedText.plan?.posts?.length===3?'completed':'partial';
+        return generationOutcome==='completed';
+      }}catch{}
+    }
+    resetCard();
     candidatePanel.hidden = true;
     localFacts.hidden = info.fixture || selectedSource !== 'yahoo' || channel.value === 'room' ||
       !productUrl.readOnly || library.has(target) || selection?.independent || selection?.api || selection?.web || !target.startsWith('https://store.shopping.yahoo.co.jp/');
@@ -429,7 +436,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         if (!active.proof) {
           generationOutcome=found.state==='insufficient'?'insufficient':'stopped';
           active.officialContinuation=Boolean(found.state==='insufficient' && found.diagnostics?.route==='general' && found.diagnostics?.officialAvailable===true && !found.diagnostics?.conflict && !found.diagnostics?.factDomains && !active.officialContinuationUsed);
-          note.textContent=found.state==='insufficient'?'商品仕様の根拠を確認できませんでした。'+(found.diagnostics ? '（検索結果：'+(found.diagnostics.results??0)+'件、商品一致：'+(found.diagnostics.eligibleDomains??0)+'サイト、仕様確認：'+(found.diagnostics.factDomains??0)+'サイト、一致：'+(found.diagnostics.matchedFacts??0)+'項目、公式候補：'+(found.diagnostics.officialCandidates??0)+'件。'+(found.diagnostics.detail?.shape?'詳細抽出：表形式 '+found.diagnostics.detail.shape.pipeRows+'行、HTML表 '+found.diagnostics.detail.shape.htmlTables+'件、型番 '+(found.diagnostics.detail.shape.modelPresent?'検出':'未検出')+'、一致 '+(found.diagnostics.detail.matchedFacts??0)+'項目。':'')+(found.diagnostics.independentDetail?'独立情報源の詳細確認：'+(found.diagnostics.independentDetail.results??0)+'件、一致 '+(found.diagnostics.independentDetail.matchedFacts??0)+'項目。':'')+(found.diagnostics.route==='official-only'?'公式情報限定検索済み':found.diagnostics.route==='general-after-official'?'公式・一般情報確認済み':found.diagnostics.officialAvailable?'公式情報確認準備済み':'公式情報の追加経路なし')+'）' : ''):'無料枠または仕様検索結果を確認できないため停止しました。';
+          note.textContent=found.state==='insufficient'?'商品仕様の根拠を確認できませんでした。'+(found.diagnostics ? '（検索結果：'+(found.diagnostics.results??0)+'件、商品一致：'+(found.diagnostics.eligibleDomains??0)+'サイト、仕様確認：'+(found.diagnostics.factDomains??0)+'サイト、一致：'+(found.diagnostics.matchedFacts??0)+'項目、公式候補：'+(found.diagnostics.officialCandidates??0)+'件。'+(found.diagnostics.detail?.shape?'詳細抽出：表形式 '+found.diagnostics.detail.shape.pipeRows+'行、HTML表 '+found.diagnostics.detail.shape.htmlTables+'件、型番 '+(found.diagnostics.detail.shape.modelPresent?'検出':'未検出')+'、一致 '+(found.diagnostics.detail.matchedFacts??0)+'項目。':'')+(found.diagnostics.independentDetail?'独立情報源の詳細確認：'+(found.diagnostics.independentDetail.results??0)+'件、一致 '+(found.diagnostics.independentDetail.matchedFacts??0)+'項目。':'')+(found.diagnostics.route==='official-only'?'公式情報限定検索済み':found.diagnostics.route==='general-after-official'?'公式・一般情報確認済み':found.diagnostics.officialAvailable?'公式情報確認準備済み':'公式情報の追加経路なし')+'）' : ''):(found.message||'通信結果を確認できないため停止しました。');
           localFacts.hidden=selectedSource!=='yahoo';
           return;
         }

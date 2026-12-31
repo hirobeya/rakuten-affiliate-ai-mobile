@@ -323,7 +323,7 @@ test('official detail extraction is a separate reserved operation and does not r
       assert.ok(JSON.parse(init.body).exclude_domains.includes('rakuten.co.jp'));
       return Response.json({results:[official]});
     }
-    assert.deepEqual(JSON.parse(init.body),{urls:[official.url],extract_depth:'advanced',format:'markdown',timeout:25});
+    assert.deepEqual(JSON.parse(init.body),{urls:[official.url],extract_depth:'advanced',format:'markdown',timeout:25,include_usage:true});
     return Response.json({results:[{url:official.url,raw_content:raw}],failed_results:[]});
   };
   const params={body:{target,lookup:lookup.lookup},env,owner:'owner',command,send};

@@ -13,6 +13,7 @@ const codePattern = /^(?:[\w-]{1,64}:[\w-]{1,80}|yahoo\/[\w-]{1,160})$/;
 const formatter = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', timeZone: 'Asia/Tokyo' });
 const yen = value => value.toLocaleString('ja-JP') + '円';
 let currentRequest;
+let personalSearchBusy=false;
 let rakutenHandoff=false;
 let leavingForRakuten=false;
 function selectedProvider(){return find('personal-provider')?.value || null;}
@@ -291,6 +292,7 @@ find('compare').addEventListener('click', () => {
 
 async function load(query, title, provider = null, auto = false) {
   if(leavingForRakuten)return false;
+  if(personalMode==='false'&&personalSearchBusy)return false;
   if(useRakutenHandoff(query,provider)){
     leavingForRakuten=true;
     status.textContent='楽天市場の商品検索へ接続しています。';
@@ -302,6 +304,10 @@ async function load(query, title, provider = null, auto = false) {
     document.body.append(link);link.click();link.remove();
     return false;
   }
+  // A deliberate fresh search is allowed only after the previous one has
+  // settled. Never abort an in-flight personal provider request on a tap.
+  if(personalMode==='false')personalSearchBusy=true;
+  try {
   currentRequest?.abort();
   personalCandidates=[];
   const request = new AbortController();
@@ -334,7 +340,7 @@ async function load(query, title, provider = null, auto = false) {
     if (request.signal.aborted) return;
     const sourceQuery = { ...query, mode: source === 'yahoo' && query.mode === 'commission' ? 'rate' : query.mode };
     try {
-    const response = await fetch((source === 'yahoo' ? '/api/yahoo?' : '/api/catalog?') + new URLSearchParams(sourceQuery), { signal: request.signal });
+    const response = await fetch((source === 'yahoo' ? '/api/yahoo?' : '/api/catalog?') + new URLSearchParams({...sourceQuery,...(personalMode==='false'?{operationId:crypto.randomUUID()}: {})}), { signal: request.signal, cache:'no-store' });
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || '商品情報を読み込めませんでした。');
     if (request.signal.aborted) return;
@@ -386,6 +392,7 @@ async function load(query, title, provider = null, auto = false) {
     status.textContent = summaries.join(' ／ ') + (source !== providers.at(-1) ? ' ／ 次の検索先を取得中…' : '');
   }
   return !request.signal.aborted && !failed;
+  } finally {if(personalMode==='false')personalSearchBusy=false;}
 }
 
 function search(mode) {
