@@ -94,6 +94,10 @@ const generic = [
   {key:'brightness',re:/明るさを(?:[1-9]\d?段階で)?調整(?:できる|できます)|(?:無段階調光|調光・調色機能付き|調光機能付き)/g,format:m=>m[0].startsWith('明るさを')?m[0].replace(/できます$/,'できる'):'明るさを調整できる',type:'brightness'},
   {key:'lightColor',re:/調光・調色機能付き|調色機能付き|光の色を調整(?:できる|できます)/g,format:()=>'光の色を調整できる',type:'brightness'},
   {key:'lightMemory',re:/明るさのメモリー機能付き|明るさを記憶する機能/g,format:()=>'明るさの記憶機能付き',type:'brightness'},
+  {key:'dimensions',re:/(?!) /g,type:'dimensions'},
+  {key:'material',re:/(?!) /g,type:'material'},
+  {key:'power',re:/(?!) /g,type:'power'},
+  {key:'count',re:/(?!) /g,type:'count'},
   {key:'adjust',re:/(高さ|角度)(?:を)?調整(?:できる|できます)/g,format:m=>m[1]+'を調整できる',type:'adjust'}
 ];
 function factsFrom(r,identity) {
@@ -249,11 +253,135 @@ function officialTableLines(raw) {
   }
   return lines.join('\n\n');
 }
+// The same labelled specification table contract applies to every product
+// and domain. Unknown sources never acquire manufacturer authority; matching
+// canonical fields still need two different domains and exact identity.
+function structuredFields(label,value){
+  const l=norm(label).replace(/\s+/g,'').replace(/[：:]$/,'');
+  const v=norm(value).replace(/\s+/g,' ').trim();
+  if(!v||v.length>120||/非対応|不可|別売|場合|目安|以上|以下|未満|最大|最小|選択|色によ|サイズによ|機種によ/u.test(v))return null;
+  const unit=l.match(/\((mL|ml|L|g|kg|mm|cm|W)\)$/i)?.[1]??'';
+  const key=l.replace(/\((?:約)?(?:mL|ml|L|g|kg|mm|cm|W)\)$/i,'');
+  const n=v.match(/^(約)?\s*([0-9]{1,6}(?:\.\d{1,3})?)\s*(mL|ml|L|g|kg|W)?$/i);
+  if(n&&Number(n[2])>0){
+    const u=(n[3]??unit).toLowerCase(),x=Number(n[2]);
+    if(/^(?:実容量|容量|内容量)$/.test(key)&&['ml','l'].includes(u))return ['capacity','容量'+(n[1]?'約':'')+String(x*(u==='l'?1000:1))+'mL'];
+    if(/^(?:本体重量|本体質量|製品重量|製品質量)$/.test(key)&&['g','kg'].includes(u))return ['mass','本体重量'+(n[1]?'約':'')+String(x*(u==='kg'?1000:1))+'g'];
+    if(/^(?:定格消費電力|消費電力)$/.test(key)&&u==='w')return ['power','消費電力'+(n[1]?'約':'')+x+'W'];
+  }
+  if(/^(?:本体寸法|製品寸法|外形寸法|外寸)(?:\(幅[×xX]奥行[×xX]高さ\))?$/.test(key)){
+    const d=v.match(/^(約)?\s*(\d+(?:\.\d+)?)\s*[×xX]\s*(\d+(?:\.\d+)?)\s*[×xX]\s*(\d+(?:\.\d+)?)\s*(mm|cm)?$/i);
+    const u=(d?.[5]??unit).toLowerCase();
+    if(d&&['mm','cm'].includes(u)&&d.slice(2,5).every(x=>Number(x)>0&&Number(x)<=10000))return ['dimensions','本体外寸'+(d[1]?'約':'')+d.slice(2,5).map(x=>Number(x)*(u==='cm'?10:1)).join('×')+'mm'];
+  }
+  if(/^(?:本体材質|本体素材|材質|素材)$/.test(key)&&/^(?:綿|コットン|麻|羊毛|ウール|ポリエステル|ナイロン|ポリプロピレン|ポリエチレン|ステンレス|アルミニウム|鋼|鉄|木|天然木|ガラス|陶器|磁器|シリコーン|ABS樹脂)(?:\s*100%)?$/u.test(v)){
+    // 100% is not needed for an exact simple material field. Keep the
+    // strict quality gate from accepting an unsupported purity claim.
+    const material=v.replace(/\s*100%$/,'').replace(/^コットン$/,'綿').replace(/^ウール$/,'羊毛');
+    return ['material','材質'+material];
+  }
+  if(/^(?:入数|内容個数|セット内容数)$/.test(key)){
+    const c=v.match(/^(\d{1,4})\s*(個|枚|本|点)(?:入り|入)?$/);
+    if(c&&Number(c[1])>0)return ['count','入数'+Number(c[1])+c[2]];
+  }
+  // Reuse canonical existing facts with exact labelled cells only.
+  if(/^(?:画面解像度|解像度|最小表示|計量単位|最小目盛|最大計量)$/.test(key)){
+    const f=generic.find(f=>({画面解像度:'resolution',解像度:'resolution',最小表示:'precision',計量単位:'precision',最小目盛:'precision',最大計量:'maxWeigh'})[key]===f.key);
+    const text=key+':'+v;
+    const m=f&&[...text.matchAll(f.re)].find(m=>m[0]===text);
+    if(m)return [f.key,f.format(m)];
+  }
+  // An open, unit-based schema for specifications not known to the
+  // application. No brand, category, or individual field registry is needed.
+  // Require neutral label and literal single numeric value with explicit unit.
+  // A malformed canonical field must not bypass its unit/shape validation.
+  if(/^(?:実容量|容量|内容量|本体重量|本体質量|製品重量|製品質量|定格消費電力|消費電力|本体寸法|製品寸法|外形寸法|外寸|本体材質|本体素材|材質|素材|入数|内容個数|セット内容数|画面解像度|解像度|最小表示|計量単位|最小目盛|最大計量)$/.test(key))return null;
+  const openLabel=key.match(/^[\p{Script=Han}\p{Script=Katakana}ー]{2,18}$/u);
+  const openValue=v.match(/^(約)?\s*(\d{1,7}(?:\.\d{1,4})?)\s*(mm|cm|m|km|mg|g|kg|mL|ml|L|W|kW|V|A|mA|mAh|Ah|Wh|Hz|kHz|MHz|GHz|GB|MB|TB|dB|インチ|分|秒|時間|個|枚|本)$/);
+  const dimensionUnits=[
+    [/電圧$/, /^(?:V)$/], [/電流$/, /^(?:A|mA)$/],
+    [/電力$/, /^(?:W|kW)$/], [/周波数$/, /^(?:Hz|kHz|MHz|GHz)$/],
+    [/(?:長さ|長|幅|高さ|厚さ|直径|奥行|深さ)$/, /^(?:mm|cm|m|km|インチ)$/],
+    [/(?:重量|質量)$/, /^(?:mg|g|kg)$/], [/時間$/, /^(?:秒|分|時間)$/]
+  ];
+  if(openValue&&dimensionUnits.some(([labelRe,unitRe])=>labelRe.test(key)&&!unitRe.test(openValue[3])))return null;
+  if(openLabel&&openValue&&Number(openValue[2])>0&&
+    !/価格|割引|値引|送料|在庫|売上|販売|評価|口コミ|レビュー|順位|ランキング|期間|保証|安全|効果|治療|予防|改善|推奨|対象|対応|適合|効能|医療|薬|危険|最大|最小|上限|下限|誤差|精度|消費期限|賞味期限|使用期限|耐荷重|耐熱|耐圧|防水|耐久|寿命|年齢|産地|人数|限定/u.test(key)){
+    return ['spec:'+key,'仕様項目'+key+(openValue[1]?'約':'')+Number(openValue[2])+openValue[3]];
+  }
+  return null;
+}
+function independentTableFacts(r,p){
+  const title=norm(r.title),group=hostGroup(r.url),id=p.model??p.gtin;
+  if(!group||!id||!title||title.length>220||blocked.test(title))return null;
+  // Require a product heading that names the exact identifier, or a
+  // labelled exact identifier in the table AND same product type when known.
+  const headingModel=p.model&&officialHeadingModels(title);
+  const headingExact=exact(title,id);
+  if(p.category&&!sameType(title,p.category))return null;
+  const facts=new Map();
+  const add=(label,value)=>{
+    const hit=structuredFields(label,value);
+    if(!hit)return;
+    const [key,v]=hit, old=facts.get(key);
+    facts.set(key,{value:old&&old.value!==v?null:v,type:generic.find(f=>f.key===key)?.type??'open-spec'});
+  };
+  const labelModel=/^(?:型番|品番|型式|商品番号|モデル)$/u,labelJAN=/^(?:JAN(?:コード)?|GTIN)$/iu;
+  const cell=v=>v.replace(/\*\*|__/g,'').replace(/\[([^\]]+)\]\([^\n)]*\)/g,'$1').trim();
+  let jan=false, identified=false;
+  for(const raw of [norm(r.content),norm(r.raw_content)].filter(x=>x.length&&x.length<=250000)){
+    for(const passage of [raw,officialTableLines(raw)].filter(Boolean)){
+      const blocks=[];let rows=[];
+      const flush=()=>{if(rows.length>=2)blocks.push(rows);rows=[];};
+      for(const line of passage.split('\n')){
+        if(!line.includes('|')){flush();continue;}
+        const cells=line.replace(/^\s*\||\|\s*$/g,'').split('|').map(cell);
+        if(cells.length<2){flush();continue;}
+        if(cells.every(x=>/^:?-{2,}:?$/.test(x)))continue;
+        rows.push(cells);
+      }
+      flush();
+      for(const table of blocks){
+        const cols=table.find(a=>a.length>=3&&(labelModel.test(a[0])||labelJAN.test(a[0])||a[0]===''));
+        if(cols){
+          const ids=cols.slice(1), modelColumn=ids.every(x=>/^[A-Z0-9-]{3,30}$/i.test(x)&&/[A-Z]/i.test(x)&&/\d/.test(x));
+          const janColumn=ids.every(validGTIN);
+          if(!modelColumn&&!janColumn)continue;
+          const expected=janColumn?p.gtin:p.model;
+          if(!expected||ids.filter(x=>x.toUpperCase()===expected).length!==1)continue;
+          const idx=ids.findIndex(x=>x.toUpperCase()===expected)+1;
+          if(table.some(a=>a.length!==cols.length))continue;
+          const conflict=table.some(a=>labelModel.test(a[0])&&p.model&&a[idx].toUpperCase()!==p.model||labelJAN.test(a[0])&&p.gtin&&a[idx]!==p.gtin);
+          if(conflict)continue;
+          identified=true;jan=jan||(janColumn&&expected===p.gtin)||table.some(a=>labelJAN.test(a[0])&&a[idx]===p.gtin);
+          for(const a of table)if(a!==cols)add(a[0],a[idx]);
+        }else if(table.every(a=>a.length===2)){
+          const models=table.filter(a=>labelModel.test(a[0])).map(a=>a[1].toUpperCase());
+          const jans=table.filter(a=>labelJAN.test(a[0])).map(a=>a[1]);
+          if(p.model&&models.some(x=>x!==p.model)||p.gtin&&jans.some(x=>x!==p.gtin))continue;
+          if(!(p.model&&models.includes(p.model)||p.gtin&&jans.includes(p.gtin)))continue;
+          if(headingModel?.some(x=>x!==p.model))continue;
+          identified=true;jan=jan||Boolean(p.gtin&&jans.includes(p.gtin));
+          for(const a of table)add(a[0],a[1]);
+        }
+      }
+    }
+  }
+  if(!identified||!facts.size||(!headingExact&&!p.category&&!(p.gtin&&jan)))return null;
+  return {group,url:r.url,title,facts,jan:jan||Boolean(p.gtin&&exact(title,p.gtin)),model:p.model??undefined};
+}
+function mergeSourceFacts(a,b){
+  if(!a||!b)return a??b;
+  const facts=new Map(a.facts);
+  for(const [key,entry] of b.facts){const old=facts.get(key);facts.set(key,old&&old.value!==entry.value?{...entry,value:null}:entry);}
+  return {...a,facts,jan:a.jan||b.jan};
+}
 function rawShape(raw,p){
   const chars=typeof raw==='string'?raw.length:0;
   const value=norm(typeof raw==='string'?raw.slice(0,250000):'');
   return {chars,pipeRows:value.split('\n').filter(line=>line.split('|').length>=3).length,
     htmlTables:(value.match(/<table\b/gi)??[]).length,modelPresent:Boolean(p.model&&exact(value,p.model)),
+    foreignModelPresent:Boolean(p.model&&modelTokens(value).some(m=>m!==p.model)),
     specLabelPresent:/仕様|SPECIFICATION|計量範囲|最大計量|最小表示|実容量|本体重量/u.test(value)};
 }
 function officialFacts(r,identity) {
@@ -379,23 +507,38 @@ function officialFacts(r,identity) {
   if (!facts.size) return null;
   return {group:maker.domain,url:r.url,title,facts,jan:single?.jan??false,official:true,brand:maker.retail?null:maker.brand};
 }
+function collectSources(results,identity,officialOnly=false){
+  return results.slice(0,10).map(r=>{
+    const official=officialFacts(r,identity);
+    const table=independentTableFacts(r,identity);
+    if(official)return mergeSourceFacts(official,table);
+    if(officialOnly)return null;
+    return mergeSourceFacts(officialSeriesDetail(r,identity)?null:factsFrom(r,identity),table);
+  }).filter(Boolean);
+}
 export function corroborate(results,identity,diagnostics={},officialOnly=false) {
   if (!Array.isArray(results) || !identity.model && !identity.gtin) return null;
-  const sources=results.slice(0,10).map(r=>officialFacts(r,identity)??(officialOnly||officialSeriesDetail(r,identity)?null:factsFrom(r,identity))).filter(Boolean);
+  return corroborateSources(collectSources(results,identity,officialOnly),identity,diagnostics,results.length);
+}
+function corroborateSources(sources,identity,diagnostics,resultCount) {
   if(!identity.maker&&new Set(sources.filter(s=>s.official&&s.brand).map(s=>s.brand)).size>1){diagnostics.conflict=true;return null;}
-  diagnostics.results=results.length;
+  diagnostics.results=resultCount;
   diagnostics.eligibleDomains=new Set(sources.map(s=>s.group)).size;
   diagnostics.factDomains=new Set(sources.filter(s=>s.facts.size).map(s=>s.group)).size;
   diagnostics.matchedFacts=0;
   if (!identity.model && new Set(sources.map(s=>s.model).filter(Boolean)).size>1) return null;
   const verified=[];
-  for (const f of generic) {
+  const additional=[...new Set(sources.flatMap(s=>[...s.facts.keys()].filter(k=>k.startsWith('spec:'))))].sort().map(key=>({key,type:'open-spec'}));
+  for (const f of [...generic,...additional]) {
     const matched=sources.filter(s=>s.facts.has(f.key));
     const values=new Set(matched.map(s=>s.facts.get(f.key).value));
     const official=matched.some(s=>s.official);
     if (values.has(null) || values.size>1) {diagnostics.conflict=true;return null;}
-    if (values.size!==1 || (!official && (new Set(matched.map(s=>s.group)).size<2 || (identity.gtin && !matched.some(s=>s.jan))))) continue;
-    verified.push({key:f.key,value:[...values][0],type:f.type,urls:[...new Set(matched.map(s=>s.url))].slice(0,4)});
+    if (values.size!==1 || ((!official||f.type==='open-spec') && (new Set(matched.map(s=>s.group)).size<2 || (identity.gtin && !matched.some(s=>s.jan))))) continue;
+    const needed=official&&f.type!=='open-spec'?[matched.find(s=>s.official)]:[...new Map(matched.map(s=>[s.group,s])).values()];
+    // Prefer a JAN-confirmed record when the identity includes a JAN.
+    if(identity.gtin&&(!official||f.type==='open-spec')){const j=matched.find(s=>s.jan);if(j)needed.sort((a,b)=>Number(b.group===j.group)-Number(a.group===j.group));if(j)needed[0]=j;}
+    verified.push({key:f.key,value:[...values][0],type:f.type,urls:needed.slice(0,official&&f.type!=='open-spec'?1:2).map(s=>s.url)});
   }
   diagnostics.matchedFacts=verified.length;
   if (!verified.length) return null;
@@ -431,10 +574,12 @@ export function corroborate(results,identity,diagnostics={},officialOnly=false) 
   diagnostics.nameMatched=Boolean(name);
   if (!name) return null;
   const title=name+' '+id;
-  const evidence=verified.map(f=>f.value).join('。')+'。';
+  const accepted=[];const sourceURLs=new Set();let evidenceLength=0;
+  for(const f of verified){if(evidenceLength+f.value.length+1>560||new Set([...sourceURLs,...f.urls]).size>5)continue;accepted.push(f);f.urls.forEach(u=>sourceURLs.add(u));evidenceLength+=f.value.length+1;}
+  const evidence=accepted.map(f=>f.value).join('。')+'。';
   const text=renderWebCopy(title,evidence);
   if (!text) return null;
-  return {title,fact:evidence,text,urls:[...new Set(verified.flatMap(f=>f.urls))].slice(0,5)};
+  return {title,fact:evidence,text,urls:[...new Set(accepted.flatMap(f=>f.urls))].slice(0,5)};
 }
 // Render only canonical reviewed facts. Context is a buyer's situation, not
 // new claims about the product; no fabricated experience or comparative claim.
@@ -484,6 +629,12 @@ export function renderWebCopy(title,evidence) {
   if (has('折りたたんで収納できる')) return paragraph('使い終わった道具を出しっぱなしにせず、片付けたい。', title+'。'+specs,'使う時だけ広げ、普段は収納しておきたい方に。');
   if (mass) return paragraph('手に持って作業する道具は、機能だけでなく使う時の重さも気になりますよね。',title+'。'+specs,'バッグに入れて出かける方や、手持ちの道具と重さを比べて選びたい方に。');
   if (capacity) return paragraph('一度に入れておく量と、途中で足せるかどうか。普段の使い方に合わせて考えたいですね。',title+'。'+specs,'普段一度に使う量に合う容量のものを探している方に。');
+  if (get(/^本体外寸/)) return paragraph('新しい道具を選ぶ前に、普段使う場所の大きさを測っておきたいですね。',title+'。'+specs,'置く場所の寸法と本体の寸法を比べてから決めたい方に。');
+  if (get(/^材質/)) return paragraph('毎日触れるものは、形だけでなく、使われている素材も気になりますね。',title+'。'+specs,'手持ちのものと材質を比べて、自分の好みに合うものを選びたい方に。');
+  if (get(/^消費電力/)) return paragraph('電気を使う道具を選ぶなら、使う時間や電源の条件も考えたいですね。',title+'。'+specs,'普段使う電気製品の消費電力を比べてから選びたい方に。');
+  if (get(/^入数/)) return paragraph('必要な個数を考えずに買うと、あとで余ったり足りなくなったりしますよね。',title+'。'+specs,'普段必要な数を考えて、入数を基準に選びたい方に。');
+  const openSpec=get(/^仕様項目/);
+  if(openSpec)return paragraph('似た商品を選ぶとき、いつも使っているものと数値を比べると違いに気づきますね。',title+'。'+specs,'用途に必要な仕様の数値を考えてから選びたい方に。');
   if (motion || brush || pad) return paragraph('道具を選ぶ前に、普段どの場所で使うのか考えてみたいですね。',title+'。'+specs,'作業する場所に合わせ、動き方や部品を基準に道具を選びたい方に。');
   return null;
 }
@@ -492,6 +643,26 @@ export function renderWebCopy(title,evidence) {
 function acceptableWebResult(value) {
   return typeof value?.title==='string' && !/通販サイト|オンラインショップ|ショッピングサイト|検索結果|価格比較|商品一覧/u.test(value.title) &&
     Array.isArray(value.urls) && value.urls.length>0 && value.urls.every(url=>hostGroup(url));
+}
+function independentDetailPair(results,p){
+  const selected=[],groups=new Set(),id=p.model??p.gtin;
+  for(const r of results){
+    const title=norm(r.title),group=hostGroup(r.url);
+    if(!group||groups.has(group)||!id||!title||title.length>220||blocked.test(title)||
+      /検索結果|商品一覧|比較一覧|ランキング/u.test(title)||isOfficialCandidate(r,p)||
+      !(exact(title,id)||exact(r.url,id))||
+      (p.category&&!sameType(title,p.category))||
+      (p.model&&officialHeadingModels(title).some(x=>x!==p.model)))continue;
+    groups.add(group);selected.push({url:r.url,title});
+    if(selected.length===2)return selected.sort((a,b)=>a.url.localeCompare(b.url));
+  }
+  return null;
+}
+function compactSources(sources){
+  return sources.map(s=>({...s,facts:[...s.facts]}));
+}
+function restoreSources(sources){
+  return (Array.isArray(sources)?sources:[]).map(s=>({...s,facts:new Map(s.facts)}));
 }
 export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now()}) {
   const {target,lookup,recoverOnly=false}=body;
@@ -531,7 +702,9 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
       const diagnostics={};
       const match=corroborate(data.results,p,diagnostics);
       const candidate=!match&&!diagnostics.conflict&&!diagnostics.factDomains?chooseOfficialCandidate(data.results,p,target):null;
-      return {match,diagnostics:{...diagnostics,route:officialOnly?'official-only':'general',officialCandidates:data.results.filter(r=>isOfficialCandidate(r,p)).length},candidate};
+      const pair=!officialOnly&&!match&&!diagnostics.conflict?independentDetailPair(data.results,p):null;
+      return {match,diagnostics:{...diagnostics,route:officialOnly?'official-only':'general',officialCandidates:data.results.filter(r=>isOfficialCandidate(r,p)).length},candidate,
+        ...(pair?{pair,priorSources:compactSources(collectSources(data.results,p))}:{})};
     }});
   // Read only the settled general lookup first. A previously failed search
   // is never replayed. An explicitly selected product may enter one distinct
@@ -551,7 +724,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
     // the exact model. Avoid a general search first for brand-labelled items.
     result=p.category&&p.model&&p.maker?await runSearch(officialOperation,true):await runSearch(operation);
   }
-  if(result.state==='completed'&&result.recovered&&p.category&&p.model&&!acceptableWebResult(result.result?.match)&&!result.result?.candidate&&!result.result?.diagnostics?.conflict&&!result.result?.diagnostics?.factDomains&&result.result?.diagnostics?.route!=='official-only'){
+  if(result.state==='completed'&&result.recovered&&p.category&&p.model&&!acceptableWebResult(result.result?.match)&&!result.result?.candidate&&!result.result?.pair&&!result.result?.diagnostics?.conflict&&!result.result?.diagnostics?.factDomains&&result.result?.diagnostics?.route!=='official-only'){
     const official=await runSearch(officialOperation,true);
     if(!recoverOnly||official.state==='completed')result=official;
   }
@@ -559,7 +732,7 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
   // discovery; this is a different evidence scope, not an API retry. A prior
   // general receipt or any unresolved communication prevents new sends.
   if(result.state==='completed'&&result.result?.diagnostics?.route==='official-only'&&p.maker&&!prior&&
-      !acceptableWebResult(result.result?.match)&&!result.result?.candidate&&!result.result?.diagnostics?.conflict&&!result.result?.diagnostics?.factDomains){
+      !acceptableWebResult(result.result?.match)&&!result.result?.candidate&&!result.result?.pair&&!result.result?.diagnostics?.conflict&&!result.result?.diagnostics?.factDomains){
     const independent=await runSearch(operation);
     if(independent.state==='completed')result={...independent,result:{...independent.result,diagnostics:{...independent.result.diagnostics,route:'general-after-official'}}};
     else if(!recoverOnly)return {state:independent.state};
@@ -602,6 +775,52 @@ export async function searchWeb({body,env,owner,command,send=fetch,now=Date.now(
         }
       }
     }
+  }
+  // The official provider can return only a navigation shell instead of
+  // product data. Once that response is settled, search the distinct whole
+  // independent evidence scope (not the same provider request). Never take
+  // this route on contradictory identity, unresolved or legacy receipt.
+  const officialShape=diagnostics?.detail?.shape;
+  if(!acceptableWebResult(match)&&diagnostics?.route==='official-only'&&p.maker&&!prior&&
+    !diagnostics.conflict&&!diagnostics.detail?.conflict&&!diagnostics.detail?.factDomains&&
+    officialShape?.modelPresent===false&&officialShape.foreignModelPresent===false){
+    const independent=await runSearch(operation);
+    if(independent.state==='completed'){
+      result=independent;
+      match=result.result?.match;
+      diagnostics={...result.result?.diagnostics,route:'general-after-official',officialDetail:diagnostics.detail};
+      candidate=null; // never re-extract the official URL
+    }else if(!recoverOnly)return {state:independent.state};
+  }
+  // A settled general discovery may have exact product headings but lack
+  // the actual specifications. Read two independent detail URLs together,
+  // never a single unverified source, and never repeat a completed extraction.
+  const pair=result.result?.pair;
+  if(!acceptableWebResult(match)&&!diagnostics?.conflict&&!candidate&&Array.isArray(pair)&&pair.length===2&&
+    independentDetailPair(pair,p)?.length===2){
+    const urls=pair.map(x=>x.url);
+    const detail=await withReservation({...grant,
+      operation:JSON.stringify([owner,p.model,p.gtin,urls,date.toISOString().slice(0,10),'independent-detail-v1']),
+      send:async()=>{
+        const response=await send('https://api.tavily.com/extract',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(32000),
+          headers:{Authorization:'Bearer '+env.PERSONAL_TAVILY_KEY,'Content-Type':'application/json'},
+          body:JSON.stringify({urls,extract_depth:'advanced',format:'markdown',timeout:25})});
+        if(!response.ok)throw new Error('extract unavailable');
+        const data=await response.json();
+        if(!Array.isArray(data.results)||!Array.isArray(data.failed_results)||data.failed_results.length||
+          data.results.length!==2||new Set(data.results.map(x=>x.url)).size!==2||
+          data.results.some(x=>!urls.includes(x.url)||typeof x.raw_content!=='string'))throw new Error('unknown extract result');
+        const rows=pair.map(x=>({...x,raw_content:data.results.find(y=>y.url===x.url).raw_content}));
+        const observed=restoreSources(result.result.priorSources);
+        for(const source of collectSources(rows,p)){
+          const i=observed.findIndex(s=>s.url===source.url);
+          if(i<0)observed.push(source);else observed[i]=mergeSourceFacts(observed[i],source);
+        }
+        const d={};const match=corroborateSources(observed,p,d,rows.length);
+        return {match,diagnostics:{...diagnostics,independentDetail:{...d,shapes:rows.map(row=>rawShape(row.raw_content,p))}}};
+      }});
+    if(detail.state!=='completed')return {state:detail.state};
+    match=detail.result?.match;diagnostics=detail.result?.diagnostics;
   }
   if (!acceptableWebResult(match)) return {state:'insufficient',diagnostics:{...diagnostics,route:diagnostics?.route??'general',officialAvailable:Boolean(p.category&&p.model&&!diagnostics?.conflict&&!diagnostics?.factDomains&&diagnostics?.route==='general')}};
   return {state:'completed',proof:seal(env,{kind:'facts',owner,target,...(p.bridged?{bridged:true}:{}),until:now+24*60*60000,...match})};

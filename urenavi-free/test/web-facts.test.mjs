@@ -528,3 +528,105 @@ test('manufacturer kettle series detail accepts abbreviated official heading and
   assert.equal((await searchWeb(args)).state,'completed');assert.equal(calls.length,2);
   assert.equal((await searchWeb({...args,body:{...args.body,recoverOnly:true}})).state,'completed');assert.equal(calls.length,2);
 });
+
+test('category-independent labelled tables support unregistered manufacturers and varied product genres',()=>{
+  const items=[
+    ['ST-123','衣類用収納ラック','本体寸法','30×40×50cm','本体外寸300×400×500mm'],
+    ['TX-321','手芸用クロス','材質','綿','材質綿'],
+    ['FN-321','卓上サーキュレーター','定格消費電力','24W','消費電力24W'],
+    ['CL-123','書類整理クリップ','入数','12個','入数12個'],
+    ['BG-321','旅行用バッグ','本体質量','1.2kg','本体重量1200g']
+  ];
+  for(const [model,name,label,value,expected] of items){
+    const product={...item,title:'未登録メーカー '+name+' '+model};
+    const lookup=webLookup(product,env,'owner');assert.ok(lookup);
+    const p=JSON.parse(Buffer.from(lookup.lookup.split('.')[0],'base64url'));assert.equal(p.maker,null);
+    const a={title:name+' '+model,url:'https://maker.example.com/product/'+model,content:'仕様',raw_content:'| 品番 | '+model+' |\n| '+label+' | '+value+' |'};
+    const b={...a,url:'https://supplier.example.jp/product/'+model,raw_content:'<table><tr><th>品番</th><td>'+model+'</td></tr><tr><th>'+label+'</th><td>'+value+'</td></tr></table>'};
+    const match=corroborate([a,b],p);assert.ok(match,model);assert.equal(match.fact,expected+'。');
+    const body={provider:'yahoo',channel:'threads'};
+    const out=copyResult(body,{...match,input:'C',origin:'web',assisted:true,maker:match.urls[0],sources:match.urls});
+    assert.ok(out?.text,model+' review');assert.equal(threadsPlan(body,out)?.posts.length,3,model+' plan');
+    assert.equal(corroborate([a],p),null);
+    assert.equal(corroborate([a,{...b,url:'https://shop.maker.example.com/product/'+model}],p),null);
+    assert.equal(corroborate([a,{...b,raw_content:b.raw_content.replace(model,'XX-987')}],p),null);
+  }
+});
+test('independent series columns require an exact variant and reject disagreement and malformed layouts',()=>{
+  const id={model:'BX-300'};
+  const a={title:'工具収納ケース BX-200/BX-300',url:'https://maker.example.com/product/bx',content:'仕様',raw_content:'| 品番 | BX-200 | BX-300 |\n| 本体寸法 | 20×20×10cm | 30×30×20cm |'};
+  const b={...a,url:'https://supplier.example.jp/product/bx'};
+  // The names include an exact model and a shared Japanese product name.
+  const match=corroborate([a,b],id);assert.ok(match);assert.equal(match.fact,'本体外寸300×300×200mm。');
+  assert.equal(corroborate([a,{...b,raw_content:b.raw_content.replace('30×30×20cm','40×30×20cm')}],id),null);
+  assert.equal(corroborate([a,{...b,raw_content:b.raw_content.replace('BX-200 | BX-300','BX-300 | BX-300')}],id),null);
+  assert.equal(corroborate([a,{...b,raw_content:b.raw_content.replace('20×20×10cm | ','')}],id),null);
+});
+test('two independent detail pages are extracted once for arbitrary model, never after conflict, 429 or unknown result',async()=>{
+  const product={...item,title:'未登録メーカー 衣類用収納ラック ST-123'};
+  const lookup=webLookup(product,env,'owner');
+  const row=(url)=>({url,title:'衣類用収納ラック ST-123',content:'商品仕様'});
+  const sources=[row('https://example.com/products/st-123'),row('https://example.jp/details/st-123')];
+  for(const mode of ['complete','429','partial','conflict']){
+    const saved=new Map(),calls=[];let pending=false;
+    const command=async(script,keys,args)=>{
+      if(script.includes("redis.call('INCR'")){
+        if(saved.has(keys[1]))return saved.get(keys[1]);
+        if(args[6]==='1'||pending)return 'stopped';pending=true;return 'send';
+      }
+      saved.set(keys[1],args[3]);pending=false;return 1;
+    };
+    const args={body:{target,lookup:lookup.lookup},env,owner:'owner',command,send:async(url,init)=>{
+      const req=JSON.parse(init.body);calls.push({url,req});
+      if(url.endsWith('/search'))return Response.json({results:sources});
+      assert.equal(req.extract_depth,'advanced');assert.deepEqual(req.urls,sources.map(s=>s.url).sort((a,b)=>a.localeCompare(b)));
+      if(mode==='429')return new Response('',{status:429});
+      const rows=sources.map((s,i)=>({url:s.url,raw_content:'| 型番 | ST-123 |\n| 本体寸法 | '+(mode==='conflict'&&i===1?'30×40×60cm':'30×40×50cm')+' |'}));
+      return Response.json({results:mode==='partial'?rows.slice(0,1):rows,failed_results:mode==='partial'?[{url:rows[1].url}]:[]});
+    }};
+    const a=await searchWeb(args);
+    assert.equal(a.state,mode==='complete'?'completed':mode==='conflict'?'insufficient':'unconfirmed',mode);
+    assert.equal(calls.length,2);
+    const b=await searchWeb({...args,body:{...args.body,recoverOnly:true}});assert.equal(calls.length,2);
+    if(mode==='complete'){
+      assert.equal(b.state,'completed');
+      const input={input:'C',provider:'yahoo',channel:'threads',target,webProof:a.proof};
+      const copy=copyResult(input,webCopySource(input,env,'owner'));assert.ok(copy?.text);assert.equal(threadsPlan(input,copy)?.posts.length,3);
+    }
+    if(mode==='conflict')assert.equal(b.state,'insufficient');
+  }
+});
+
+test('open specification schema accepts new literal units without adding a manufacturer, category or field, rejects claims',()=>{
+  const p={model:'AB-123'};
+  const a={title:'手芸用計測グッズ AB-123',url:'https://maker.example.com/products/AB-123',raw_content:'| 型番 | AB-123 |\n| ケーブル長 | 1.5m |\n| コード長 | 12m |\n| 治療効果 | 30分 |\n| 電圧 | 24W |\n| 容量 | 24W |\n| コード長さ | 3g |'};
+  const b={...a,url:'https://supplier.example.jp/detail/AB-123'};
+  const match=corroborate([a,b],p);assert.ok(match);assert.match(match.fact,/仕様項目ケーブル長1\.5m/);assert.match(match.fact,/仕様項目コード長12m/);assert.doesNotMatch(match.fact,/治療効果|電圧|容量|コード長さ/);
+  const body={provider:'yahoo',channel:'threads'};
+  const out=copyResult(body,{...match,input:'C',origin:'web',assisted:true,maker:match.urls[0],sources:match.urls});assert.ok(out?.text);assert.equal(threadsPlan(body,out)?.posts.length,3);
+  assert.equal(corroborate([a],p),null);
+  assert.equal(corroborate([a,{...b,raw_content:b.raw_content.replace('1.5m','2m')}],p),null);
+});
+
+test('settled official navigation shell enters independent evidence scope without resending official request',async()=>{
+  const lookup=webLookup({...item,title:'象印 電気ケトル CK-DB08'},env,'owner');
+  const official={title:'CK-DB08･10 ｜ 電気ケトル ｜ 象印',url:'https://www.zojirushi.co.jp/syohin/pot_kettle/kettle/ck-db/',content:'商品仕様'};
+  const rows=[
+    {title:'象印 電気ケトル CK-DB08',url:'https://supplier.example.com/products/ck-db08',content:'商品仕様'},
+    {title:'象印 電気ケトル CK-DB08',url:'https://supplier.example.jp/detail/ck-db08',content:'商品仕様'}
+  ];
+  const saved=new Map(),calls=[];
+  const command=async(script,keys,args)=>{
+    if(script.includes("redis.call('INCR'"))return saved.get(keys[1])??(args[6]==='1'?'stopped':'send');
+    saved.set(keys[1],args[3]);return 1;
+  };
+  const args={body:{target,lookup:lookup.lookup},env,owner:'owner',command,send:async(url,init)=>{
+    const req=JSON.parse(init.body);calls.push({url,req});
+    if(url.endsWith('/search'))return Response.json({results:req.include_domains?[official]:rows});
+    if(req.urls.length===1)return Response.json({results:[{url:official.url,raw_content:'ホーム\n企業情報\nご利用案内'}],failed_results:[]});
+    return Response.json({results:rows.map(s=>({url:s.url,raw_content:'| 型番 | CK-DB08 |\n| 容量 | 0.8L |'})),failed_results:[]});
+  }};
+  const r=await searchWeb(args);assert.equal(r.state,'completed');
+  assert.equal(calls.length,4);assert.deepEqual(calls.map(x=>x.url.split('/').at(-1)),['search','extract','search','extract']);
+  assert.equal((await searchWeb({...args,body:{...args.body,recoverOnly:true}})).state,'completed');assert.equal(calls.length,4);
+});
