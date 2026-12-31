@@ -289,7 +289,7 @@ test('other market uses only the approved independent identity, explicit user ta
  const block=source.slice(source.indexOf('  function crossMarketAction()'),source.indexOf('  function syncDaily()'));
  const calls=[];
  const ctx={info:{fixture:false},approvedText:{value:'reviewed PR'},editorialTarget:'https://store.shopping.yahoo.co.jp/shop/item.html',
-   selection:{web:true,proof:'signed',title:'メーカー 保存容器 ABC-123'},title:{value:'メーカー 保存容器 ABC-123'},selectedSource:'yahoo',
+   selection:{web:true,proof:'signed',title:'メーカー 保存容器 ABC-123'},title:{value:'メーカー 保存容器 ABC-123'},selectedSource:'yahoo',library:new Map([['https://store.shopping.yahoo.co.jp/shop/item.html','メーカー 保存容器 ABC-123']]),
    generationBusy:false,pendingBlocksChanges:()=>false,section:{hidden:false},button:(label,fn)=>({label,fn}),
    showView:(...args)=>calls.push(['view',...args]),searchOtherMarket:(...args)=>calls.push(['search',...args])};
  vm.createContext(ctx);vm.runInContext(block,ctx);
@@ -300,6 +300,8 @@ test('other market uses only the approved independent identity, explicit user ta
  ctx.selection={api:true,title:ctx.title.value};assert.equal(vm.runInContext('crossMarketAction()',ctx),null);
  ctx.selection={web:true,title:ctx.title.value};assert.equal(vm.runInContext('crossMarketAction()',ctx),null);
  ctx.selection={web:true,proof:'signed',title:'別商品'};assert.equal(vm.runInContext('crossMarketAction()',ctx),null);
+ ctx.selection=null;assert.equal(vm.runInContext('crossMarketAction()',ctx).label,'同じ商品を楽天市場で探す');
+ ctx.library.clear();assert.equal(vm.runInContext('crossMarketAction()',ctx),null);
 });
 
 test('cross-market handoff uses the canonical query once and refuses an unavailable provider',()=>{

@@ -249,8 +249,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     // markets. Merchant descriptions and existing affiliate links stay scoped
     // to the original provider. A match is never inferred from a search result.
     if(info.fixture!==false||!approvedText?.value||!editorialTarget||
-      !(selection?.web&&selection.proof||selection?.independent))return null;
-    const canonical=selection.title;
+      !((selection?.web&&selection.proof)||selection?.independent||(!selection&&library.has(editorialTarget))))return null;
+    const canonical=selection?.title??library.get(editorialTarget);
     const provider=selectedSource==='yahoo'?'rakuten':selectedSource==='rakuten'?'yahoo':null;
     if(!provider||typeof canonical!=='string'||!canonical.trim()||canonical.length>120||canonical!==title.value)return null;
     const approval=approvedText;
@@ -998,14 +998,14 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       return;
     }
     if (event.detail.automaticOnly) {
-      note.textContent='この商品は自動生成用の根拠を確認できません。';
+      note.textContent='商品は見つかりましたが、現在利用できる仕様情報の取得先がありません。選択した商品は保持します。';
       generationFailed=true;
       syncCreatePosts();
       finish(false,note.textContent,'insufficient');
       return;
     }
     await generateCard();
-    if (!selection && !library.has(productUrl.value)) note.textContent = 'この商品は自動生成に必要な根拠が取得できていません。';
+    if (!selection && !library.has(productUrl.value)) note.textContent = '商品は見つかりましたが、現在利用できる仕様情報の取得先がありません。選択した商品は保持します。';
     syncCreatePosts();
     if (!linkDetails.hidden && affiliateUrl.value) await matchLink(true);
     finish(Boolean(approvedText),note.textContent,generationOutcome);
