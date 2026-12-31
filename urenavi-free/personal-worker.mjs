@@ -310,7 +310,11 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             .replace('<h1 id="heading">', '<button type="button" id="personal-today" disabled>今日の商品をおまかせ選定</button><h1 id="heading">')
             .replace('</header>', '</header><nav id="personal-nav" class="wrap" aria-label="ウレナビの操作" hidden></nav>')
             .replace('</head>', '<link rel="stylesheet" href="/personal.css"><script src="/personal.js" type="module"></script></head>')
-            .replace('<button type="button" id="favorites">', '<button type="button" data-mode="trend" data-provider="yahoo">Yahoo!高評価トレンド</button><button type="button" id="favorites">')
+            // Personal mode needs one sales-ranking control, not multiple
+            // provider-specific ranking buttons. Keep the shared public UI/API.
+            .replace('<button type="button" data-mode="ranking" data-provider="rakuten">', '<button type="button" data-mode="ranking" data-provider="rakuten" disabled>')
+            .replace('<button type="button" data-mode="realtime" data-provider="rakuten">リアルタイムランキング</button>', '')
+            .replace('<button type="button" data-mode="rising" data-provider="rakuten" hidden>急上昇ランキング</button>', '')
             .replace('検索と購入導線の改善のため、表示した商品詳細と購入リンクのクリックを集計します。集計ではIPアドレスから生成した識別子を一時的に使用します。お気に入りはこの端末に保存されます。', 'お気に入りはこの端末に保存されます。')
             .replace('</main>', '<section id="personal-section" class="themes" aria-label="投稿準備"></section><form action="/auth/logout" method="post"><button type="submit">ログアウト</button></form></main>');
           for (const name of ['Content-Length', 'Content-Encoding', 'ETag']) headers.delete(name);

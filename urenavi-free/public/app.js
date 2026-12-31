@@ -409,8 +409,18 @@ find('search').addEventListener('submit', event => {
   event.preventDefault();
   search(find('mode').value);
 });
+const personalRankingFallback = node => (personalMode === 'false' || personalMode === 'true') &&
+  node.dataset.mode === 'ranking' && node.dataset.provider === 'rakuten' && available.rakuten !== true;
 document.querySelectorAll('nav [data-mode]').forEach(node => {
-  node.addEventListener('click', () => load({ mode: node.dataset.mode }, node.textContent, node.dataset.provider));
+  node.addEventListener('click', () => {
+    if (node.disabled) return;
+    if (personalRankingFallback(node)) {
+      // Explicit user tap only. No request against the stopped product API.
+      window.open('https://ranking.rakuten.co.jp/', '_blank', 'noopener,noreferrer');
+      return;
+    }
+    load({ mode: node.dataset.mode }, node.textContent, node.dataset.provider);
+  });
 });
 for (const [id, getMode] of [['popular-ranking', () => 'popular'],
   ['commission-ranking', () => 'commission']]) {
@@ -569,7 +579,12 @@ Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([r
   else if (available.yahoo && !available.rakuten) find('search-sources').textContent += '（楽天市場の商品検索・アプリ内ランキングは現在停止中）';
   if (available.rakuten && !available.yahoo) find('search-sources').textContent += '（Yahoo!ショッピングの商品検索は現在停止中）';
   for (const node of document.querySelectorAll('nav [data-mode]')) {
-    node.disabled = !available[node.dataset.provider];
+    const officialFallback=personalRankingFallback(node);
+    node.disabled = !available[node.dataset.provider] && !officialFallback;
+    if (officialFallback) {
+      node.textContent='売れ筋ランキング（楽天公式）';
+      node.title='楽天の公式ランキングを別のタブで開きます';
+    }
     if (node.dataset.mode === 'rising') node.hidden = rakuten.rising !== true;
   }
   find('search-fields').disabled = !available.rakuten && !available.yahoo && !rakutenHandoff;

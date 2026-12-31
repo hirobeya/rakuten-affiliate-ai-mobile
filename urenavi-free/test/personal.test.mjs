@@ -297,6 +297,13 @@ test('fixture uses both existing provider adapters and disabled runtime never ca
   assert.doesNotMatch(html, /id="personal-provider"/);
   assert.match(html, /id="keyword"/);
   assert.match(html, /利用できる通販サイトを自動検索します/);
+  assert.match(html, /id="personal-today"/);
+  assert.match(html, /data-mode="ranking" data-provider="rakuten" disabled/);
+  assert.doesNotMatch(html, /data-mode="(?:trend|realtime|rising)"/);
+  for (const id of ['popular-ranking','commission-ranking','favorites','themes']) {
+    assert.ok(html.includes('id="'+id+'"'),id);
+  }
+  assert.match(html, /https:\/\/ranking\.rakuten\.co\.jp\//);
   assert.equal(page.headers.get('cache-control'), 'no-store');
 });
 
@@ -820,3 +827,4 @@ test('personal Rakuten release is enabled only by complete owner configuration a
   assert.equal((await search()).status,503);
   assert.deepEqual(events,['reserve','rakuten','settle','reserve']);
 });
+

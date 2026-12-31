@@ -261,3 +261,19 @@ test('one automatic selection prioritizes verified evidence over a new external 
   vm.runInNewContext(block,ctx);await action();assert.deepEqual(chosen,['known']);
   await action();assert.deepEqual(chosen,['known','new']);
 });
+
+test('personal sales ranking remains usable without sending to an unavailable API; shared mode unchanged',()=>{
+ const block=app.slice(app.indexOf('const personalRankingFallback'),app.indexOf("for (const [id, getMode]"));
+ for(const [personalMode,rakuten,expected] of [['false',false,'official'],['true',false,'official'],['false',true,'api'],[undefined,false,'api']]){
+   let tap;
+   const calls=[];
+   const node={dataset:{mode:'ranking',provider:'rakuten'},textContent:'売れ筋ランキング',disabled:false,addEventListener:(_,fn)=>tap=fn};
+   const context={personalMode,available:{rakuten},document:{querySelectorAll:()=>[node]},
+      window:{open:(...args)=>calls.push(['official',...args])},load:(...args)=>calls.push(['api',...args])};
+   vm.runInNewContext(block,context);
+   tap();
+   assert.equal(calls.length,1);assert.equal(calls[0][0],expected);
+   if(expected==='official') assert.equal(calls[0][1],'https://ranking.rakuten.co.jp/');
+   node.disabled=true;tap();assert.equal(calls.length,1);
+ }
+});
