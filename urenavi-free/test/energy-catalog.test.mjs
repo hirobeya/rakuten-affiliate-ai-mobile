@@ -62,3 +62,14 @@ test('catalog rejects wrong JAN, ambiguous or conflicting specs, used products a
  assert.equal(energyCopySource(body,env,owner,86400200),null);
  assert.equal(energySelection(product(),{...env,PERSONAL_ENERGY_CATALOG_ENABLED:'false'},owner),null);
 });
+
+test('exact unique provider JAN identifies model-free titles without accepting incompatible models or multipacks',()=>{
+ for(const [i,title] of [[0,'象印 炊飯器'],[1,'SHARP 電子レンジ 17L'],[2,'東芝 冷蔵庫 356L'],[4,'パナソニック LED電球 E26'],[5,'パナソニック テレビ 75V型 4K']]){
+   assert.ok(energySelection(product(i,{title}),env,owner),title);
+ }
+ for(const title of ['象印 炊飯器 NW-BC10-BA-X','象印 炊飯器 2台セット','象印 炊飯器 交換用 内釜','象印 炊飯器 2L','象印 炊飯器 型番不明','別メーカー 炊飯器']){
+   assert.equal(energySelection(product(0,{title}),env,owner),null,title);
+ }
+ assert.ok(energySelection(product(0,{title:items[0][0]+' 内釜付き'}),env,owner));
+ assert.ok(energySelection(product(3,{title:items[3][0]+' リモコン付属'}),env,owner));
+});

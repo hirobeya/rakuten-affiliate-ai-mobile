@@ -12,6 +12,8 @@ const facts=[result('https://maker.example.com/a','毎分8000回反復回転。2
   result('https://supplier.example.jp/b','1分間に8,000回の反復回転。ブラシは2種のブラシ。4種のパッド。')];
 test('gates, identifiers and independent source corroboration',()=>{
   assert.equal(webAvailable({...env,PERSONAL_TAVILY_FREE_CONFIRMED:'false'}),false);
+  assert.equal(webAvailable({...env,PERSONAL_TAVILY_SEARCH_ENABLED:'false'}),false);
+  assert.equal(webLookup(item,{...env,PERSONAL_TAVILY_SEARCH_ENABLED:'false'},'owner'),null);
   assert.equal(webLookup({...item,title:'型番なし'},env,'owner'),null);
   assert.equal(webLookup({...item,title:'NXHT-JP 交換用'},env,'owner'),null);
   assert.equal(webLookup({...item,lookupCondition:'used'},env,'owner'),null);

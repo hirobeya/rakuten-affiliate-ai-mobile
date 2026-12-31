@@ -72,7 +72,7 @@ function brandMatches(title,raw){
    return /^[A-Z0-9 .-]+$/.test(b)?new RegExp('(?<![A-Z0-9])'+b.replace(/[.*+?^$${}()|[\]\\]/g,'\\$&')+'(?![A-Z0-9])','u').test(title):title.includes(b);
  });
 }
-const unsafe=/中古|互換|交換用|専用ケース|対応機種|ジャンク|別モデル|選べる|関連商品|別売|オプション|セット品|部品|欠品|アウトレット|未使用品|展示品|レンタル|内釜|内なべ|内鍋|フィルター|カバー|リモコン|修理|保護フィルム/u;
+const unsafe=/中古|互換|交換用|専用ケース|対応機種|ジャンク|別モデル|選べる|関連商品|別売|オプション|セット品|[2-9][0-9]*\s*(?:個|本|台|枚|点)\s*(?:セット|組|入り)|部品|欠品|アウトレット|未使用品|展示品|レンタル|内釜|内なべ|内鍋|フィルター|カバー|リモコン|修理|保護フィルム/u;
 const providerOf=u=>typeof u==='string'&&(/^https:\/\/store\.shopping\.yahoo\.co\.jp\/[\w-]+\/[\w.-]+\.html$/.test(u)?'yahoo':/^https:\/\/item\.rakuten\.co\.jp\/[\w-]+\/[\w.-]+\/$/.test(u)?'rakuten':null);
 const allowed=(env,provider,owner,bridged)=>provider==='yahoo'?env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED==='true':provider==='rakuten'&&(rakuten.rakutenLiveConfigured(env)||(bridged===true&&owner==='github:53428262'));
 export const energyAvailable=e=>e.PERSONAL_FIXTURES==='false'&&e.PERSONAL_ENERGY_CATALOG_ENABLED==='true'&&Boolean(e.PERSONAL_GITHUB_CLIENT_SECRET);
@@ -97,12 +97,25 @@ function modelHits(title){
 }
 function findMatch(p){
  const title=normalized(p?.title);
- if(!title||title.length>300||unsafe.test(title)||p.lookupCondition&&p.lookupCondition!=='new'||p.source==='yahoo'&&p.lookupCondition!=='new')return null;
+ // A stated included accessory is not a replacement-part listing.
+ const safetyTitle=title.replace(/(?:リモコン|内釜|内なべ|内鍋|フィルター|カバー)(?:付き|付属|搭載)/gu,'');
+ if(!title||title.length>300||unsafe.test(safetyTitle)||p.lookupCondition&&p.lookupCondition!=='new'||p.source==='yahoo'&&p.lookupCondition!=='new')return null;
  const id=validGTIN(p.lookupJAN)?p.lookupJAN:null;
  const kinds=Object.keys(categories).filter(k=>categories[k].match.test(title));
  if(kinds.length!==1)return null;
  const hits=[...new Map(modelHits(title).filter(x=>x.row[0]===kinds[0]&&brandMatches(title,x.row[1])).map(x=>[x.key,x])).values()];
- if(!hits.length)return null;
+ // A provider-supplied exact JAN can identify a listing that omits the
+ // model entirely. Never use it to override an explicit (possibly unknown)
+ // model, another known identity, an ambiguous catalogue row or brand/type.
+ if(!hits.length){
+   if(!id||modelHits(title).length)return null;
+   const looksLikeModel=[...title.matchAll(/[A-Z0-9]+(?:[-(._/][A-Z0-9]+\)?)*\)?/g)].some(m=>
+     /[A-Z]/.test(m[0])&&/\d/.test(m[0])&&!/^\d+(?:\.\d+)?(?:L|ML|LM|W|KWH|KG|G|MM|CM|M|V|HZ)$/.test(m[0])&&!/^(?:2K|4K|8K|E17|E26|GX53)$/.test(m[0]));
+   if(looksLikeModel||/型番|品番|型式|モデル/u.test(title))return null;
+   const janMatches=byJan.get(id)??[];
+   if(janMatches.length!==1||janMatches[0].row[0]!==kinds[0]||!brandMatches(title,janMatches[0].row[1]))return null;
+   hits.push(janMatches[0]);
+ }
  // Even with a JAN, never accept two distinct model identities in a listing.
  if(new Set(hits.map(x=>compact(x.row[2]))).size!==1)return null;
  let candidates=hits;

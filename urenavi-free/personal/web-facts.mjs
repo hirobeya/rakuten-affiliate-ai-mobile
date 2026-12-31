@@ -25,7 +25,7 @@ const sign = (env,p) => createHmac('sha256',env.PERSONAL_GITHUB_CLIENT_SECRET).u
 // source approval, signing key, owner, destination and expiry checks.
 const proofGate = e => e.PERSONAL_FIXTURES==='false' &&
   e.PERSONAL_TAVILY_FREE_CONFIRMED==='true' && !!e.PERSONAL_GITHUB_CLIENT_SECRET;
-const gate = e => proofGate(e) && !!e.PERSONAL_TAVILY_KEY;
+const gate = e => proofGate(e) && e.PERSONAL_TAVILY_SEARCH_ENABLED!=='false' && !!e.PERSONAL_TAVILY_KEY;
 export const webAvailable = e => gate(e) && (allowedProvider(e,'yahoo') || allowedProvider(e,'rakuten') || e.PERSONAL_ORIGIN==='https://urenavi-personal.hirobeya.workers.dev');
 function seal(env,p) {
   const value=Buffer.from(JSON.stringify(p)).toString('base64url');
