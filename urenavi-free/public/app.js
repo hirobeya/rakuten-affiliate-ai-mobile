@@ -21,7 +21,7 @@ function useRakutenHandoff(query,provider){return rakutenHandoff&&!available.rak
 let personalCandidates = [];
 const randomUsed = new Set();
 const discoveryKeywords = new Set();
-const discoveryTopics=['水筒','電気ケトル','電動掃除ブラシ','キッチンスケール','衣類スチーマー','デスクライト','折りたたみ傘','収納ボックス','モバイルモニター','携帯工具','炊飯器','電子レンジ','冷蔵庫'];
+const discoveryTopics=['水筒','電気ケトル','電動掃除ブラシ','キッチンスケール','衣類スチーマー','デスクライト','折りたたみ傘','収納ボックス','モバイルモニター','携帯工具','炊飯器','電子レンジ','冷蔵庫','シーリングライト','LED電球','テレビ'];
 const discoveryDate=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date());
 let discoveryDay=discoveryDate();
 function nextDiscoveryTopic() {

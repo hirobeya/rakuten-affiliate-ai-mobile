@@ -10,13 +10,16 @@ const target='https://store.shopping.yahoo.co.jp/example/product.html';
 const items=[
  ['象印 炊飯器 NW-BC10-BA','4974305232281','rice-cooker','最大炊飯容量 1L'],
  ['SHARP 電子レンジ RE-TS177-B 17L','4550556209847','microwave','総庫内容量 17L'],
- ['東芝 冷蔵庫 GR-A36SV(ZH) 356L','4904530148354','refrigerator','定格内容積 356L']
+ ['東芝 冷蔵庫 GR-A36SV(ZH) 356L','4904530148354','refrigerator','定格内容積 356L'],
+ ['MAXZEN LEDシーリングライト MCC-12HS01','4570216891540','light-output','全光束 5500lm'],
+ ['パナソニック LED電球 LDT8D-G/S/T6 E26','4549980204276','bulb','口金 E26'],
+ ['パナソニック テレビ TV-75W95B 75V型 4K','4549980896402','television','画面サイズ 75V型']
 ];
 const product=(i=0,extra={})=>({title:items[i][0],source:'yahoo',lookupCondition:'new',lookupJAN:items[i][1],productUrl:target,...extra});
 const request=(body)=>new Request(origin+'/api/personal-copy',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
 test('official bulk catalog: independent reviewed copy and distinct three-slot plans across genres without provider calls',async()=>{
  const app=personalWorker({auth:async()=>owner,providerFetch:()=>{throw Error('unexpected upstream request')}});
- assert.equal(energyStatus(env).rows,6342);
+ assert.equal(energyStatus(env).rows,24094);
  const mornings=new Set(),midday=new Set();
  for(let i=0;i<items.length;i++){
    const p=product(i), selection=energySelection(p,env,owner);
@@ -37,7 +40,7 @@ test('official bulk catalog: independent reviewed copy and distinct three-slot p
    const saved=threadsDraft({getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},owner,false);
    assert.equal(saved.save(body),true);assert.deepEqual(saved.load(),body);
  }
- assert.equal(mornings.size,3);assert.equal(midday.size,3);
+ assert.equal(mornings.size,items.length);assert.equal(midday.size,items.length);
 });
 test('catalog rejects wrong JAN, ambiguous or conflicting specs, used products and invalid signed access',()=>{
  for(const extra of [

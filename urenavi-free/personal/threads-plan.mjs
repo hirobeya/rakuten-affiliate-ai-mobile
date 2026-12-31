@@ -3,6 +3,16 @@ import { createHash } from 'node:crypto';
 // usage situations, not products or brands. The first two posts make no
 // assertion about the listed product, and never borrow its sales language.
 const facets = [
+  {key:'bulb',match:/口金 (?:E17|E26|GX53)/u,
+    morning:'電球を買い替えるとき、形が似ていても口金が合わずに困ることがありますね。今使っている電球の表示を確認しておきたいところです。',
+    midday:'電球の明るさは全光束のルーメン、電力はワットで比較。口金と器具の対応条件を先に確認してから選びたいですね。'},
+  {key:'light-output',match:/全光束 [\d.]+lm/u,
+    morning:'リビングでくつろぐ時間と、細かい作業をする時間では、欲しい明るさも変わりますよね。部屋ごとに何をするか考えてみませんか？',
+    midday:'照明器具の比較では、全光束と消費電力だけでなく、取り付け条件や照らす範囲も確認。部屋の広さと用途を合わせて考えたいですね。'},
+  {key:'television',match:/画面サイズ [\d.]+V型/u,
+    morning:'テレビを選ぶとき、画面の大きさだけ先に決めてしまいがちですね。いつも座る場所からどれくらい離れているか、測ってみませんか？',
+    midday:'画面サイズ、置き場所の寸法、普段の視聴時間。テレビの比較では、その三つと年間消費電力量も確認しておきたいですね。'},
+
   {key:'rice-cooker',match:/最大炊飯容量 [\d.]+L/u,
     morning:'朝食とお弁当のごはんを一度に炊く日もあれば、夕食だけのために炊く日もありますね。いつも一度に何合炊いているか、振り返ってみませんか？',
     midday:'炊飯器を比べるときは、最大炊飯容量だけでなく普段の炊飯量や使いたい機能を確認。年間消費電力量も選ぶ基準の一つに。'},
