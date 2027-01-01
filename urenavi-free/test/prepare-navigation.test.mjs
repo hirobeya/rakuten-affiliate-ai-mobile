@@ -303,9 +303,26 @@ test('cross-market handoff uses the canonical query once and refuses an unavaila
  const ctx={personalMode:'false',personalSearchBusy:false,leavingForRakuten:false,available:{yahoo:true,rakuten:false},rakutenHandoff:true,status:{textContent:''},find:k=>fields[k],sourceName:s=>s,load:(...args)=>{calls.push(args);return true;}};
  vm.createContext(ctx);vm.runInContext(block,ctx);
  assert.equal(vm.runInContext("searchOtherMarket('rakuten','メーカー HX-101')",ctx),true);
- assert.equal(calls.length,1);assert.equal(calls[0][0].keyword,'メーカー HX-101');assert.equal(calls[0][2],'rakuten');
+ assert.equal(calls.length,1);assert.equal(calls[0][0].keyword,'HX-101');assert.equal(calls[0][2],'rakuten');assert.equal(calls[0][4],'HX-101');
+ assert.equal(fields.keyword.value,'HX-101');
  assert.equal(fields['price'].value,'');assert.equal(fields['min-price'].value,'');
  ctx.rakutenHandoff=false;
  assert.equal(vm.runInContext("searchOtherMarket('rakuten','メーカー HX-101')",ctx),false);
  assert.equal(calls.length,1);assert.match(ctx.status.textContent,/通信は行っていません/);
+});
+
+
+test('cross-market search narrows only unique explicit model and filters exact candidate tokens',()=>{
+ const block=app.slice(app.indexOf('function searchOtherMarket('),app.indexOf('function search(mode)'));
+ const calls=[],fields=Object.fromEntries(['personal-provider','keyword','mode','min-price','price'].map(k=>[k,{value:'old',options:[{value:'rakuten'}],setCustomValidity:()=>{}}]));
+ const ctx={personalMode:'false',personalSearchBusy:false,leavingForRakuten:false,available:{rakuten:true},rakutenHandoff:false,status:{},find:k=>fields[k],sourceName:s=>s,load:(...args)=>{calls.push(args);return true;}};
+ vm.createContext(ctx);vm.runInContext(block,ctx);
+ vm.runInContext("searchOtherMarket('rakuten','コクヨ ハリナックスプレス 青 SLN-MPH105B')",ctx);
+ assert.equal(calls[0][0].keyword,'SLN-MPH105B');assert.equal(calls[0][4],'SLN-MPH105B');
+ vm.runInContext("searchOtherMarket('rakuten','メーカー ABC-123 XYZ-456')",ctx);
+ assert.equal(calls[1][0].keyword,'メーカー ABC-123 XYZ-456');assert.equal(calls[1][4],null);
+ const filter=app.split('\n').find(line=>line.includes('const matched = expectedModel'));
+ const products=[{title:'コクヨ SLN-MPH105B 青'},{title:'SLN-MPH105B2'},{title:'SLN-MPH105P'}];
+ const matched=vm.runInNewContext(filter+';matched',{expectedModel:'SLN-MPH105B',data:{products}});
+ assert.equal(matched.length,1);assert.equal(matched[0],products[0]);
 });

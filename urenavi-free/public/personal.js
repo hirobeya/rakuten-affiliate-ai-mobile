@@ -100,8 +100,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       }
     } catch {}
     officialProduct.textContent=selectedSource==='yahoo' && channel.value==='threads'?'Yahoo!公式商品ページでリンクを取得':'公式商品ページを開く';
-    linkState.hidden=info.fixture || officialProduct.hidden || selectedSource!=='yahoo' || channel.value!=='threads';
-    linkState.textContent=linkState.hidden?'':'正規リンク：未照合（Yahoo!公式発行リンクを本人が取得・確認）';
+    linkState.hidden=info.fixture || officialProduct.hidden || !['rakuten','yahoo'].includes(selectedSource) || channel.value!=='threads';
+    linkState.textContent=linkState.hidden?'':selectedSource==='rakuten'?'正規リンク：未照合（楽天APIの取得結果を照合）':'正規リンク：未照合（Yahoo!公式発行リンクを本人が取得・確認）';
     direct.hidden = info.fixture || officialProduct.hidden || selectedSource !== 'yahoo' || channel.value !== 'threads';
     if (selectedSource === "yahoo" && channel.value === "threads") linkUnavailable.hidden = true;
   }
@@ -395,7 +395,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   }
   function syncCombined() {
     combined.hidden = !canCombineLink();
-    if (!linkState.hidden) linkState.textContent=approvedLink && editorialTarget && info.approvedMedium===channel.value ? '正規リンク：照合済み' : '正規リンク：未照合（Yahoo!公式発行リンクを本人が取得・確認）';
+    if (!linkState.hidden) linkState.textContent=selectedSource==='rakuten' ? (approvedLink && rakutenLinkProof && rakutenLinkProof.until>Date.now() ? '正規リンク：照合済み' : '正規リンク：未照合・有効期限を確認') : approvedLink && editorialTarget && info.approvedMedium===channel.value ? '正規リンク：照合済み' : '正規リンク：未照合（Yahoo!公式発行リンクを本人が取得・確認）';
     const dailyLink = daily.querySelector('[data-daily-link]');
     if (dailyLink) dailyLink.hidden = combined.hidden;
   }

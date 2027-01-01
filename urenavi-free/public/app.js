@@ -306,7 +306,7 @@ find('compare').addEventListener('click', () => {
   showPanel('商品を比較', body);
 });
 
-async function load(query, title, provider = null, auto = false) {
+async function load(query, title, provider = null, auto = false, expectedModel = null) {
   if(leavingForRakuten)return false;
   if(personalMode==='false'&&personalSearchBusy)return false;
   // A deliberate fresh search is allowed only after the previous one has
@@ -351,7 +351,8 @@ async function load(query, title, provider = null, auto = false) {
     if (request.signal.aborted) return;
     const orderedCandidates = ['popular', 'commission', 'rate'].includes(sourceQuery.mode);
     const rankedMode = ['ranking', 'realtime', 'rising', 'trend', 'popular', 'commission', 'rate'].includes(sourceQuery.mode);
-    const candidates = rankedMode ? data.products.slice(0, 10) : data.products;
+    const matched = expectedModel ? data.products.filter(item => typeof item.title==='string' && (item.title.normalize('NFKC').toUpperCase().match(/[A-Z0-9-]+/g)??[]).includes(expectedModel)) : data.products;
+    const candidates = rankedMode ? matched.slice(0, 10) : matched;
     const items = candidates.map((item, index) => ({
       ...item, fetchedAt: data.fetchedAt, receivedAt: Date.now(), displayRank: orderedCandidates ? index + 1 : null
     }));
@@ -377,6 +378,7 @@ async function load(query, title, provider = null, auto = false) {
       search: '提供元の商品検索結果'
     }[sourceQuery.mode];
     if (basis) notes.push(basis);
+    if(expectedModel) notes.push('型番 '+expectedModel+' の一致候補（仕様・色・セット内容は要確認）');
     if (rankedMode) notes.push('上位最大10件を表示');
     if (!items.length && query.mode === 'detail') notes.push('保存した商品を取得できませんでした。販売終了などにより表示できない場合があります。');
     else if (!items.length) notes.push(query.mode === 'rising' ?
@@ -409,12 +411,18 @@ function searchOtherMarket(provider,keyword) {
   }
   const chooser=find('personal-provider');
   if(chooser && [...chooser.options].some(option=>option.value===provider))chooser.value=provider;
-  find('keyword').value=keyword;
+  // Query the single explicit alphanumeric model, not all merchant name/color words.
+  // A model match is only a candidate; existing independent evidence gates still apply.
+  const normalized=keyword.normalize('NFKC').toUpperCase();
+  const models=[...new Set((normalized.match(/(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9]{2,20}(?:-[A-Z0-9]{1,8})?(?![A-Z0-9-])/gu)??[]).filter(m=>/\d/.test(m)))];
+  const expectedModel=models.length===1?models[0]:null;
+  const queryKeyword=expectedModel??keyword;
+  find('keyword').value=queryKeyword;
   find('mode').value='search';
   find('min-price').value='';
   find('price').value='';
   find('price').setCustomValidity('');
-  return load({keyword,mode:'search'},'同じ商品の候補 ｜ '+sourceName(provider),provider);
+  return load({keyword:queryKeyword,mode:'search'},'同じ商品の候補 ｜ '+sourceName(provider),provider,false,expectedModel);
 }
 
 function search(mode) {
