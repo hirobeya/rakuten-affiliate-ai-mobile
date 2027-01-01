@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {personalWorker} from '../personal-worker.mjs';
-import {authorizeBridge,proxyRakuten,reservedProxyRakuten} from '../personal/rakuten-proxy.mjs';
+import {authorizeBridge,proxyRakuten,reservedProxyRakuten,checkBridgeAccess} from '../personal/rakuten-proxy.mjs';
 const env={PERSONAL_ORIGIN:'https://urenavi-personal.test.workers.dev',PERSONAL_FIXTURES:'false',PERSONAL_GITHUB_CLIENT_SECRET:'fixture-secret-only',PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET:'fixture-automation-secret'};
 const owner='github:53428262',now=Date.now();
 const params={mode:'search',keyword:'便利グッズ',minPrice:'1000',maxPrice:'5000'},intent=randomUUID();
@@ -62,4 +62,15 @@ test('reservation is settled only after a successful authenticated catalog respo
  const command=async(script)=>{if(script.includes('local current')){claims++;return 'send';}settlements++;return 1;};
  const result=await reservedProxyRakuten(params,intent,env,owner,command,async()=>{sends++;return Response.json({items:[item]});},now);
  assert.equal(result.status,200);assert.equal(claims,1);assert.equal(sends,1);assert.equal(settlements,1);
+});
+
+test('bridge check deliberately rejects its proof and classifies access without calling the provider',async()=>{
+ let count=0;
+ const reached=await checkBridgeAccess(env,owner,async(_url,init)=>{
+  count++;assert.equal(init.redirect,'manual');assert.equal(init.headers['X-Urenavi-Personal-Proof'],'diagnostic-invalid');assert.deepEqual(JSON.parse(init.body),{personal:true});
+  return Response.json({message:'本人専用検索の認証を確認できません。送信はありません。'},{status:403});
+ });
+ assert.deepEqual(reached,{state:'backend_reached',status:403});assert.equal(count,1);
+ assert.deepEqual(await checkBridgeAccess(env,owner,async()=>new Response(null,{status:302,headers:{location:'https://vercel.com/login?secret=discarded'}})),{state:'redirect',status:302,target:'vercel_login'});
+ assert.deepEqual(await checkBridgeAccess(env,owner,async()=>{throw new TypeError('sensitive error');}),{state:'transport_error'});
 });

@@ -83,3 +83,24 @@ export async function reservedProxyRakuten(params,intent,env,owner,command,send=
  if(failure)return failure;
  return {status:503,data:{message:result.state==='unconfirmed'?'楽天検索の結果保存を確認できません。再送せず停止しました。':'楽天検索の予約または前回の通信結果を確認できません。商品APIには新規送信していません。'}};
 }
+
+// A deliberately invalid proof can never reach the provider or its reservation.
+// Return only fixed diagnostic fields; never expose headers, body or redirect URLs.
+export async function checkBridgeAccess(env,owner,send=fetch){
+ if(!bridgeEnabled(env,owner)||!bridgeAccessConfigured(env))return {state:'configuration_required'};
+ try{
+  const response=await send(endpoint,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(8000),headers:{'Content-Type':'application/json','X-Urenavi-Personal-Proof':'diagnostic-invalid','x-vercel-protection-bypass':env.PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET},body:'{"personal":true}'});
+  const status=response.status;
+  if(status>=300&&status<400){
+   let target='unknown';try{const u=new URL(response.headers.get('location'),endpoint);target=u.hostname==='vercel.com'?'vercel_login':u.hostname===new URL(endpoint).hostname?'same_host':'other_host';}catch{}
+   return {state:'redirect',status,target};
+  }
+  if(response.headers.get('content-type')?.includes('application/json')){
+   const body=await response.json();
+   if(status===403&&body?.message==='本人専用検索の認証を確認できません。送信はありません。')return {state:'backend_reached',status};
+   if(status===405&&body?.message==='Method not allowed')return {state:'unexpected_backend_mode',status};
+   return {state:'unexpected_json',status};
+  }
+  return {state:'unexpected_response',status};
+ }catch(error){return {state:error?.name==='TimeoutError'||error?.name==='AbortError'?'timeout':'transport_error'};}
+}

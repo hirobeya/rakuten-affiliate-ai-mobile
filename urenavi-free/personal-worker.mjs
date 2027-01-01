@@ -1,6 +1,6 @@
 import {energySelection,energyCopySource,isEnergyToken,energyStatus} from './personal/energy-catalog.mjs';
 import {readHandoff, bridgeOwner} from './personal/bridge.mjs';
-import {authorizeBridge, bridgeEnabled, bridgeAccessConfigured, reservedProxyRakuten} from './personal/rakuten-proxy.mjs';
+import {authorizeBridge, bridgeEnabled, bridgeAccessConfigured, reservedProxyRakuten, checkBridgeAccess} from './personal/rakuten-proxy.mjs';
 import {publicDataAvailable,publicDataLookup,isPublicDataToken,searchPublicData,publicDataCopySource} from './personal/public-data.mjs';
 import { webAvailable, webLookup, searchWeb, webCopySource } from './personal/web-facts.mjs';
 import { apiCopyAvailable, apiCopyProof } from './personal/api-copy.mjs';
@@ -167,6 +167,15 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
         if (!body) return json({}, 400);
       }
       try {
+        if (url.pathname === '/api/personal-rakuten-bridge-check' && request.method === 'GET') {
+          if(!bridgeEnabled(env,owner))return json({},403);
+          const access=await checkBridgeAccess(env,owner,bridgeFetch);
+          let reservation={state:'unconfirmed'};
+          if(env.URENAVI_FREE_REDIS_URL&&env.URENAVI_FREE_REDIS_TOKEN){
+            try{reservation=await reservationDetails('rakuten-personal-bridge:'+owner,redisCommand(env.URENAVI_FREE_REDIS_URL,env.URENAVI_FREE_REDIS_TOKEN,redisFetch));}catch{}
+          }
+          return json({access,reservation},access.state==='backend_reached'?200:503);
+        }
         if (url.pathname === '/api/personal-status' && request.method === 'GET') {
           return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: { ...release,
               ...(liveMode(env) ? { yahoo: { status: '実検索有効', live: true } } : {}),
