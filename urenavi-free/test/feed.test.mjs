@@ -311,3 +311,12 @@ test('numeric household model is supported by exact identity or confirmed JAN, n
   assert.equal(independentMatch({...y,lookupJAN:'4901234567887'},env,owner),null);
   assert.equal(independentMatch({...y,title:row.name+' 3399'},env,owner),null);
 });
+
+
+test('verified existing numeric model tolerates nonnumeric color and product series labels, not other models',()=>{
+ const env={PERSONAL_ORIGIN:origin,PERSONAL_FIXTURES:'false',PERSONAL_GITHUB_CLIENT_SECRET:'test-only-secret'};
+ const item={source:'yahoo',productUrl:'https://store.shopping.yahoo.co.jp/other-shop/bottle.html',title:'サーモス JNL-S500 SN-WH 真空断熱ケータイマグ（JNL-S シリーズ） スノーホワイト',lookupCondition:'new'};
+ assert.ok(independentMatch(item,env,'test-owner')?.match.modelEvidence);
+ for(const suffix of [' JNL-S501',' APJ-500',' カバー',' 互換',' 750mL'])assert.equal(independentMatch({...item,title:item.title+suffix},env,'test-owner'),null);
+ assert.equal(independentMatch({...item,title:item.title.replace('サーモス','別メーカー')},env,'test-owner'),null);
+});

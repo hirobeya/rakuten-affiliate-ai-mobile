@@ -351,7 +351,13 @@ async function load(query, title, provider = null, auto = false, expectedModel =
     if (request.signal.aborted) return;
     const orderedCandidates = ['popular', 'commission', 'rate'].includes(sourceQuery.mode);
     const rankedMode = ['ranking', 'realtime', 'rising', 'trend', 'popular', 'commission', 'rate'].includes(sourceQuery.mode);
-    const matched = expectedModel ? data.products.filter(item => typeof item.title==='string' && (item.title.normalize('NFKC').toUpperCase().match(/[A-Z0-9-]+/g)??[]).includes(expectedModel)) : data.products;
+    const matched = expectedModel ? data.products.filter(item => {
+      if(typeof item.title!=='string')return false;
+      const name=item.title.normalize('NFKC').toUpperCase();
+      const models=[...new Set((name.match(/(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9]{2,20}(?:-[A-Z0-9]{1,8})?(?![A-Z0-9-])/gu)??[]).filter(m=>/\d/.test(m)))];
+      // Ignore accessory and altered product listings only in same-model search.
+      return models.length===1&&models[0]===expectedModel&&!/中古|互換|交換用|対応機種|専用ケース|ジャンク|別売|部品|セット|カバー|ポーチ|レフィル|詰め替え|名入れ|名前入り/u.test(name);
+    }) : data.products;
     const candidates = rankedMode ? matched.slice(0, 10) : matched;
     const items = candidates.map((item, index) => ({
       ...item, fetchedAt: data.fetchedAt, receivedAt: Date.now(), displayRank: orderedCandidates ? index + 1 : null

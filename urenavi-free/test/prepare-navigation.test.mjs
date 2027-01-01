@@ -321,8 +321,10 @@ test('cross-market search narrows only unique explicit model and filters exact c
  assert.equal(calls[0][0].keyword,'SLN-MPH105B');assert.equal(calls[0][4],'SLN-MPH105B');
  vm.runInContext("searchOtherMarket('rakuten','メーカー ABC-123 XYZ-456')",ctx);
  assert.equal(calls[1][0].keyword,'メーカー ABC-123 XYZ-456');assert.equal(calls[1][4],null);
- const filter=app.split('\n').find(line=>line.includes('const matched = expectedModel'));
- const products=[{title:'コクヨ SLN-MPH105B 青'},{title:'SLN-MPH105B2'},{title:'SLN-MPH105P'}];
+ const filter=app.slice(app.indexOf('    const matched = expectedModel'),app.indexOf('    const candidates = rankedMode'));
+ const products=[{title:'コクヨ SLN-MPH105B 青'},{title:'SLN-MPH105B2'},{title:'SLN-MPH105P'},{title:'SLN-MPH105B SLN-MPH105P'},{title:'SLN-MPH105B 専用ケース'},{title:'SLN-MPH105B 名入れ'}];
  const matched=vm.runInNewContext(filter+';matched',{expectedModel:'SLN-MPH105B',data:{products}});
  assert.equal(matched.length,1);assert.equal(matched[0],products[0]);
+ const color={title:'サーモス JNL-S500 SN-WH 真空断熱ケータイマグ（JNL-S シリーズ）'};
+ assert.equal(vm.runInNewContext(filter+';matched',{expectedModel:'JNL-S500',data:{products:[color]}})[0],color);
 });

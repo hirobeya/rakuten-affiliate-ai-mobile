@@ -31,7 +31,8 @@ const records = [
 const index = new Map();
 const canonical = new Map();
 const normalize = value => value.normalize('NFKC').toUpperCase();
-const modelTokens = title => [...new Set(normalize(title).match(/(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9]{2,20}(?:-[A-Z0-9]{1,8})?(?![A-Z0-9-])/gu) ?? [])];
+// Numeric model identifiers distinguish products; nonnumeric color and series codes do not.
+const modelTokens = title => [...new Set(normalize(title).match(/(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9]{2,20}(?:-[A-Z0-9]{1,8})?(?![A-Z0-9-])/gu) ?? [])].filter(token=>/\d/.test(token));
 for (const {paths,title,maker,spec,brand,category} of records) {
   const draft = plan(spec,title,brand);
   if (!draft) continue;
