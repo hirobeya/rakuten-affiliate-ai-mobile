@@ -191,7 +191,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           if (Object.keys(body).length!==1 || owner!==bridgeOwner) return json({},400);
           const product=readHandoff(body.ticket,env,owner);
           if(!product)return json({message:'引継ぎの有効期限または商品先を確認できません。'},400);
-          const selection=energySelection(product,env,owner,Date.now(),true) ?? publicDataLookup(product,env,owner,Date.now(),true) ?? webLookup(product,env,owner,Date.now(),true);
+          const selection=independentMatcher(env,owner)(product,true) ?? energySelection(product,env,owner,Date.now(),true) ?? publicDataLookup(product,env,owner,Date.now(),true) ?? webLookup(product,env,owner,Date.now(),true);
           if(!selection)return json({message:'商品型番を確定できません。別の商品を選んでください。'},422);
           return json({...product,selection});
         }
@@ -280,12 +280,12 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           if (result.state === 'completed') {
             const data = result.result;
             if (!Array.isArray(data.products)) return json(data);
+            const matchIndependent = independentMatcher(env,owner);
             if (provider === 'rakuten') return json({...data, products:data.products.map(p => {
               const proof=rakutenLinkProof(p,env,owner);
-              const selection = energySelection(p,env,owner) ?? publicDataLookup(p,env,owner) ?? webLookup(p,env,owner);
+              const selection = matchIndependent(p) ?? energySelection(p,env,owner) ?? publicDataLookup(p,env,owner) ?? webLookup(p,env,owner);
               return {...p,...(proof ? {rakutenLinkProof:proof} : {affiliateUrl:null}),...(selection ? {selection} : {})};
             })});
-            const matchIndependent = independentMatcher(env,owner);
             const known = new Set(editorialProducts(env).map(row=>row.target));
             return json({...data, products:data.products.map(p => {
               const {lookupJAN,lookupCondition,...publicProduct} = p;

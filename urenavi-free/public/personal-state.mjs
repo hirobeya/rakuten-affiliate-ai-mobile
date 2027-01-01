@@ -162,7 +162,7 @@ export function threadsDraft(storage, owner, fixture, now = Date.now) {
     if (fixture !== false || input?.channel !== 'threads') return null;
     const {provider} = input;
     if (!['yahoo','rakuten'].includes(provider)) return null;
-    if (input.input === 'C' && typeof input.target === 'string' && (provider === 'yahoo' && listing.test(input.target) || provider === 'rakuten' && /^https:\/\/item\.rakuten\.co\.jp\/[\w-]+\/[\w.-]+\/$/.test(input.target) && typeof input.webProof === 'string')) {
+    if (input.input === 'C' && typeof input.target === 'string' && (provider === 'yahoo' && listing.test(input.target) || provider === 'rakuten' && /^https:\/\/item\.rakuten\.co\.jp\/[\w-]+\/[\w.-]+\/$/.test(input.target) && (typeof input.webProof === 'string'||input.match!==undefined))) {
       const clean = {input:'C',provider,target:input.target,channel:'threads'};
       if (input.webProof !== undefined) {
         // Signed, owner-bound independent factual proof only; no API originals,
@@ -230,11 +230,12 @@ export function genericMeasures(spec) {
 }
 const modelPattern = /^[A-Z][A-Z0-9-]{2,23}$/;
 const validModel = model => typeof model === 'string' && modelPattern.test(model) && /\d/.test(model);
+const validSpecModel = model => validModel(model)||typeof model==='string'&&/^\d{4,12}$/.test(model);
 const modelTokens = value => value.normalize('NFKC').toUpperCase().match(/[A-Z0-9-]+/g) ?? [];
-export function validateGeneric(title,spec) {
+export function validateGeneric(title,spec,allowNumeric=false) {
   return typeof title === 'string' && title.length <= 100 && title === title.normalize('NFKC').trim() &&
     !/[\p{Cc}\p{Cf}:<>]|https?|www\.|交換用|互換|中古|ジャンク|専用ケース/u.test(title) &&
-    spec?.kind === 'generic' && Object.keys(spec).every(k=>['kind','model','field','additional'].includes(k)) && validModel(spec.model) &&
+    spec?.kind === 'generic' && Object.keys(spec).every(k=>['kind','model','field','additional'].includes(k)) && (allowNumeric?validSpecModel(spec.model):validModel(spec.model)) &&
     modelTokens(title).includes(spec.model) && Boolean(genericMeasures(spec));
 }
 export function extractOwnerSpec(note, listingTitle) {

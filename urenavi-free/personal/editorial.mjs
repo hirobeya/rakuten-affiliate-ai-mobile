@@ -1,5 +1,6 @@
 import { permittedFeed, permittedGTINs, permittedModels, validGTIN } from './feed.mjs';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import rakuten from '../lib/rakuten.js';
 const verifiedSources = new WeakSet();
 import { plan } from './scenes.mjs';
 // Checked manufacturer specs, 2026-12-16. Marketplace data is never a prompt.
@@ -50,6 +51,9 @@ for (const {paths,title,maker,spec,brand,category} of records) {
   }
 }
 const listing = /^https:\/\/store\.shopping\.yahoo\.co\.jp\/[\w-]+\/[\w.-]+\.html$/;
+const rakutenListing = /^https:\/\/item\.rakuten\.co\.jp\/[\w-]+\/[\w.-]+\/$/;
+const providerOf = target => typeof target==='string' && (listing.test(target)?'yahoo':rakutenListing.test(target)?'rakuten':null);
+const bridgeOwner='github:53428262';
 function matchSignature(secret, owner, target, source) {
   return createHmac('sha256',secret).update(JSON.stringify(['independent-gtin-v1',owner,target,source.gtin,source.grantHash])).digest('hex');
 }
@@ -68,8 +72,19 @@ function matchModel(p,env,owner,licensed) {
   // never overridden by a name match.
   const compact=value=>normalize(value).replace(/\s+/gu,'');
   for(const [key,source] of licensed){
-    if(!source || (p.lookupJAN && p.lookupJAN!==source.gtin) ||
-       compact(title)!==compact(source.title))continue;
+    if(!source || (p.lookupJAN && p.lookupJAN!==source.gtin))continue;
+    const same=compact(title)===compact(source.title);
+    const model=normalize(source.model);
+    // Exact full identity supports numeric-only models. For a longer seller
+    // title, require a unique alphanumeric model and exact brand/category,
+    // never a partial token or a different branded/accessory variant.
+    const tokens=title.match(/[A-Z0-9-]+/g)??[];
+    const brand=normalize(source.brand);
+    const brandMatch=/^[A-Z0-9-]+$/.test(brand)?tokens.includes(brand):title.includes(brand);
+    const namedModel=/[A-Z]/.test(model)&&/\d/.test(model)&&tokens.includes(model)&&
+      tokens.filter(t=>/[A-Z]/.test(t)&&/\d/.test(t)).every(t=>t===model);
+    const corroborated=!ambiguous&&brandMatch&&title.includes(normalize(source.category))&&namedModel;
+    if(!same&&!corroborated)continue;
     matches.push([key,{source}]);
   }
   if(matches.length!==1)return null;
@@ -80,9 +95,13 @@ export function independentMatcher(env, owner) {
   if (!owner || !env.PERSONAL_GITHUB_CLIENT_SECRET || env.PERSONAL_FIXTURES !== 'false') return () => null;
   const available = permittedGTINs(env,index);
   const licensed = permittedModels(env,index);
-  return p => {
-  if (p.source !== 'yahoo' || !listing.test(p.productUrl) || p.lookupCondition !== 'new' ||
-      typeof p.title !== 'string' || index.has(p.productUrl)) return null;
+  return (p,bridged=false) => {
+  if (!p || providerOf(p.productUrl)!==p.source || typeof p.title!=='string' || !p.title.trim() ||
+      p.title.length>300 || index.has(p.productUrl) ||
+      /中古|ジャンク|展示品|アウトレット|レンタル|未使用品/u.test(p.title)) return null;
+  if (p.source==='yahoo' ? p.lookupCondition!=='new' :
+      p.source!=='rakuten' || !(rakuten.rakutenLiveConfigured(env)||bridged===true&&owner===bridgeOwner) ||
+      (p.lookupCondition!==undefined&&p.lookupCondition!=='new')) return null;
   const source = validGTIN(p.lookupJAN) ? available.get(p.lookupJAN) : null;
   if (!source) return matchModel(p,env,owner,licensed);
   // Corroborate identity, never copy merchant specifications or seller claims.
@@ -91,31 +110,34 @@ export function independentMatcher(env, owner) {
   const tokens = title.match(/[A-Z0-9-]+/g) ?? [];
   const brand = source.brand.normalize('NFKC').toUpperCase();
   const brandMatch = /^[A-Z0-9-]+$/.test(brand) ? tokens.includes(brand) : title.includes(brand);
-  if (!brandMatch || !title.includes(source.category.normalize('NFKC').toUpperCase()) || !tokens.includes(model) ||
+  const conflicting = /^\d{4,12}$/.test(model) ? tokens.some(t=>/^\d{4,12}$/.test(t)&&t!==model&&t!==p.lookupJAN) :
+    tokens.some(t=>/[A-Z]/.test(t)&&/\d/.test(t)&&t!==model&&t!==brand);
+  if (conflicting || !brandMatch || !title.includes(source.category.normalize('NFKC').toUpperCase()) || !tokens.includes(model) ||
       /交換用|互換|対応機種|専用ケース|中古|ジャンク|部品|セット|いずれか|選べる/.test(title)) return null;
   return {independent:true,title:source.title,match:{gtin:source.gtin,signature:matchSignature(env.PERSONAL_GITHUB_CLIENT_SECRET,owner,p.productUrl,source)}};
   };
 }
-export const independentMatch = (p,env,owner) => independentMatcher(env,owner)(p);
+export const independentMatch = (p,env,owner,bridged=false) => independentMatcher(env,owner)(p,bridged);
 export function editorialSource(body, env, owner) {
-  if (env.PERSONAL_FIXTURES !== 'false' || body.provider !== 'yahoo' ||
+  if (env.PERSONAL_FIXTURES !== 'false' || providerOf(body.target)!==body.provider ||
+      !['yahoo','rakuten'].includes(body.provider) || (body.provider==='rakuten' && (!body.match || owner!==bridgeOwner&&!rakuten.rakutenLiveConfigured(env))) ||
       !['threads','instagram'].includes(body.channel) ||
       Object.keys(body).some(k => !['input','provider','target','channel','edited','action','reviewKey','match'].includes(k))) return null;
   let source;
   if (body.match !== undefined) {
     const m = body.match;
-    if (!owner || !env.PERSONAL_GITHUB_CLIENT_SECRET || !listing.test(body.target) ||
+    if (!owner || !env.PERSONAL_GITHUB_CLIENT_SECRET || !providerOf(body.target) ||
         !m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).length !== 2 || typeof m.signature !== 'string' || !/^[a-f0-9]{64}$/.test(m.signature)) return null;
     if (typeof m.modelEvidence==='string' && /^[a-f0-9]{64}$/.test(m.modelEvidence)) {
       const record=canonical.get(m.modelEvidence);
       const approved=record?.source ?? permittedModels(env,index).get(m.modelEvidence);
       if (!approved || !timingSafeEqual(Buffer.from(m.signature,'hex'),Buffer.from(modelSignature(env.PERSONAL_GITHUB_CLIENT_SECRET,owner,body.target,m.modelEvidence),'hex'))) return null;
-      source=Object.freeze({...approved,target:body.target});
+      source=Object.freeze({...approved,provider:body.provider,target:body.target});
     } else {
       if (!validGTIN(m.gtin)) return null;
       const record = permittedGTINs(env,index).get(m.gtin);
       if (!record || !timingSafeEqual(Buffer.from(m.signature,'hex'),Buffer.from(matchSignature(env.PERSONAL_GITHUB_CLIENT_SECRET,owner,body.target,record),'hex'))) return null;
-      source = Object.freeze({...record,target:body.target});
+      source = Object.freeze({...record,provider:body.provider,target:body.target});
     }
   } else source = index.get(body.target) ?? permittedFeed(env,index).get(body.target);
   if (source) verifiedSources.add(source);

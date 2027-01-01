@@ -69,7 +69,7 @@ function genericSpec(row,title) {
   }
   const [field,...additional] = measures;
   const spec = {kind:'generic',model:row.model.toUpperCase(),field,...(additional.length ? {additional} : {})};
-  return validateGeneric(title,spec) ? spec : null;
+  return validateGeneric(title,spec,true) ? spec : null;
 }
 function prepare(row, host) {
   if (typeof row.brand !== 'string' || !/^[\p{L}\p{N} -]{1,32}$/u.test(row.brand) ||

@@ -89,7 +89,7 @@ const rules = [
 export function plan(spec, name, brand) {
   if (!spec || !name) return null;
   if (spec.kind === 'generic') {
-    if (!validateGeneric(name,spec)) return null;
+    if (!validateGeneric(name,spec,true)) return null;
     const {label,value} = spec.field;
     const measures = genericMeasures(spec);
     const fact = measures.map(f=>f.label+' '+f.value).join('。');

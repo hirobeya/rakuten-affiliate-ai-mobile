@@ -13,7 +13,7 @@ const line = s => typeof s === 'string' ? s.normalize('NFKC').trim() : '';
 function publicationText(body, text) {
   if (body.channel !== 'threads') return 'PR\n\n' + text;
   if (body.provider === 'yahoo') return ['PR', text, '▼Yahoo!ショッピングで見る'].join('\n\n');
-  if (body.provider === 'rakuten' && body.webProof) return ['PR', text, '▼楽天市場で見る'].join('\n\n');
+  if (body.provider === 'rakuten' && (body.webProof||body.match)) return ['PR', text, '▼楽天市場で見る'].join('\n\n');
   return 'PR\n' + text;
 }
 

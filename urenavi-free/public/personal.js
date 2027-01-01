@@ -224,7 +224,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     discover.click();
   });
   function canGenerateCurrent() {
-    return channel.value==='threads' && (selectedSource==='rakuten' ? Boolean(selection?.web) : selectedSource==='yahoo' &&
+    return channel.value==='threads' && (selectedSource==='rakuten' ? Boolean(selection?.web||selection?.independent) : selectedSource==='yahoo' &&
       (library.has(productUrl.value) || selection?.web || selection?.api ||
         selection?.independent || selection?.local));
   }
@@ -428,7 +428,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     candidatePanel.hidden = true;
     localFacts.hidden = info.fixture || selectedSource !== 'yahoo' || channel.value === 'room' ||
       !productUrl.readOnly || library.has(target) || selection?.independent || selection?.api || selection?.web || !target.startsWith('https://store.shopping.yahoo.co.jp/');
-    if (channel.value === 'room' || (selectedSource !== 'yahoo' && !(selectedSource==='rakuten' && selection?.web))) return;
+    if (channel.value === 'room' || (selectedSource !== 'yahoo' && !(selectedSource==='rakuten' && (selection?.web||selection?.independent)))) return;
     if (selection && !selection.local && !selection.independent && !selection.api && !selection.web && channel.value !== info.approvedMedium) clearSelection();
     if (selection && !selection.independent && !selection.api && !selection.web && !verified) {
       details.textContent = selection.title+' ｜ '+(selection.fact ?? (selection.spec.kind === 'generic' ? selection.spec.field.label+' '+selection.spec.field.value : Object.entries(selection.spec).filter(([k])=>k!=='kind')
@@ -460,7 +460,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
           return;
         }
       }
-      const input = selection?.web ? {input:'C',webProof:selection.proof,provider:selectedSource,target,channel:channel.value} : selection?.api ? {input:'A',sourceProof:selection.proof,provider:'yahoo',target,channel:channel.value} : selection?.independent ? {input:'C',match:selection.match,provider:'yahoo',target,channel:channel.value} :
+      const input = selection?.web ? {input:'C',webProof:selection.proof,provider:selectedSource,target,channel:channel.value} : selection?.api ? {input:'A',sourceProof:selection.proof,provider:'yahoo',target,channel:channel.value} : selection?.independent ? {input:'C',match:selection.match,provider:selectedSource,target,channel:channel.value} :
         selection ? {input:'B',selection,confirmed:true,provider:'yahoo',target,channel:channel.value} : {input:'C', provider:'yahoo', target, channel:channel.value};
       const result = await request('/api/personal-copy', input);
       if (token !== revision || target !== productUrl.value) return;
@@ -983,7 +983,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     persist();
     updateProductLinks();
     linkDetails.open = Boolean(affiliateUrl.value);
-    const automatic=!info.fixture && (selectedSource==='rakuten' ? Boolean(selection?.web) : selectedSource==='yahoo' && (library.has(productUrl.value) || selection?.web || selection?.api || selection?.independent));
+    const automatic=!info.fixture && (selectedSource==='rakuten' ? Boolean(selection?.web||selection?.independent) : selectedSource==='yahoo' && (library.has(productUrl.value) || selection?.web || selection?.api || selection?.independent));
     // Show the selected product and progress immediately, including random selection.
     note.textContent = '商品仕様を確認し、紹介文とThreads投稿を作成中です…';
     showView('prepare',true);

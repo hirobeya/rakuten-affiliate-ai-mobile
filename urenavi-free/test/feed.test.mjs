@@ -264,3 +264,50 @@ test('household capabilities from licensed unregistered products create distinct
   }
   assert.equal(topics.size,cases.length);
 });
+
+test('one independent licensed model is reusable on both markets without passing the old affiliate link or contacting a source',async()=>{
+  const owner='github:53428262';
+  const worker=personalWorker({auth:async()=>owner,providerFetch:async()=>{throw new Error('unexpected upstream')}});
+  const row={'@type':'Product',brand:'検証メーカー',model:'HX-101',category:'保存容器',name:'検証メーカー 保存容器 HX-101',
+    url:'https://maker.example/hx101',gtin:'4901234567894',
+    additionalProperty:[{'@type':'PropertyValue',name:'機能',value:'積み重ねて収納できる'}]};
+  const env={...environment([row]),PERSONAL_GITHUB_CLIENT_SECRET:'test-only-secret'};
+  const yahoo={source:'yahoo',productUrl:'https://store.shopping.yahoo.co.jp/newseller/item.html',title:row.name+' 収納用品',lookupCondition:'new',lookupJAN:row.gtin};
+  const rakuten={source:'rakuten',productUrl:'https://item.rakuten.co.jp/newseller/item/',title:row.name+' 収納用品'};
+  const y=independentMatch(yahoo,env,owner);
+  const r=independentMatch(rakuten,env,owner,true);
+  assert.ok(y?.independent);assert.ok(r?.independent);
+  assert.equal(independentMatch(rakuten,env,owner),null);
+  assert.equal(independentMatch(rakuten,env,'another-owner',true),null);
+  assert.notEqual(y.match.signature,r.match.signature);
+  const send=body=>worker.fetch(new Request(origin+'/api/personal-copy',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
+  const input={input:'C',provider:'rakuten',channel:'threads',target:rakuten.productUrl,match:r.match};
+  const draft=await (await send(input)).json();
+  assert.match(draft.text,/積み重ねて収納できる/);assert.match(draft.text,/▼楽天市場で見る/);
+  assert.equal(draft.plan.posts.length,3);
+  assert.equal((await send({...input,action:'copy',edited:draft.original,reviewKey:draft.reviewKey})).status,200);
+  assert.equal((await send({...input,match:y.match})).status,400);
+  assert.equal((await send({...input,provider:'yahoo'})).status,400);
+  assert.equal((await send({...input,target:'https://item.rakuten.co.jp/other/store/'})).status,400);
+  for(const patch of [{title:row.name+' HX-102'},{title:row.name+' 交換用'},{title:row.name+' 中古'},{lookupCondition:'used'}])assert.equal(independentMatch({...rakuten,...patch},env,owner,true),null);
+  const memory=new Map(),storage={getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v)};
+  const saved=threadsDraft(storage,owner,false);
+  assert.equal(saved.save(input),true);assert.deepEqual(saved.load(),input);
+  assert.equal((await send(saved.load())).status,200);
+  assert.equal(saved.save({...input,match:undefined}),false);
+});
+
+test('numeric household model is supported by exact identity or confirmed JAN, never a number in an ambiguous product title',async()=>{
+  const row={'@type':'Product',brand:'検証メーカー',model:'3398',category:'キッチン収納用品',name:'検証メーカー キッチン収納用品 3398',
+    url:'https://maker.example/3398',gtin:'4901234567894',
+    additionalProperty:[{'@type':'PropertyValue',name:'機能',value:'マグネットで固定できる'}]};
+  const env={...environment([row]),PERSONAL_GITHUB_CLIENT_SECRET:'test-only-secret'},owner='github:53428262';
+  const product={source:'rakuten',productUrl:'https://item.rakuten.co.jp/test/3398/',title:row.name};
+  assert.ok(independentMatch(product,env,owner,true));
+  for(const title of [row.name+' 3399', row.name+' お買い得',row.name+' 中古',row.name.replace('3398','33980')])
+    assert.equal(independentMatch({...product,title},env,owner,true),null);
+  const y={...product,source:'yahoo',productUrl:'https://store.shopping.yahoo.co.jp/test/3398.html',title:row.name+' 収納',lookupCondition:'new',lookupJAN:row.gtin};
+  assert.ok(independentMatch(y,env,owner));
+  assert.equal(independentMatch({...y,lookupJAN:'4901234567887'},env,owner),null);
+  assert.equal(independentMatch({...y,title:row.name+' 3399'},env,owner),null);
+});
