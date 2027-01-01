@@ -288,7 +288,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       if(otherMarket)daily.append(otherMarket,element('p','候補の型番・仕様を照合し、リンクは通販サイトごとに準備します。','meta'));
     }
     daily.append(element('h3', '今日のThreads投稿（3本）'),
-      ...(selection?.catalog?[element('p','販売店の記載値に基づく下書きです。メーカー確認済みではありません。投稿前に商品ページで仕様を確認してください。','meta')]:[]),
+      ...(selection?.catalog?[element('p',selection.family?'複数仕様の掲載商品です。商品名に記載された容量候補のみを紹介します。個々の仕様・価格・在庫は商品ページで確認してください。':'販売店の記載値に基づく下書きです。メーカー確認済みではありません。投稿前に商品ページで仕様を確認してください。','meta')]:[]),
       element('p', '朝・昼は商品を宣伝しない投稿。夜はPRと公式リンクで紹介します。投稿前に内容を確認し、必要ならThreadsで編集してください。広告にあたる内容を追加する際はPR表記を付けてください。', 'meta'));
     const labels = ['朝｜共感', '昼｜役立つ情報', '夜｜商品紹介（PR）'];
     for (const [index, post] of plan.posts.entries()) {

@@ -99,3 +99,18 @@ test('proxy explicitly ranks returned candidates without a second provider reque
   assert.deepEqual(result.data.products.map(p=>p.code),order);
  }
 });
+test('authenticated search keeps an explicit listing family and returns a signed draft, without extra search',async()=>{
+ const configured={...env,URENAVI_FREE_REDIS_URL:'https://fixture.upstash.io',URENAVI_FREE_REDIS_TOKEN:'fixture',PERSONAL_UPSTASH_EMAIL:'fixture@example.invalid',PERSONAL_UPSTASH_API_KEY:'fixture-key'};
+ let sends=0,reservations=0;
+ const app=personalWorker({auth:async()=>owner,providerFetch:()=>{throw Error('no direct search');},
+  usageFetch:async url=>Response.json(url.endsWith('/databases')?[{database_id:'96ad0856-03b1-4ee7-9666-e81abd0349e1',endpoint:'fixture',type:'free',state:'active',auto_upgrade:false,db_request_limit:500000}]:{total_monthly_requests:1}),
+  redisFetch:async()=>Response.json({result:++reservations===1?'send':1}),
+  bridgeFetch:async()=>{sends++;return Response.json({items:[{...item,itemName:'水筒 350ml 500ml 600ml AB-350 AB-500 AB-600'},{...item,itemCode:'shop:124',itemName:'水筒 AB-350 AB-500'}]});}});
+ const query='/api/catalog?'+new URLSearchParams({...params,operationId:randomUUID()});
+ const response=await app.fetch(new Request(env.PERSONAL_ORIGIN+query,{headers:{'Sec-Fetch-Site':'same-origin'}}),configured);
+ assert.equal(response.status,200);
+ const {products}=await response.json();
+ assert.equal(products[0].identityState,'family');assert.equal(products[0].selection.family,true);
+ assert.equal(products[1].identityState,'ambiguous');assert.equal(products[1].selection,undefined);
+ assert.equal(sends,1);
+});

@@ -19,10 +19,40 @@ const positive='([1-9]\\d{0,4}(?:\\.\\d{1,2})?|0\\.\\d{1,2})';
 const unique=values=>{const set=new Set(values);return set.size===1?[...set][0]:null;};
 const canonical=(v,u)=>Number(v)+({ml:'mL',l:'L',g:'g',kg:'kg',mm:'mm',cm:'cm'}[u.toLowerCase()]??u);
 
+// A listing is not a SKU. For a family, use only the explicit list of
+// advertised capacity choices, not inferred specifications of any variant.
+function familyFacts(product,title) {
+  if ((product.lookupCondition!=null&&product.lookupCondition!=='new') ||
+      /中古|ジャンク|展示品|アウトレット|レンタル|未使用品|互換|交換用|対応機種|専用ケース|部品のみ|別売|セット|参考値|目安|最大値|対象外|非対応/u.test(title)) return null;
+  const category=title.match(categories)?.[0];
+  if(!category)return null;
+  const units=[...title.matchAll(/(?<![\d.])([1-9]\d{0,3}(?:\.\d{1,2})?|0\.\d{1,2})\s*(ml|l)(?![a-z0-9])/giu)];
+  // Require one continuous list; references scattered across the title
+  // (e.g. compatibility or separate items) are not a choice list.
+  const groups=[];
+  for(const m of units){
+    const group=groups.at(-1),last=group?.at(-1);
+    if(last&&/^[\s/／・、,]+$/u.test(title.slice(last.index+last[0].length,m.index)))group.push(m);
+    else groups.push([m]);
+  }
+  const lists=groups.filter(g=>g.length>=2);
+  if(lists.length!==1)return null;
+  const list=lists[0];
+  const values=[...new Map(list.map(m=>[Number(m[1])*(m[2].toLowerCase()==='l'?1000:1),canonical(m[1],m[2])])).values()];
+  if(values.length<2||values.length>8||units.length!==list.length||
+     /(?:以上|以下|未満|以内|程度|から|まで|相当|対応|用|別売)/u.test(title.slice(list.at(-1).index+list.at(-1)[0].length).trim().split(/[\s、。]/u)[0]))return null;
+  return {title:category,family:true,measures:[{label:'商品名記載の容量候補',value:values.join('・')}]};
+}
+
 export function catalogueFacts(product,rawDescription) {
-  if (!product||listingIdentity(product)==='ambiguous'||typeof product.title!=='string'||typeof rawDescription!=='string'||
-      rawDescription.length>12000) return null;
+  if (!product||typeof product.title!=='string'||product.title.length>300)return null;
   const title=product.title.normalize('NFKC');
+  const family=familyFacts(product,title);if(family)return family;
+  if(typeof rawDescription!=='string'||rawDescription.length>12000)return null;
+  // Never reinterpret a multi-capacity title as a single SKU if the list
+  // did not establish a coherent family.
+  if([...title.matchAll(/(?<![\d.])(?:[1-9]\d{0,3}(?:\.\d{1,2})?|0\.\d{1,2})\s*(?:ml|l)(?![a-z0-9])/giu)].length>1 ||
+     listingIdentity(product)==='ambiguous')return null;
   const desc=rawDescription.normalize('NFKC').replace(/<br\s*\/?\s*>/gi,'\n').replace(/<[^>]*>/g,' ');
   if(ambiguous.test(title+' '+desc))return null;
   const category=title.match(categories)?.[0];
@@ -54,6 +84,14 @@ export function catalogueFacts(product,rawDescription) {
 }
 function draft(f) {
   const field=f.measures[0];
+  if(f.family){
+    if(field.label!=='商品名記載の容量候補')return null;
+    return {fact:field.label+' '+field.value,text:[
+      f.title+'を選ぶとき、'+(/水筒|マグボトル/.test(f.title)?'普段の外出時間や一度に飲む量':'普段一度に使う量')+'に合う容量を考えてみませんか？',
+      'この'+f.title+'の商品名には'+field.value+'の容量が記載されています。',
+      '使う場面によって必要な量は違います。自分に必要な容量と、各タイプの仕様・価格は商品ページで確かめてください。'
+    ].join('\n\n')};
+  }
   const hooks={
    '重量':['よく使う道具は、出し入れするときの重さも気になりますね。','今使っている道具の重さと比べて、普段の扱い方に合うか確認してみませんか？'],
    '容量':['毎日使うものは、必要な量に合わせて選びたいですね。','一度に使う量を考えて、容量が自分の暮らしに合うか確かめたい方に。'],
@@ -79,7 +117,7 @@ export function catalogDraftProof(product,description,env,owner,now=Date.now()) 
      !threadsPlan({channel:'threads'},{text:'PR\n\n'+generated.text,original:generated.text,title:facts.title,evidence:generated.fact}))return null;
   const value={owner,provider:product.source,target:product.productUrl,...facts,until:now+15*60000};
   const encoded=Buffer.from(JSON.stringify(value)).toString('base64url');
-  return {api:true,catalog:true,title:facts.title,proof:encoded+'.'+sign(env.PERSONAL_GITHUB_CLIENT_SECRET,encoded)};
+  return {api:true,catalog:true,...(facts.family?{family:true}:{}),title:facts.title,proof:encoded+'.'+sign(env.PERSONAL_GITHUB_CLIENT_SECRET,encoded)};
 }
 export function catalogDraftSource(body,env,owner,now=Date.now()){
   if(!allowed(env,owner)||body.input!=='C'||body.channel!=='threads'||!targetOK(body.provider,body.target)||

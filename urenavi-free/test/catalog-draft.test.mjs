@@ -36,3 +36,19 @@ test('conflicting values, variants, ambiguous models, guesses, ranges and zero c
  assert.equal(catalogDraftProof(p,'重量: 500g',{...env,PERSONAL_FIXTURES:'true'},owner,now),null);
  assert.equal(catalogueFacts(p,'重量: 約500g').measures[0].value,'約500g');
 });
+test('a multi-capacity listing is described as a listing, never a single SKU',()=>{
+ for(const source of ['rakuten','yahoo']){
+  const p=product(source,'水筒 350ml 500ml 600ml AB-350 AB-500 AB-600 食洗機対応');
+  const desc='AB-350 重量: 170g。AB-500 重量: 230g。AB-600 重量: 270g。';
+  const selection=catalogDraftProof(p,desc,env,owner,now);
+  assert.equal(selection?.family,true);
+  const body={input:'C',provider:source,channel:'threads',target:p.productUrl,catalogProof:selection.proof};
+  const result=catalogDraftSource(body,env,owner,now);
+  assert.match(result.text,/商品名には350mL・500mL・600mL/);
+  assert.doesNotMatch(result.text,/食洗機|重量|170g|230g|270g|AB-/);
+  assert.equal(threadsPlan(body,{text:'PR\n\n'+result.text,original:result.text,title:result.title,evidence:result.fact})?.posts.length,3);
+ }
+ for(const title of ['水筒 350ml 500ml 交換用','水筒 350ml 500ml 対応機種','中古 水筒 350ml 500ml','水筒 350ml 500ml セット','水筒 350ml 500ml用','水筒 350ml ABC-350 500ml ABC-500','水筒 350ml 0.35L','水筒 350ml 500ml 600ml 1L 700ml用']){
+  assert.equal(catalogueFacts(product('rakuten',title),'重量: 200g'),null,title);
+ }
+});

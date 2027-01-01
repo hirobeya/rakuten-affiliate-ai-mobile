@@ -9,8 +9,9 @@ test('owner can review and copy original catalogue draft with provider link cue,
  const forbid=()=>{throw Error('no upstream calls');};
  const worker=personalWorker({auth:async()=>owner,providerFetch:forbid,redisFetch:forbid,usageFetch:forbid,bridgeFetch:forbid});
  for(const [provider,target] of [['rakuten','https://item.rakuten.co.jp/shop/x/'],['yahoo','https://store.shopping.yahoo.co.jp/shop/x.html']]){
-  const selection=catalogDraftProof({source:provider,title:'収納ボックス KX-123',productUrl:target},'外寸: 幅40×奥行30×高さ20cm',env,owner);
-  assert.ok(selection);
+  for(const [title,description,family] of [['収納ボックス KX-123','外寸: 幅40×奥行30×高さ20cm',false],['水筒 350ml 500ml 600ml AB-350 AB-500 AB-600',undefined,true]]){
+  const selection=catalogDraftProof({source:provider,title,productUrl:target},description,env,owner);
+  assert.ok(selection);assert.equal(Boolean(selection.family),family);
   const body={input:'C',provider,target,channel:'threads',catalogProof:selection.proof};
   const send=async b=>worker.fetch(new Request(origin+'/api/personal-copy',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(b)}),env);
   const response=await send(body);assert.equal(response.status,200);
@@ -19,5 +20,7 @@ test('owner can review and copy original catalogue draft with provider link cue,
   const copy=await send({...body,edited:data.original,reviewKey:data.reviewKey,action:'copy'});assert.equal(copy.status,200);
   assert.equal((await copy.json()).text,data.text);
   assert.equal((await send({...body,edited:'未確認の改変',reviewKey:data.reviewKey,action:'copy'})).status,409);
+  if(family)assert.match(data.original,/商品名には350mL・500mL・600mL/);
+  }
  }
 });

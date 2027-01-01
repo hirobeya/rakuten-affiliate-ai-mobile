@@ -387,3 +387,12 @@ test('automatic search stops rather than select an ambiguous or unidentified pro
  vm.runInNewContext(block,ctx);await action();assert.equal(searches,1);
  assert.match(ctx.todayProgress.textContent,/2件.*仕様確認済み0件.*条件不明1件.*型番未確定1件/);
 });
+test('signed listing-family draft is eligible without a single-SKU identity or a second search',async()=>{
+ const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
+ let action;const chosen=[];
+ const item={source:'rakuten',rating:4.5,reviews:101,receivedAt:Date.now()};
+ const ctx={leavingForRakuten:false,rakutenHandoff:false,selectedProvider:()=>null,todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{},
+ personalCandidates:[{...item,code:'conflict',identityState:'ambiguous',selection:{independent:true}},{...item,code:'family',identityState:'family',selection:{api:true,catalog:true,family:true}}],randomUsed:new Set(),available:{rakuten:true},
+ load:async()=>{throw Error('no extra search');},prepareProduct:async p=>{chosen.push(p.code);return {ok:true};}};
+ vm.runInNewContext(block,ctx);await action();assert.deepEqual(chosen,['family']);
+});
