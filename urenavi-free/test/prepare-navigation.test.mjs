@@ -211,23 +211,16 @@ test('Rakuten combined copying requires an approved text, link and unexpired API
   assert.equal(vm.runInContext('canCombineLink()',ctx),false);
 });
 
-test('personal Rakuten search keeps the original form and hands off once without sending a product API request',async()=>{
+test('personal Rakuten search remains in the original view and uses the same-origin reserved catalog',()=>{
   const helper=app.slice(app.indexOf('let rakutenHandoff='),app.indexOf('let personalCandidates'));
-  const load=app.slice(app.indexOf('async function load('),app.indexOf("  // A deliberate fresh search",app.indexOf('async function load(')))+'\n}';
-  let paths=[],calls=0;
-  const fields={disabled:false},today={disabled:false};
-  const ctx={personalMode:'false',personalSearchBusy:false,available:{rakuten:false,yahoo:true},find:id=>id==='personal-provider'?{value:'rakuten'}:fields,status:{},todayButton:today,document:{createElement:()=>({click(){assert.equal(this.referrerPolicy,'origin');paths.push(this.href);},remove(){}}),body:{append(){}}},fetch:()=>{calls++;}};
-  vm.createContext(ctx);vm.runInContext(helper+load,ctx);
-  vm.runInContext('rakutenHandoff=true',ctx);
-  const payload={keyword:'デスクライト',mode:'popular',minPrice:'2000',maxPrice:'8000'};
-  ctx.payload=payload;
-  await vm.runInContext("load(payload,'検索結果')",ctx);
-  await vm.runInContext("load(payload,'検索結果')",ctx);
-  assert.equal(calls,0);assert.equal(paths.length,1);assert.equal(fields.disabled,true);
-  const url=new URL(paths[0]);
-  assert.equal(url.hostname,'rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app');
-  assert.deepEqual(JSON.parse(decodeURIComponent(url.hash.split('=')[1])),{...payload,auto:false});
-  assert.match(source,/location.hash.match\(\/\^#view=/);
+  const ctx={personalMode:'false',available:{rakuten:false,yahoo:true},find:()=>({value:'rakuten'})};
+  vm.createContext(ctx);vm.runInContext(helper+'\nrakutenHandoff=true',ctx);
+  assert.equal(vm.runInContext("useRakutenHandoff({keyword:'デスクライト',mode:'popular'},'rakuten')",ctx),true);
+  assert.equal(vm.runInContext("useRakutenHandoff({mode:'ranking'},'rakuten')",ctx),false);
+  const load=app.slice(app.indexOf('async function load('),app.indexOf('function searchOtherMarket('));
+  assert.doesNotMatch(load,/vercel\.app|link\.click\(/);
+  assert.match(load,/\/api\/catalog\?/);
+  assert.match(load,/operationId:crypto\.randomUUID\(\)/);
 });
 
 test('a settled insufficient web lookup can explicitly continue official-source discovery once without another product search',async()=>{

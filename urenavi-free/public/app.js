@@ -17,7 +17,7 @@ let personalSearchBusy=false;
 let rakutenHandoff=false;
 let leavingForRakuten=false;
 function selectedProvider(){return find('personal-provider')?.value || null;}
-function useRakutenHandoff(query,provider){return rakutenHandoff&&!available.rakuten&&(provider==='rakuten'||(!provider&&selectedProvider()==='rakuten'))&&['search','popular','budget','commission'].includes(query.mode)&&typeof query.keyword==='string'&&query.keyword.trim();}
+function useRakutenHandoff(query,provider){return rakutenHandoff&&!available.rakuten&&(provider==='rakuten'||(!provider&&selectedProvider()==='rakuten'))&&['search','popular','budget','commission'].includes(query.mode)&&typeof query.keyword==='string'&&Boolean(query.keyword.trim());}
 let personalCandidates = [];
 const randomUsed = new Set();
 const discoveryKeywords = new Set();
@@ -309,17 +309,6 @@ find('compare').addEventListener('click', () => {
 async function load(query, title, provider = null, auto = false) {
   if(leavingForRakuten)return false;
   if(personalMode==='false'&&personalSearchBusy)return false;
-  if(useRakutenHandoff(query,provider)){
-    leavingForRakuten=true;
-    status.textContent='楽天市場の商品検索へ接続しています。';
-    find('search-fields').disabled=true;
-    if(todayButton)todayButton.disabled=true;
-    const link=document.createElement('a');
-    link.href='https://rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app/app.html#urenavi-search='+encodeURIComponent(JSON.stringify({...query,auto}));
-    link.referrerPolicy='origin';
-    document.body.append(link);link.click();link.remove();
-    return false;
-  }
   // A deliberate fresh search is allowed only after the previous one has
   // settled. Never abort an in-flight personal provider request on a tap.
   if(personalMode==='false')personalSearchBusy=true;
@@ -345,7 +334,7 @@ async function load(query, title, provider = null, auto = false) {
     window.scrollTo({ top: Math.max(0, window.scrollY + titleNode.getBoundingClientRect().top - offset), behavior: 'instant' });
   });
   const chosen = selectedProvider();
-  const providers = provider ? [provider] : chosen ? (available[chosen] ? [chosen] : []) : ['rakuten', 'yahoo'].filter(source => available[source]);
+  const providers = provider ? [provider] : chosen ? (available[chosen] || useRakutenHandoff(query,chosen) ? [chosen] : []) : ['rakuten', 'yahoo'].filter(source => available[source]);
   const summaries = [];
   let failed = false;
   if (!providers.length) {
@@ -602,13 +591,13 @@ Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([r
   if(rakutenHandoff&&!available.rakuten){
     const label=element('label','取得元');
     const select=document.createElement('select');select.id='personal-provider';
-    for(const [value,name] of [['','アプリ内自動検索'],...(available.yahoo?[['yahoo','Yahoo!ショッピング']]:[]),['rakuten','楽天市場（外部検索）']]){const option=element('option',name);option.value=value;select.append(option);}
+    for(const [value,name] of [['','アプリ内自動検索'],...(available.yahoo?[['yahoo','Yahoo!ショッピング']]:[]),['rakuten','楽天市場']]){const option=element('option',name);option.value=value;select.append(option);}
     label.append(select);find('search-options').querySelector('.options').append(label);
   }
   if (todayButton) todayButton.disabled=!available.yahoo&&!available.rakuten&&!rakutenHandoff;
   const enabled = ['rakuten', 'yahoo'].filter(source => available[source]);
   find('search-sources').textContent = enabled.length ? (find('personal-provider') ? '検索先を選択できます。' : '自動検索：' + enabled.map(sourceName).join('・')) : '現在、商品検索は利用できません。';
-  if(rakutenHandoff&&!available.rakuten) find('search-sources').textContent='通常はアプリ内検索。楽天市場を明示的に指定した場合のみ外部検索へ移動します。';
+  if(rakutenHandoff&&!available.rakuten) find('search-sources').textContent='楽天市場とYahoo!を検索先として選択できます。';
   else if (available.yahoo && !available.rakuten) find('search-sources').textContent += '（楽天市場の商品検索・アプリ内ランキングは現在停止中）';
   if (available.rakuten && !available.yahoo) find('search-sources').textContent += '（Yahoo!ショッピングの商品検索は現在停止中）';
   for (const node of document.querySelectorAll('nav [data-mode]')) {

@@ -1,0 +1,63 @@
+// Private Worker -> existing, approved Vercel Rakuten search. No browser
+// session or provider credentials are transferred; the proof binds one intent.
+import {createHmac,timingSafeEqual} from 'node:crypto';
+import {bridgeOwner} from './bridge.mjs';
+import {rakutenLinkProof} from './rakuten-link.mjs';
+import rakuten from '../lib/rakuten.js';
+const endpoint='https://rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app/api/search';
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const sortMap={search:'standard',popular:'-reviewCount',commission:'-affiliateRate',budget:'+itemPrice'};
+export const bridgeEnabled=(env,owner)=>env.PERSONAL_FIXTURES==='false'&&owner===bridgeOwner&&Boolean(env.PERSONAL_GITHUB_CLIENT_SECRET);
+const canonical=body=>JSON.stringify([body.personal,body.keyword,body.minPrice,body.maxPrice,body.sort,body.intent]);
+function valid(body){
+ return body&&Object.keys(body).length===6&&body.personal===true&&typeof body.keyword==='string'&&body.keyword.trim()===body.keyword&&body.keyword.length>0&&body.keyword.length<=128&&
+ ['standard','-reviewCount','-affiliateRate','+itemPrice'].includes(body.sort)&&uuid.test(body.intent)&&
+ [body.minPrice,body.maxPrice].every(x=>x===null||Number.isSafeInteger(x)&&x>0)&&
+ !(body.minPrice!==null&&body.maxPrice!==null&&body.minPrice>body.maxPrice);
+}
+const signature=(env,body,until)=>createHmac('sha256',env.PERSONAL_GITHUB_CLIENT_SECRET).update(JSON.stringify(['personal-rakuten-proxy-v1',endpoint,bridgeOwner,until,canonical(body)])).digest('hex');
+export function authorizeBridge(body,proof,env,now=Date.now()){
+ if(!bridgeEnabled(env,bridgeOwner)||!valid(body)||typeof proof!=='string'||!/^\d{13}\.[a-f0-9]{64}$/.test(proof))return false;
+ const [exp,sig]=proof.split('.'),until=Number(exp);
+ return until>now&&until<=now+60000&&timingSafeEqual(Buffer.from(sig,'hex'),Buffer.from(signature(env,body,until),'hex'));
+}
+export function bridgeQuery(params,intent){
+ if(!params||!Object.hasOwn(sortMap,params.mode)||Object.keys(params).some(k=>!['mode','keyword','minPrice','maxPrice'].includes(k)))return null;
+ const price=x=>x===undefined||x===''?null:/^\d{1,12}$/.test(x)?Number(x):NaN;
+ const body={personal:true,keyword:typeof params.keyword==='string'?params.keyword.trim():'',minPrice:price(params.minPrice),maxPrice:price(params.maxPrice),sort:sortMap[params.mode],intent};
+ return valid(body)?body:null;
+}
+const safeItem=raw=>{
+ try{
+  const u=new URL(raw);
+  return u.protocol==='https:'&&u.hostname==='item.rakuten.co.jp'&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&/^\/[\w-]+\/[\w.-]+\/?$/.test(u.pathname)?u:null;
+ }catch{return null;}
+};
+function product(item,env,owner,now){
+ if(!item||typeof item.itemName!=='string'||!item.itemName.trim()||item.itemName.length>300||!/^([\w-]{1,64}):([\w-]{1,80})$/.test(item.itemCode??'')||!Number.isSafeInteger(item.itemPrice)||item.itemPrice<=0)return null;
+ const direct=safeItem(item.itemUrl);
+ let target=direct;
+ try{const link=new URL(item.affiliateUrl);if(link.searchParams.getAll('pc').length===1){const pc=safeItem(link.searchParams.get('pc'));if(pc&&((direct&&direct.pathname.replace(/\/$/,'')===pc.pathname.replace(/\/$/,''))||(!direct&&link.href===item.itemUrl)))target=pc;}}catch{}
+ if(!target||target.pathname.split('/')[1]!==item.itemCode.split(':')[0])return null;
+ const affiliateUrl=rakuten.affiliateLink(item.affiliateUrl,target,item.itemCode);
+ const rating=Number.isFinite(item.reviewAverage)&&item.reviewAverage>=0&&item.reviewAverage<=5?item.reviewAverage:null;
+ const reviews=Number.isSafeInteger(item.reviewCount)&&item.reviewCount>=0?item.reviewCount:null;
+ const rate=Number.isFinite(item.affiliateRate)&&item.affiliateRate>=0&&item.affiliateRate<=100?item.affiliateRate:null;
+ const result={source:'rakuten',code:item.itemCode,title:item.itemName,productUrl:target.href,affiliateUrl,price:item.itemPrice,shop:typeof item.shopName==='string'?item.shopName.slice(0,100):item.itemCode.split(':')[0],rating,reviews,rate,estimatedCommission:rate===null?null:Math.min(1000,Math.round(item.itemPrice*rate/100)),expires:now+15*60000};
+ const proof=rakutenLinkProof(result,env,owner,now);
+ return {...result,...(proof?{rakutenLinkProof:proof}:{affiliateUrl:null})};
+}
+export async function proxyRakuten(params,intent,env,owner,send=fetch,now=Date.now()){
+ const body=bridgeQuery(params,intent);
+ if(!bridgeEnabled(env,owner)||!body)return {status:400,data:{message:'検索条件を確認してください。'}};
+ try{
+  const until=now+60000,proof=until+'.'+signature(env,body,until);
+  const r=await send(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json','X-Urenavi-Personal-Proof':proof},body:JSON.stringify(body)});
+  if(!r.ok)return {status:r.status===429?429:r.status===409?409:503,data:{message:r.status===429?'楽天市場の通信制限に達しました。自動再送しません。':r.status===409?'重複・通信間隔・利用上限により停止しました。自動再送しません。':'楽天市場との通信結果を確認できません。自動再送しません。'}};
+  const data=await r.json();
+  if(!Array.isArray(data.items)||data.items.length>30)throw Error('invalid response');
+  const products=data.items.map(x=>product(x,env,owner,now)).filter(Boolean);
+  if(data.items.length&&!products.length)throw Error('invalid products');
+  return {status:200,data:{products,fetchedAt:new Date(now).toISOString()}};
+ }catch{return {status:503,data:{message:'楽天市場との通信結果が不明です。自動再送しません。'}};}
+}

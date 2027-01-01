@@ -1,5 +1,6 @@
 import {energySelection,energyCopySource,isEnergyToken,energyStatus} from './personal/energy-catalog.mjs';
 import {readHandoff, bridgeOwner} from './personal/bridge.mjs';
+import {authorizeBridge, bridgeEnabled, proxyRakuten} from './personal/rakuten-proxy.mjs';
 import {publicDataAvailable,publicDataLookup,isPublicDataToken,searchPublicData,publicDataCopySource} from './personal/public-data.mjs';
 import { webAvailable, webLookup, searchWeb, webCopySource } from './personal/web-facts.mjs';
 import { apiCopyAvailable, apiCopyProof } from './personal/api-copy.mjs';
@@ -86,7 +87,7 @@ export async function personalUsage(env, send = fetch) {
 }
 
 export function personalWorker({ auth = authenticate, oauthFetch = fetch,
-  catalogPolicy = release, providerFetch = fetch, redisFetch = fetch, usageFetch = fetch } = {}) {
+  catalogPolicy = release, providerFetch = fetch, redisFetch = fetch, usageFetch = fetch, bridgeFetch = fetch } = {}) {
   const liveMode = env => env.PERSONAL_FIXTURES !== 'true' &&
     env.URENAVI_FREE_YAHOO_TERMS_CONFIRMED === 'true' &&
     Boolean(env.URENAVI_FREE_YAHOO_APP_ID) && catalogPolicy === release;
@@ -116,6 +117,10 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
         return githubLogin(request, env, privateHeaders, oauthFetch);
       }
       if(request.method==='GET'&&url.pathname==='/handoff-login.js')return new Response("/* product-type-evidence-v2 */\ntry{const t=location.hash.match(/^#personal-handoff=([\\w-]+\\.[\\w-]+)$/);if(t){sessionStorage.setItem('urenavi-handoff',t[1]);history.replaceState(null,'',location.pathname);}}catch{}",{headers:{...privateHeaders,'Content-Type':'text/javascript; charset=utf-8'}});
+      if(url.pathname==='/api/personal-rakuten-verify'&&request.method==='POST'){
+        const input=await jsonBody(request);
+        return input&&Object.keys(input).length===2&&authorizeBridge(input.body,input.proof,env)?json({verified:true}):json({verified:false},403);
+      }
       const owner = await auth(request, env);
       if (!owner) {
         if (request.method === 'GET' && url.pathname === '/' && githubConfigured(env)) {
@@ -166,7 +171,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: { ...release,
               ...(liveMode(env) ? { yahoo: { status: '実検索有効', live: true } } : {}),
               ...(rakutenLive(env) ? { rakuten: { status: '実検索有効', live: true } } : {}) },
-            apiCopy: apiCopyAvailable(env), webSearch: webAvailable(env), publicData:publicDataAvailable(env), rakutenHandoff: owner===bridgeOwner && env.PERSONAL_FIXTURES==='false',
+            apiCopy: apiCopyAvailable(env), webSearch: webAvailable(env), publicData:publicDataAvailable(env), rakutenHandoff: bridgeEnabled(env,owner),
             // Only booleans: the owner can identify missing prerequisites without
             // opening Cloudflare or disclosing credential values/hashes. No calls.
             rakutenReadiness: {
@@ -257,7 +262,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             rakuten: fixture || Boolean(hasRedis && approvedGrant('rakuten', env)),
             yahoo: fixture || Boolean(hasRedis && approvedGrant('yahoo', env)),
             rising: false,
-            ...(owner===bridgeOwner && env.PERSONAL_FIXTURES==='false' ? {rakutenHandoff:true} : {})
+            ...(bridgeEnabled(env,owner) ? {rakutenHandoff:true} : {})
           });
           const provider = url.pathname === '/api/catalog' ? 'rakuten' : 'yahoo';
           if (fixture) {
@@ -265,6 +270,16 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             return data ? json(data) : json({ message: '検索条件を確認してください。' }, 400);
           }
           const grant = approvedGrant(provider, env);
+          if(provider==='rakuten'&&!grant&&bridgeEnabled(env,owner)){
+            if(request.headers.get('Sec-Fetch-Site')!=='same-origin'||!operationId)return json({},403);
+            const result=await proxyRakuten(params,operationId,env,owner,bridgeFetch);
+            if(result.status!==200)return json(result.data,result.status);
+            const matchIndependent=independentMatcher(env,owner);
+            return json({...result.data,products:result.data.products.map(p=>{
+              const selection=matchIndependent(p,true)??energySelection(p,env,owner,Date.now(),true)??publicDataLookup(p,env,owner,Date.now(),true)??webLookup(p,env,owner,Date.now(),true);
+              return {...p,...(selection?{selection}:{})};
+            })});
+          }
           if (!grant || !hasRedis) return json({ message: '商品APIの実通信は停止中です。' }, 503);
           if (request.headers.get('Sec-Fetch-Site') !== 'same-origin') return json({}, 403);
           const usage = await personalUsage(env, usageFetch);
