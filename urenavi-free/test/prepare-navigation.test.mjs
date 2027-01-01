@@ -355,6 +355,7 @@ test('a configured Rakuten proxy is used for a single new automatic search; an u
   vm.runInNewContext(block,ctx);await action();
   assert.equal(calls.length,1);
   assert.equal(calls[0][2],rakutenProxyAvailable?'rakuten':'yahoo');
+  assert.equal(calls[0][0].mode,'popular');
   assert.deepEqual(selected,[['candidate',true]]);
   assert.equal(ctx.todayProgress.textContent,'根拠未確認');
  }

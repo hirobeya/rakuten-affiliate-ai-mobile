@@ -578,7 +578,7 @@ if (todayButton) todayButton.addEventListener('click', async () => {
       const keyword=nextDiscoveryTopic();
       if (!keyword) { todayProgress.textContent='本日の自動検索候補を確認済みです。別のキーワードで探してください。'; return; }
       find('keyword').value=keyword;
-      if (!await load({keyword,mode:'search'},'今日の候補 ｜ '+keyword,(selectedProvider() || ((available.rakuten||rakutenProxyAvailable)?'rakuten':available.yahoo?'yahoo':null)),true)) { todayProgress.textContent=status.textContent; return; }
+      if (!await load({keyword,mode:'popular'},'今日の候補 ｜ '+keyword,(selectedProvider() || ((available.rakuten||rakutenProxyAvailable)?'rakuten':available.yahoo?'yahoo':null)),true)) { todayProgress.textContent=status.textContent; return; }
       candidates=eligible();
     }
     if (!candidates.length) {
