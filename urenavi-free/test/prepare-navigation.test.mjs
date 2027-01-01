@@ -7,7 +7,7 @@ const source=readFileSync(new URL('../public/personal.js',import.meta.url),'utf8
 const handler=source.slice(source.indexOf("  addEventListener('urenavi-personal-select'"),source.indexOf('  async function restoreDaily()'));
 const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 
-function simulate(automaticOnly, outcome) {
+function simulate(automaticOnly, outcome, selection={web:true}) {
   const views=[], results=[];
   let listener, resolve;
   const pending=new Promise(r=>resolve=r);
@@ -17,12 +17,12 @@ function simulate(automaticOnly, outcome) {
     linkSource:{},yahooHelp:{},productUrl:{},affiliateUrl:{},setCopyFixture:()=>{},info:{fixture:false},
     approvedLink:null,itemKey:null,reintroOf:null,revision:0,channel:{},title:{},library:new Map(),
     selection:null,catalogTitle:null,fact:{},edited:{},confirmed:{},approvedText:null,persist:()=>{},
-    updateProductLinks:()=>{},linkDetails:{hidden:true},showView:view=>views.push(view),
+    updateProductLinks:()=>{},resetCard:()=>{ctx.resetCount=(ctx.resetCount??0)+1;ctx.approvedText=null;},candidatePanel:{},localFacts:{},linkDetails:{hidden:true},showView:view=>views.push(view),
     generateCard:async()=>{ctx.note.textContent='作成中';await pending;ctx.note.textContent=outcome?'':'根拠不足';ctx.generationOutcome=outcome==='partial'?'partial':outcome?'completed':'insufficient';return outcome===true;},
     clearSelection:()=>{ctx.selection=null;},generationOutcome:'stopped',generationBusy:false,generationFailed:false,syncCreatePosts:()=>{}
   };
   vm.runInNewContext(handler,ctx);
-  const action=listener({detail:{source:'yahoo',title:'商品 A',productUrl:'https://example.test/a',selection:{web:true},automaticOnly,finish:(...args)=>results.push(args)}});
+  const action=listener({detail:{source:'yahoo',title:'商品 A',productUrl:'https://example.test/a',selection,automaticOnly,finish:(...args)=>results.push(args)}});
   return {views,results,ctx,resolve,action};
 }
 test('individual product button enters prepare immediately before provider resolves',async()=>{
@@ -327,4 +327,35 @@ test('cross-market search narrows only unique explicit model and filters exact c
  assert.equal(matched.length,1);assert.equal(matched[0],products[0]);
  const color={title:'サーモス JNL-S500 SN-WH 真空断熱ケータイマグ（JNL-S シリーズ）'};
  assert.equal(vm.runInNewContext(filter+';matched',{expectedModel:'JNL-S500',data:{products:[color]}})[0],color);
+});
+
+
+test('missing evidence keeps the selected product and clears the previous draft display without generating',async()=>{
+ const h=simulate(true,false,null);
+ await h.action;
+ assert.deepEqual(h.views,['prepare']);
+ assert.equal(h.ctx.resetCount,1);
+ assert.equal(h.ctx.candidatePanel.hidden,true);
+ assert.equal(h.ctx.localFacts.hidden,true);
+ assert.equal(h.ctx.approvedText,null);
+ assert.equal(h.results[0][0],false);
+ assert.equal(h.results[0][2],'insufficient');
+});
+test('a configured Rakuten proxy is used for a single new automatic search; an unconfigured proxy falls back to Yahoo before any send',async()=>{
+ const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
+ for(const rakutenProxyAvailable of [true,false]){
+  let action;const calls=[],selected=[];
+  const item={source:rakutenProxyAvailable?'rakuten':'yahoo',rating:4.5,reviews:120,code:'candidate',receivedAt:Date.now()};
+  const ctx={leavingForRakuten:false,rakutenHandoff:true,rakutenProxyAvailable,selectedProvider:()=>null,
+   todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{textContent:'根拠未確認'},
+   personalCandidates:[],randomUsed:new Set(),available:{yahoo:true,rakuten:false},
+   nextDiscoveryTopic:()=> '収納ラック',find:()=>({value:''}),
+   load:async(...args)=>{calls.push(args);ctx.personalCandidates=[item];return true;},
+   prepareProduct:async(p,auto)=>{selected.push([p.code,auto]);return {ok:false,outcome:'insufficient'};}};
+  vm.runInNewContext(block,ctx);await action();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][2],rakutenProxyAvailable?'rakuten':'yahoo');
+  assert.deepEqual(selected,[['candidate',true]]);
+  assert.equal(ctx.todayProgress.textContent,'根拠未確認');
+ }
 });

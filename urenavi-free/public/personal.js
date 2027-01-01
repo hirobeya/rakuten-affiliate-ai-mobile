@@ -960,6 +960,9 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     if (section.hidden) {finish(false,'本人認証を復元中です。','stopped');return;}
     if (generationBusy) {finish(false,'現在の投稿文を作成中です。','stopped');return;}
     generationFailed=false;
+    resetCard();
+    candidatePanel.hidden=true;
+    localFacts.hidden=true;
     selectedSource = linkSource.value = event.detail.source;
     yahooHelp.hidden = selectedSource !== 'yahoo';
     productUrl.value = event.detail.productUrl ?? '';
@@ -1098,5 +1101,6 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   }catch{note.textContent='引継ぎまたは下書きを確認できません。再送は行いません。';}
   renderLedger().catch(() => { note.textContent = '台帳を読み込めません。'; });
 })().catch(() => {});
+
 
 
