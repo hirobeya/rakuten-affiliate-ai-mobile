@@ -688,10 +688,36 @@ input,select{
 #proPanel{margin-top:12px}
 @media(max-width:520px){.proActions,.proChecks{grid-template-columns:1fr}}
 </style>
+<link id="personal-ui-style" rel="stylesheet" href="/personal-ui.css" media="not all">
+<script>
+// Mark the personal search entry before the body can paint, including a
+// reload or an authentication return on the dedicated branch alias.
+if(location.hostname==='rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app'||location.hash.startsWith('#urenavi-search=')){
+  document.documentElement.dataset.personalSearchEntry='true';
+  document.documentElement.dataset.personalSearchPhase='loading';
+}
+</script>
+<style id="personal-entry-guard">
+html[data-personal-search-entry="true"] #appRoot > main.w { display: none !important; }
+html[data-personal-search-entry="true"]:not([data-personal-search-phase="login"]) #authGate { display: none !important; }
+html[data-personal-search-entry="true"][data-personal-search-phase="loading"] #appRoot { display: none !important; }
+#personal-search-loading { display: none; }
+html[data-personal-search-entry="true"][data-personal-search-phase="loading"] #personal-search-loading { display: block; color:#19336c; padding:24px 16px; }
+#personal-search-loading h1 { color:#123c92; font-size:28px; margin:0 0 20px; }
+html[data-personal-search-entry="true"][data-personal-search-phase="loading"] body { background:#edf8ff; }
+html[data-personal-search-entry="true"][data-personal-search-phase="login"] #authGate { background:#edf8ff; }
+html[data-personal-search-entry="true"][data-personal-search-phase="login"] .authBtn { background:#1766b4; }
+#personal-search-unavailable { display: none; }
+html[data-personal-search-entry="true"] #personal-search-unavailable:not([hidden]) {
+  display: block; margin: 24px auto; max-width: 480px; padding: 24px;
+  color: #19336c; background: #ebf8ff; border: 1px solid #b9dff1; border-radius: 16px;
+}
+</style>
 </head>
 
 <body>
 
+<div id="personal-search-loading" role="status"><h1>ウレナビ</h1><p>本人専用の商品検索を準備しています…</p></div>
 <div id="authGate">
   <div class="authCard">
 
@@ -735,6 +761,7 @@ input,select{
   </div>
 </div>
 
+<section id="personal-search-unavailable" hidden role="status">個人専用検索の接続を確認できませんでした。<p><a href="https://urenavi-personal.hirobeya.workers.dev/">個人専用版に戻る</a></p></section>
 <div id="appRoot">
 
 <main class="w">
@@ -859,6 +886,17 @@ input,select{
 
 </select>
 
+<div id="modeASlots" hidden>
+  <label for="modeASlot">方式Aの検証枠</label>
+  <select id="modeASlot">
+    <option value="">選択してください</option>
+    <option value="1">Chrome：収納ケース（1,500〜5,000円）</option>
+    <option value="2">新規検証：水筒（1,500〜5,000円）</option>
+    <option value="3">Chromeの予備：電気ケトル（3,000〜8,000円）</option>
+    <option value="4">ホーム画面版の予備：電気ケトル（3,000〜8,000円）</option>
+  </select>
+  <p class="muted">検索語・価格帯は検証枠の設定を使用します。レビュー100件以上・評価4.3以上を目安に、原文で型番・仕様と重複を確認してください。</p>
+</div>
 <button id="go" class="go">
 商品を探して評価する
 </button>
@@ -941,13 +979,15 @@ input,select{
 <script src="/product-shadow-v2.js?v=20260921-1"></script>
 <script src="/return-state.js?v=20260918-8"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.115.0"></script>
+<script src="/api/access?action=auth-client"></script>
 <script>
 
-const SUPABASE_URL=
-'https://upooxcugrplfmjnqpuxs.supabase.co';
-
-const SUPABASE_KEY=
-'sb_publishable_OBQUoiuGzy_YagoMeAnHYg_BTNfn8j5';
+const authConfig=window.urenaviAuthConfig;
+if(!authConfig){
+  for(const button of document.querySelectorAll('#authGate button')) button.disabled=true;
+  document.getElementById('authGate').append('認証設定を読み込めませんでした。時間をおいて再読み込みしてください。');
+  throw new Error('Auth configuration unavailable');
+}
 
 const REAUTH_MS=
 30*24*60*60*1000;
@@ -961,8 +1001,8 @@ const SEND_NEXT_KEY=
 
 const sb=
 supabase.createClient(
-  SUPABASE_URL,
-  SUPABASE_KEY,
+  authConfig.url,
+  authConfig.publishableKey,
   {
     auth:{
       persistSession:true,
@@ -1006,6 +1046,8 @@ let currentAccessPlan='base';
 let proAvailable=false;
 let debugExportAllowed=false;
 let aiGatesFullOutput=false;
+let modeAPreview=false, personalSearchEnabled=false;
+let personalSearchFields=null;
 let aiRoomResults=new Map();
 let aiRoomReviews=new Map();
 let aiRunGeneration=0;
@@ -1035,9 +1077,13 @@ function showLogin(
   type=''
 ){
 
+  if(document.documentElement?.dataset?.personalSearchEntry==='true')document.documentElement.dataset.personalSearchPhase='login';
+  document.getElementById('personal-search-unavailable').hidden=true;
+  if(document.getElementById('personal-search-ui'))personalUiStyle(false);
   accessGeneration++;
   lastSearchItems=[];
   lastSearchKeyword='';
+  personalSearchFields=null;
   aiRoomResults=new Map();
   aiRoomReviews=new Map();
   aiRunGeneration++;
@@ -1071,10 +1117,10 @@ function bootAuth(){
 
 function saveSearchState(){
   try{
-    if(appRoot.style.display!=='block' || !lastSearchItems.length) return;
+    if(appRoot.style.display!=='block' || (!lastSearchItems.length&&!personalSearchFields)) return;
     UrenaviReturnState.save(sessionStorage,{
       email:userMail.textContent,items:lastSearchItems,
-      fields:Object.fromEntries(['k','min','max','sort'].map(id=>[id,document.getElementById(id).value])),
+      fields:personalSearchEnabled&&personalSearchFields?personalSearchFields:Object.fromEntries(['k','min','max','sort'].map(id=>[id,document.getElementById(id).value])),
       platforms:Array.from(document.querySelectorAll('.item .cb'),b=>b.dataset.p),
       scrollY:window.scrollY||0
     });
@@ -1089,13 +1135,14 @@ function restoreSearchState(email){
     if(!state) return;
     for(const id of ['k','min','max','sort']) document.getElementById(id).value=String(state.fields?.[id]||'');
     lastSearchKeyword=String(state.fields?.k||'').trim();
-    render(state.items);
+    if(personalSearchEnabled)personalSearchFields=state.fields||null;
+    render(personalSearchEnabled?readPersonalItems(state.items):state.items);
     document.getElementById('x').classList.toggle('on',!!document.getElementById('k').value);
     document.querySelectorAll('.item').forEach((el,i)=>{
       const platform=state.platforms?.[i];
       if(['room','threads','instagram'].includes(platform)) el.querySelector(`[data-p="${platform}"].tab`)?.click();
     });
-    document.getElementById('st').textContent='前回の検索結果に戻りました。価格・在庫を更新する場合は、もう一度検索してください。';
+    document.getElementById('st').textContent=personalSearchEnabled?'前回の検索結果を表示しました（再通信なし）。価格・在庫は取得時点の情報です。':'前回の検索結果に戻りました。価格・在庫を更新する場合は、もう一度検索してください。';
     requestAnimationFrame(()=>window.scrollTo(0,Math.max(0,Number(state.scrollY)||0)));
   }catch{}
 }
@@ -1112,19 +1159,45 @@ async function showApp(session) {
   const wasVisible=appRoot.style.display==='block';
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),10000);
-  if(!wasVisible) authGate.style.display='flex';
+  if(!wasVisible){
+    if(document.documentElement?.dataset?.personalSearchEntry==='true')document.documentElement.dataset.personalSearchPhase='loading';
+    authGate.style.display='flex';
+  }
   try {
     const response=await fetch('/api/access?action=status',{headers:{Authorization:`Bearer ${session.access_token}`},cache:'no-store',credentials:'include',signal:controller.signal});
     if(generation!==accessGeneration) return;
-    if(response.status===401 || response.status===403) { showLogin(response.status===403?'有効な購入情報がありません。購入時のメールアドレスでログインしてください。':'ログイン情報を確認できません。再認証または再試行してください。','err'); return; }
+    if(response.status===401 || response.status===403) { showLogin(response.status===403?(document.documentElement?.dataset?.personalSearchEntry==='true'?'本人の認証情報を確認できません。':'有効な購入情報がありません。購入時のメールアドレスでログインしてください。'):'ログイン情報を確認できません。再認証または再試行してください。','err'); return; }
     const access=typeof response.json==='function'?await response.json().catch(()=>({})):{};
     if(!response.ok) throw new Error('Access check unavailable');
     currentAppSession=session;
     currentAccessPlan=String(access.plan||'base');
     await updateDebugExportAccess();
+    if(generation!==accessGeneration)return;
+    const personalEntry=document.documentElement?.dataset?.personalSearchEntry==='true';
+    const unavailable=document.getElementById('personal-search-unavailable');
+    if(personalEntry&&(!personalSearchEnabled||currentAccessPlan!=='owner')){
+      // Never fall through to the legacy ROOM interface on this entry.
+      appRoot.style.display='none';
+      authGate.style.display='none';
+      unavailable.hidden=false;
+      document.documentElement.dataset.personalSearchPhase='unavailable';
+      return;
+    }
+    unavailable.hidden=true;
+    userMail.textContent=session.user.email||'';
+    if(personalSearchEnabled && currentAccessPlan==='owner'){
+      // Prepare the personal UI before revealing the app. The legacy main
+      // must remain hidden even during authentication refresh and CSS loads.
+      document.documentElement.dataset.personalSearchEntry='true';
+      restoreSearchState(session.user.email||'');
+      mountPersonalSearchUI();
+      document.documentElement.dataset.personalSearchPhase='ready';
+      authGate.style.display='none';
+      appRoot.style.display='block';
+      return;
+    }
     authGate.style.display='none';
     appRoot.style.display='block';
-    userMail.textContent=session.user.email||'';
     restoreSearchState(session.user.email||'');
     updateUpgradeUi(access);
     await configureIntegratedPro(!!access.pro);
@@ -2191,6 +2264,105 @@ function groundedAnalysis(i){
   return {audience:ctx.audience||'',impact:ctx.benefit||''};
 }
 
+
+// Personal-only search: reuse the Cloudflare UI, never expose the old paid screen.
+const PERSONAL_HOME='https://urenavi-personal.hirobeya.workers.dev/';
+const PERSONAL_SORT={search:'standard',popular:'-reviewCount',budget:'+itemPrice',commission:'-affiliateRate'};
+function personalFieldKey(fields){
+  const k=String(fields?.k||'').normalize('NFKC').trim();
+  const aliases={'ハンディークリーナー':'ハンディクリーナー','ハンディー掃除機':'ハンディ掃除機','ハンディークリーナ':'ハンディクリーナー'};
+  const price=x=>x===''||x==null?null:Number(x);
+  return JSON.stringify([aliases[k.replace(/\s+/g,'')]||k,price(fields?.min),price(fields?.max),fields?.sort||'standard']);
+}
+function readPersonalItems(items,now=Date.now()){
+  return items.map(item=>{
+    if(!item.personalHandoff)return item;
+    try{
+      const encoded=item.personalHandoff.split('.')[0].replace(/-/g,'+').replace(/_/g,'/');
+      const ticket=JSON.parse(atob(encoded));
+      if(Number.isFinite(ticket.until)&&ticket.until>now)return item;
+    }catch{}
+    const {personalHandoff,...rest}=item;return rest;
+  });
+}
+function reusedPersonalSearch(fields){
+  try{
+    const state=UrenaviReturnState.load(sessionStorage,userMail.textContent);
+    if(!state||personalFieldKey(state.fields)!==personalFieldKey(fields))return false;
+    personalSearchFields=state.fields;
+    lastSearchKeyword=String(state.fields.k||'');
+    render(readPersonalItems(state.items));
+    $('#st').textContent='取得済みの検索結果を表示しました。楽天への再通信はしていません。期限切れの投稿準備リンクは表示しません。';
+    return true;
+  }catch{return false;}
+}
+
+function capturePersonalSearch(){
+  const match=location.hash.match(/^#urenavi-search=(.+)$/);
+  if(!match)return;
+  history.replaceState(null,'',location.pathname+location.search);
+  try{
+    const value=JSON.parse(decodeURIComponent(match[1]));
+    if(typeof value.keyword==='string'&&value.keyword.trim()&&value.keyword.length<=128&&Object.hasOwn(PERSONAL_SORT,value.mode)){
+      sessionStorage.setItem('urenavi-personal-query',JSON.stringify({...value,intent:crypto.randomUUID(),fromPersonalHome:document.referrer===PERSONAL_HOME,expires:Date.now()+5*60*1000}));
+    }
+  }catch{}
+}
+capturePersonalSearch();
+function personalUiStyle(active){
+  const legacy=document.querySelector('head style');
+  if(legacy?.sheet)legacy.sheet.disabled=active;
+  document.getElementById('personal-ui-style').media=active?'all':'not all';
+  const shell=document.getElementById('personal-search-ui');
+  if(shell)shell.hidden=!active;
+  const old=appRoot.querySelector('main.w');
+  if(old)old.hidden=active;
+}
+function mountPersonalSearchUI(){
+  if(!document.getElementById('personal-search-ui')){
+    const shell=document.createElement('div');
+    shell.id='personal-search-ui';
+    shell.innerHTML="<header><div class=\"wrap\"><a href=\"https://urenavi-personal.hirobeya.workers.dev/\">ウレナビ</a><span>本人専用</span></div></header><nav id=\"personal-nav\" class=\"wrap\" aria-label=\"ウレナビの操作\"><button type=\"button\" aria-pressed=\"true\">商品を探す</button><button type=\"button\" data-view=\"prepare\">投稿準備</button><button type=\"button\" data-view=\"history\">投稿履歴</button><button type=\"button\" data-view=\"earnings\">収益管理</button></nav><section class=\"hero sticky-search wrap\" aria-label=\"商品検索\">\n      <form id=\"search\">\n        <fieldset id=\"search-fields\">\n        <label for=\"keyword\" class=\"visually-hidden\">商品名・キーワード</label>\n        <div class=\"search-row\">\n          <input type=\"search\" id=\"keyword\" placeholder=\"例：折りたたみ傘\" required maxlength=\"128\" enterkeyhint=\"search\">\n          <button type=\"submit\">検索</button>\n        </div>\n        <div class=\"price-row\">\n          <span>予算</span>\n          <input type=\"number\" id=\"min-price\" min=\"1\" max=\"999999999\" inputmode=\"numeric\" placeholder=\"下限（円）\" aria-label=\"予算下限（円）\">\n          <span>〜</span>\n          <input type=\"number\" id=\"price\" min=\"1\" max=\"999999999\" inputmode=\"numeric\" placeholder=\"上限（円）\" aria-label=\"予算上限（円）\">\n        </div>\n        <details id=\"search-options\"><summary>検索条件・取得元</summary>\n        <p id=\"search-sources\" class=\"meta\">楽天市場の商品を検索します。</p>\n        <div class=\"options\">\n          <label for=\"mode\">探し方\n            <select id=\"mode\"><option value=\"search\">標準</option><option value=\"popular\">人気候補ランキング（レビュー数順）</option><option value=\"budget\">お買い得候補（価格の安い順）</option><option value=\"commission\">報酬・料率の高い候補</option></select>\n          </label>\n        </div>\n        </details>\n        </fieldset>\n      </form>\n    </section><main class=\"wrap\"><section class=\"hero\" aria-labelledby=\"heading\">\n      <p class=\"source\">商品発見・ランキング・比較</p>\n      <p class=\"notice\">広告・PRを含みます。購入リンク経由で運営者が報酬を受け取る場合があります。</p>\n      <button type=\"button\" id=\"personal-today\">今日の商品をおまかせ選定</button><h1 id=\"heading\">今日の売れそうな商品を、<br>見つけよう。</h1>\n      <p>売れ筋・人気・報酬・季節の候補をランキングでチェック。</p>\n    </section><section aria-labelledby=\"results-title\"><h2 id=\"results-title\">検索結果</h2><p id=\"status\" role=\"status\"></p><div id=\"results\"></div></section><div id=\"personal-logout\"></div></main><footer class=\"wrap\">\n    <p>\n      <!-- Rakuten Web Services Attribution Snippet FROM HERE -->\n      <a href=\"https://developers.rakuten.com/\" target=\"_blank\" rel=\"noopener noreferrer\">Supported by Rakuten Developers</a>\n      <!-- Rakuten Web Services Attribution Snippet TO HERE -->\n    </p>\n    <p>\n      <!-- Begin Yahoo! JAPAN Web Services Attribution Snippet -->\n      <span style=\"margin:15px 15px 15px 15px\"><a href=\"https://developer.yahoo.co.jp/sitemap/\">Webサービス by Yahoo! JAPAN</a></span>\n      <!-- End Yahoo! JAPAN Web Services Attribution Snippet -->\n    </p>\n    <p>お気に入りはこの端末に保存されます。</p>\n  </footer>";
+    appRoot.append(shell);
+    shell.querySelector('#results').append($('#res'));
+    shell.querySelector('#status').replaceWith($('#st'));$('#st').setAttribute('role','status');
+    shell.querySelector('#personal-logout').append(logoutBtn);
+    shell.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>location.assign(PERSONAL_HOME+'#view='+button.dataset.view));
+    const form=shell.querySelector('#search');
+    const min=shell.querySelector('#min-price'),max=shell.querySelector('#price');
+    const input=shell.querySelector('#keyword'),mode=shell.querySelector('#mode');
+    function submit(autoSelect){
+      if(searching)return;
+      max.setCustomValidity(min.value&&max.value&&Number(min.value)>Number(max.value)?'予算上限は下限以上にしてください。':'');
+      if(!form.reportValidity())return;
+      shell.querySelector('#search-options').open=false;
+      document.activeElement?.blur?.();
+      void runModeASearch(autoSelect,{keyword:input.value,minPrice:min.value,maxPrice:max.value,sort:PERSONAL_SORT[mode.value]});
+    }
+    min.oninput=max.oninput=()=>max.setCustomValidity('');
+    form.onsubmit=e=>{e.preventDefault();submit(false);};
+    shell.querySelector('#personal-today').onclick=()=>{
+      if(searching)return;
+      if(!input.value.trim())input.value=['水筒','電気ケトル','デスクライト','キッチンスケール','モバイルバッテリー','電動ブラシ'][Math.floor(Math.random()*6)];
+      submit(true);
+    };
+    $('#st').textContent='キーワードを入力するか、おまかせ選定を押してください。';
+  }
+  personalUiStyle(true);
+  const shell=document.getElementById('personal-search-ui');
+  if(lastSearchKeyword&&!shell.querySelector('#keyword').value){shell.querySelector('#keyword').value=lastSearchKeyword;if(personalSearchFields){shell.querySelector('#min-price').value=personalSearchFields.min||'';shell.querySelector('#price').value=personalSearchFields.max||'';shell.querySelector('#mode').value=Object.keys(PERSONAL_SORT).find(key=>PERSONAL_SORT[key]===personalSearchFields.sort)||'search';}}
+  let query;
+  try{const raw=sessionStorage.getItem('urenavi-personal-query');sessionStorage.removeItem('urenavi-personal-query');if(raw)query=JSON.parse(raw);}catch{}
+  if(query&&query.expires>Date.now()&&!searching){
+    shell.querySelector('#keyword').value=query.keyword;
+    shell.querySelector('#min-price').value=query.minPrice||'';
+    shell.querySelector('#price').value=query.maxPrice||'';
+    shell.querySelector('#mode').value=query.mode;
+    if(query.fromPersonalHome===true && shell.querySelector('#search').reportValidity())void runModeASearch(query.auto===true,{keyword:query.keyword,minPrice:query.minPrice||'',maxPrice:query.maxPrice||'',sort:PERSONAL_SORT[query.mode],intent:query.intent});
+    else $('#st').textContent='検索条件を引き継ぎました。検索を押してください。';
+  }
+}
+
 async function updateDebugExportAccess(){
   let preview=false;
   let runtimeKnown=false;
@@ -2198,12 +2370,22 @@ async function updateDebugExportAccess(){
     const r=await fetch('/api/runtime-env',{credentials:'same-origin',cache:'no-store'});
     const d=await r.json().catch(()=>({}));
     runtimeKnown=r.ok && typeof d.preview==='boolean';
+    modeAPreview=runtimeKnown&&d.preview===true&&d.modeA===true;
+    personalSearchEnabled=modeAPreview&&d.personalSearch===true;
     preview=runtimeKnown && d.preview===true;
   }catch{
     preview=false;
     runtimeKnown=false;
+    modeAPreview=false;
+    personalSearchEnabled=false;
+  }
+  if($('#modeASlots'))$('#modeASlots').hidden=!modeAPreview;
+  if(modeAPreview){
+    for(const id of ['k','min','max','sort']){const field=document.getElementById(id);if(field) field.disabled=!personalSearchEnabled;}
+    $('#modeASlots').hidden=personalSearchEnabled;
   }
   debugExportAllowed=runtimeKnown && preview && currentAccessPlan==='owner';
+  if(modeAPreview)debugExportAllowed=false;
   const paidPlan=['standard','base','pro','owner'].includes(currentAccessPlan);
   aiGatesFullOutput=runtimeKnown && (
     preview
@@ -2539,7 +2721,12 @@ function aiPhase1Post(item,result){
     return quality.catalogueOnly(text)||quality.restatedReason(text,{identity})
       ?'':String(text).trim();
   };
-  if(result?.sourceCopy?.text) return acceptable(result.sourceCopy.text);
+  if(result?.sourceCopy?.text){
+    const copy=result.sourceCopy;
+    if(copy.proof?.kind==='declared_use'&&!quality?.verifiedDeclaredReasonCopy(item,copy))return '';
+    if(copy.proof?.measurement&&!quality?.verifiedMeasuredSourceCopy(item,copy))return '';
+    return acceptable(copy.text);
+  }
   const universalPost=window.UrenaviPainCopy?.buildValidatedProductPost?.(item,identity,combinedFacts)||'';
   if(universalPost) return acceptable(universalPost);
   if(!(v?.mode==='simple'||v?.mode==='simple_partial')) return '';
@@ -2609,7 +2796,8 @@ async function requestAiRoom(item,index,generation,{localOnly=true}={}){
     const headers={'Content-Type':'application/json'};
     if(currentAppSession?.access_token) headers.Authorization='Bearer '+currentAppSession.access_token;
     const imageUrl=firstImageUrl(item);
-    const r=await fetch('/api/room-ai',{method:'POST',headers,credentials:'include',signal:controller.signal,body:JSON.stringify({itemCode:String(item?.itemCode||''),itemName:String(item?.itemName||''),itemCaption:String(item?.itemCaption||''),itemPrice:Number(item?.itemPrice)||0,imageUrl:imageUrl==='#'?'':imageUrl,itemUrl:String(item?.itemUrl||''),localOnly:localOnly||sourceConflict,purpose:'room-copy'})});
+    const reviewOnly=new URLSearchParams(window.location.search).get('groqReview')==='1'&&!sourceConflict;
+    const r=await fetch('/api/room-ai',{method:'POST',headers,credentials:'include',signal:controller.signal,body:JSON.stringify({itemCode:String(item?.itemCode||''),itemName:String(item?.itemName||''),itemCaption:String(item?.itemCaption||''),itemPrice:Number(item?.itemPrice)||0,imageUrl:imageUrl==='#'?'':imageUrl,itemUrl:String(item?.itemUrl||''),localOnly:!reviewOnly&&(localOnly||sourceConflict),purpose:'room-copy',...(reviewOnly?{groqRoomCopyTrial:true,reviewOnly:true}:{})})});
     const d=await r.json().catch(()=>({}));
     if(generation!==aiRunGeneration) return;
     if(!r.ok){
@@ -3100,7 +3288,7 @@ function decision(
 
 
 function compare(
-  a
+  a,label='AI'
 ){
 
   const t=
@@ -3144,7 +3332,7 @@ function compare(
             </div>
 
             <div class="cs">
-              AI ${i.score}/100
+              ${label} ${i.score}/100
             </div>
 
           </div>
@@ -3211,11 +3399,132 @@ function compare(
 }
 
 
+function modeAAffiliateLink(item){
+  try{
+    if(!item?.affiliateUrl || !item.itemUrl) return '';
+    const link=new URL(item.affiliateUrl), source=new URL(item.itemUrl);
+    const safeHttps=u=>u.protocol==='https:'&&!u.port&&!u.username&&!u.password;
+    const isProduct=u=>safeHttps(u)&&u.hostname==='item.rakuten.co.jp'&&/^\/[^/]+\/[^/]+\/?$/.test(u.pathname);
+    if(!safeHttps(link)||link.hostname!=='hb.afl.rakuten.co.jp'||!/^\/hgc\/[^/]+\/?$/.test(link.pathname)) return '';
+    const pc=link.searchParams.getAll('pc');
+    if(pc.length!==1) return '';
+    const destination=new URL(pc[0]);
+    if(!isProduct(destination)) return '';
+    const normalize=u=>u.pathname.replace(/\/$/,'');
+    const shop=String(item.itemCode||'').split(':')[0];
+    if(!shop||decodeURIComponent(destination.pathname.split('/')[1])!==shop) return '';
+    // The official Item Search API returns identical itemUrl and affiliateUrl when affiliateId is supplied.
+    if(isProduct(source)){
+      if(normalize(source)!==normalize(destination)) return '';
+    }else if(source.href!==link.href){
+      return '';
+    }
+    return item.affiliateUrl;
+  }catch{return '';}
+}
+
+function modeACopyText(item){
+  return [
+    '商品名：'+item.itemName,
+    '価格：'+fmt(item.itemPrice)+'円',
+    '評価：'+item.reviewAverage,
+    'レビュー件数：'+fmt(item.reviewCount)+'件',
+    '商品URL：'+item.itemUrl
+  ].join('\n');
+}
+
+function renderModeA(items){
+  const results=$('#res');
+  const shortlisted=new Set(),titles=new Set();
+  for(const item of items.slice(0,10)){
+    const title=String(item.itemName||'').normalize('NFKC').replace(/\s+/g,' ').trim();
+    if(shortlisted.size===3) break;
+    if(!title||!item.itemCode||shortlisted.has(item.itemCode)||titles.has(title)||
+       item.reviewCount<100||item.reviewAverage<4.3||item.itemPrice<=0||!item.itemCaption)continue;
+    shortlisted.add(item.itemCode);
+    titles.add(title);
+  }
+  const rendered=new Set();
+  results.innerHTML='<p>注目候補 '+shortlisted.size+'件。並びはウレナビの独自スコアです。</p>'+
+    (shortlisted.size<3?'<p>基準を満たす候補が3件未満です。</p>':'')+
+    compare(items,'ウレナビ')+items.map((item,index)=>{
+      const candidate=shortlisted.has(item.itemCode)&&!rendered.has(item.itemCode);
+      rendered.add(item.itemCode);
+      return '<article class="item"><h3>'+esc(item.itemName)+'</h3><p>'+
+        (candidate?'注目候補　':'')+'ウレナビ '+esc(item.score)+'点</p><p>'+
+        fmt(item.itemPrice)+'円／★'+esc(item.reviewAverage)+'／レビュー'+fmt(item.reviewCount)+'件</p>'+
+        '<details><summary>商品説明の原文</summary><p>'+esc(item.itemCaption||'説明なし')+'</p></details>'+
+        '<button type="button" data-mode-a-copy="'+index+'">商品情報5項目をコピー</button>'+
+        '<textarea hidden aria-label="コピー用の商品情報" readonly></textarea>'+
+        (item.personalHandoff?'<button type="button" data-personal-handoff="'+index+'">投稿準備</button>':'')+
+        (modeAAffiliateLink(item)?'<p>楽天APIの商品別アフィリエイトURL</p><button type="button" data-mode-a-affiliate="'+index+'">楽天アフィリエイトリンクをコピー</button><textarea hidden aria-label="コピー用の楽天アフィリエイトURL" readonly></textarea>':'<p>楽天アフィリエイトURL：確認できません（通常URLは成果リンクとして扱いません）</p>')+'</article>';
+    }).join('');
+  const signed=items.filter(item=>item.personalHandoff);
+  if(signed.length){
+    const button=document.createElement('button');button.type='button';button.textContent='おまかせ選定して投稿準備';
+    button.onclick=()=>{button.disabled=true;const item=signed[Math.floor(Math.random()*signed.length)];location.assign('https://urenavi-personal.hirobeya.workers.dev/#personal-handoff='+item.personalHandoff);};
+    results.prepend(button);
+  }
+  results.querySelectorAll('[data-personal-handoff]').forEach(button=>{button.onclick=()=>{const ticket=items[Number(button.dataset.personalHandoff)]?.personalHandoff;if(typeof ticket==='string'&&/^[\w-]+\.[\w-]+$/.test(ticket))location.assign('https://urenavi-personal.hirobeya.workers.dev/#personal-handoff='+ticket);};});
+  results.querySelectorAll('[data-mode-a-affiliate]').forEach(button=>{
+    button.onclick=async()=>{
+      const link=modeAAffiliateLink(items[Number(button.dataset.modeAAffiliate)]);
+      if(!link) return;
+      try{await navigator.clipboard.writeText(link);button.textContent='楽天リンクをコピーしました';}
+      catch{const field=button.nextElementSibling;field.value=link;field.hidden=false;field.focus();field.select();}
+    };
+  });
+  results.querySelectorAll('[data-mode-a-copy]').forEach(button=>{
+    button.onclick=async()=>{
+      const text=modeACopyText(items[Number(button.dataset.modeACopy)]);
+      try{await navigator.clipboard.writeText(text);button.textContent='商品情報をコピーしました';}
+      catch{
+        const field=button.parentElement.querySelector('textarea');
+        field.value=text;field.hidden=false;field.focus();field.select();
+        button.textContent='表示された商品情報を選択してコピー';
+      }
+    };
+  });
+}
+
+async function runModeASearch(autoSelect=false, input=null){
+  const button=$('#go'),status=$('#st'),select=$('#modeASlot');
+  const keyword=String(input?.keyword??k.value??'').trim(), slot=Number(select.value);
+  if(personalSearchEnabled?!keyword:!slot){status.textContent=personalSearchEnabled?'商品名・キーワードを入力してください。':'検証枠を選んでください。';return;}
+  if(searching)return;
+  if(currentAccessPlan!=='owner'||!currentAppSession?.access_token){
+    status.textContent='隔離管理者としてログインしてください。';return;
+  }
+  const fields={k:keyword,min:input?.minPrice??$('#min').value,max:input?.maxPrice??$('#max').value,sort:input?.sort||$('#sort').value||'standard'};
+  const intent=personalSearchEnabled?(input?.intent||crypto.randomUUID()):null;
+  searching=true;button.disabled=true;const visibleButtons=document.querySelectorAll('#personal-search-ui #search button,#personal-search-ui #personal-today');visibleButtons.forEach(b=>b.disabled=true);status.textContent='検索中…';
+  try{
+    const result=await fetch('/api/search',{
+      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+currentAppSession.access_token},
+      body:JSON.stringify(personalSearchEnabled?{personal:true,keyword,minPrice:fields.min,maxPrice:fields.max,sort:fields.sort,intent}:{slot})
+    });
+    const data=await result.json();
+    if(!result.ok){if(personalSearchEnabled&&result.status===409){if(reusedPersonalSearch(fields))return;status.textContent='検索を停止しました。処理中・通信間隔・通信結果未確定・利用上限のいずれかにより、新しい楽天通信を行っていません。'+(lastSearchItems.length?' 表示中の商品は前回の検索結果です。':'');return;}throw new Error(data.message||'安全確認が完了していません。');}
+    lastSearchKeyword=String(data.modeAKeyword||'');
+    k.value=lastSearchKeyword;
+    if(personalSearchEnabled)personalSearchFields={...fields,k:lastSearchKeyword};
+    render(Array.isArray(data.items)?data.items:[]);
+    saveSearchState();
+    if(!personalSearchEnabled)select.options[select.selectedIndex].disabled=true;
+    select.value='';
+    status.textContent=lastSearchItems.length+'件を表示しました。';
+    if(autoSelect){const eligible=lastSearchItems.filter(item=>item.personalHandoff);if(eligible.length){const item=eligible[Math.floor(Math.random()*eligible.length)];location.assign('https://urenavi-personal.hirobeya.workers.dev/#personal-handoff='+item.personalHandoff);}else status.textContent='根拠に接続できる候補がありません。自動再検索は行いません。';}
+  }catch(error){
+    status.textContent='検証停止：'+(error.message||'応答を確認できません。')+' 再送せず、ご確認ください。';
+  }finally{searching=false;button.disabled=false;visibleButtons.forEach(b=>b.disabled=false);}
+}
+
 function render(
   a
 ){
 
   lastSearchItems=Array.isArray(a)?a:[];
+  if(modeAPreview){renderModeA(lastSearchItems);return;}
   aiRoomResults=new Map();
   aiRoomReviews=new Map();
   aiRunGeneration++;
@@ -3636,6 +3945,7 @@ function render(
 
 $('#go').onclick=
 async()=>{
+  if(modeAPreview)return runModeASearch();
 
   if(
     searching
@@ -4141,17 +4451,17 @@ proEl('proGenerateBtn').addEventListener('click',proGenerate);
 document.querySelectorAll('[data-pro-task]').forEach(x=>x.addEventListener('change',proSaveTasks));
 
 </script>
-<script src="/access-guard.js?v=20261121-1"></script>
+<script src="/access-guard.js?v=20270101-1"></script>
 <script>
-void bootAuth();
+if(window.urenaviAuthConfig) void bootAuth();
 window.addEventListener('pagehide',saveSearchState);
-window.addEventListener('pageshow',()=>{if(!document.hidden) void bootAuth();});
+window.addEventListener('pageshow',()=>{if(window.urenaviAuthConfig&&!document.hidden) void bootAuth();});
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden) saveSearchState();
-  else void bootAuth();
+  else if(window.urenaviAuthConfig) void bootAuth();
 });
 document.addEventListener('click',e=>{if(e.target.closest?.('a.roomLink')) saveSearchState();},true);
-setInterval(()=>{if(!document.hidden) void bootAuth();},60000);
+setInterval(()=>{if(window.urenaviAuthConfig&&!document.hidden) void bootAuth();},60000);
 </script>
 </body>
 </html>

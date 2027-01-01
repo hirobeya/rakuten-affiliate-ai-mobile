@@ -1,5 +1,8 @@
+const {createHash:personalHash}=require('node:crypto');
+const {signPersonalHandoff}=require('../lib/personal-handoff');
 const {searchCaptionText}=require('../lib/urenavi-core/source-passages');
-const {authorize} = require('../lib/billing');
+const {authorize,db} = require('../lib/billing');
+const {isModeAPreview,approvedSlot,isApprovedDeployment,hasThreeCandidates}=require('../lib/mode-a-preview');
 const clamp=(n,min=0,max=100)=>
 Math.max(
   min,
@@ -470,11 +473,21 @@ function profitabilityScore(x){
 }
 
 
+async function verifyPersonalWorker(body,proof){
+  try{
+    const response=await fetch('https://urenavi-personal.hirobeya.workers.dev/api/personal-rakuten-verify',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{'Content-Type':'application/json'},body:JSON.stringify({body,proof})});
+    return response.ok&&(await response.json()).verified===true;
+  }catch{return false;}
+}
+
 function createHandler(deps={}){
   const authorizeFn=deps.authorize||authorize;
+  const attemptDb=deps.attemptDb||db;
+  const send=deps.fetch||((...args)=>fetch(...args));
   return async function handler(req,res){
 
-  if(req.method && req.method!=='GET') return res.status(405).json({message:'Method not allowed'});
+  const modeA=isModeAPreview();
+  if(modeA?req.method!=='POST':req.method && req.method!=='GET') return res.status(405).json({message:'Method not allowed'});
   try{
 
     res.setHeader(
@@ -483,10 +496,18 @@ function createHandler(deps={}){
     );
 
 
-    const auth=
-    await authorizeFn(
-      req
-    );
+    const personal=modeA&&req.body?.personal===true&&process.env.URENAVI_PERSONAL_SEARCH_ENABLED==='true'&&Object.keys(req.body).every(k=>['personal','keyword','minPrice','maxPrice','sort','intent'].includes(k));
+    const proof=req.headers?.['x-urenavi-personal-proof'];
+    let auth;
+    if(proof!==undefined){
+      // The Worker proof authorizes precisely this search, never a session,
+      // billing, another endpoint or a non-preview deployment.
+      if(!personal||!isApprovedDeployment(process.env.RAKUTEN_AFFILIATE_ID)||typeof proof!=='string'||!/^\d{13}\.[a-f0-9]{64}$/.test(proof))
+        return res.status(403).json({message:'本人専用検索の認証を確認できません。送信はありません。'});
+      const verified=await (deps.bridgeVerify||verifyPersonalWorker)(req.body,proof);
+      if(!verified)return res.status(403).json({message:'本人専用検索の認証を確認できません。送信はありません。'});
+      auth={ok:true,plan:'owner'};
+    }else auth=await authorizeFn(req);
 
 
     if(!auth.ok){
@@ -504,32 +525,39 @@ function createHandler(deps={}){
     }
 
 
+    const trial=modeA&&!personal?approvedSlot(req.body):null;
+    const reserved=Boolean(trial||personal);
+    if(modeA&&auth.plan!=='owner')return res.status(403).json({message:'隔離管理者のみ検索できます。'});
+    if(personal&&!(typeof req.body.intent==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(req.body.intent)))return res.status(400).json({message:'検索操作を確認できません。画面を開き直してください。通信はありません。'});
+    if(modeA&&!reserved)return res.status(400).json({message:'承認済みの検証枠を選んでください。'});
+    const query=personal?req.body:trial||req.query;
+
     const keyword=
     normalizeSearchKeyword(
-      req.query.keyword||
+      query.keyword||
       ''
     );
 
 
     const minPrice=
-    req.query.minPrice
+    query.minPrice
     ?
-    +req.query.minPrice
+    +query.minPrice
     :
     null;
 
 
     const maxPrice=
-    req.query.maxPrice
+    query.maxPrice
     ?
-    +req.query.maxPrice
+    +query.maxPrice
     :
     null;
 
 
     const userSort=
     String(
-      req.query.sort||
+      query.sort||
       'standard'
     );
 
@@ -633,11 +661,27 @@ function createHandler(deps={}){
     p.toString();
 
 
+    let nonce=null;
+    if(personal){
+      if(!isApprovedDeployment(affiliateId))return res.status(403).json({message:'配備と本人の提携IDが未確認です。送信はありません。'});
+      nonce=req.body.intent;
+      const p_key=personalHash('sha256').update(JSON.stringify([keyword,minPrice,maxPrice])).digest('hex');
+      const claimed=await attemptDb('rpc/urenavi_claim_personal_rakuten_intent',{method:'POST',body:JSON.stringify({p_nonce:nonce,p_key})});
+      if(claimed!==true)return res.status(409).json({message:'同じ操作の二重送信、通信間隔、通信結果未確定または利用上限により停止しました。自動再送しません。'});
+    }
+    if(trial){
+      if(!isApprovedDeployment(affiliateId))return res.status(403).json({message:'配備SHAと本人の提携IDが未確認です。送信はありません。'});
+      const claimed=await attemptDb('rpc/urenavi_claim_mode_a_preview',{
+        method:'POST',body:JSON.stringify({p_slot:trial.slot})
+      });
+      if(claimed!==true)return res.status(409).json({message:'検証枠が使用済み、条件未成立、または安全停止中です。送信はありません。'});
+    }
     const r=
-    await fetch(
+    await send(
       url,
       {
         signal:AbortSignal.timeout(12000),
+        ...(reserved?{redirect:'error'}:{}),
         headers:{
           Origin:
           'https://rakuten-affiliate-ai-mobile.vercel.app',
@@ -650,9 +694,7 @@ function createHandler(deps={}){
 
     const data=
     await r.json()
-    .catch(
-      ()=>({})
-    );
+    .catch(error=>{if(reserved)throw error;return {};});
 
 
     if(!r.ok){
@@ -667,6 +709,9 @@ function createHandler(deps={}){
 
     }
 
+
+    if(reserved&&!Array.isArray(data.items)&&!Array.isArray(data.Items))
+      return res.status(502).json({message:'楽天の応答形式を確認できません。検証を停止しました。'});
 
     let items=
     (
@@ -690,6 +735,11 @@ function createHandler(deps={}){
       v
     );
 
+
+    if(reserved&&items.some(item=>!(typeof item.itemCode==='string'&&item.itemCode&&
+      typeof item.itemName==='string'&&item.itemName&&Number.isFinite(Number(item.itemPrice))&&
+      /^https:\/\/(?:item|hb\.afl)\.rakuten\.co\.jp\//.test(item.itemUrl||''))))
+      return res.status(502).json({message:'必要な商品情報を確認できません。検証を停止しました。'});
 
     const wantsFurusato=
     /ふるさと納税|寄付/
@@ -815,7 +865,7 @@ function createHandler(deps={}){
     .slice(0,10);
 
     const uniqueGenreIds=[...new Set(selected.map(x=>String(x.genreId||'')).filter(Boolean))];
-    const genrePairs=await Promise.all(
+    const genrePairs=reserved?[]:await Promise.all(
       uniqueGenreIds.map(async id=>[id,await fetchGenreMeta(id,appId,accessKey)])
     );
     const genreById=new Map(genrePairs);
@@ -851,6 +901,8 @@ function createHandler(deps={}){
         affiliateUrl:
         x.affiliateUrl||
         x.itemUrl,
+
+        ...(reserved && x.affiliateUrl ? {personalHandoff:signPersonalHandoff(x)} : {}),
 
         reviewCount:
         +x.reviewCount||
@@ -908,6 +960,16 @@ function createHandler(deps={}){
     );
 
 
+    if(personal){
+      const finished=await attemptDb('rpc/urenavi_finish_personal_rakuten',{method:'POST',body:JSON.stringify({p_nonce:nonce})});
+      if(finished!==true)return res.status(503).json({message:'検索結果を確定できません。新規検索を停止しました。'});
+    }
+    if(trial){
+      const finished=await attemptDb('rpc/urenavi_finish_mode_a_preview',{
+        method:'POST',body:JSON.stringify({p_slot:trial.slot,p_has_three:hasThreeCandidates(out)})
+      });
+      if(finished!==true)return res.status(503).json({message:'検索の記録が確定しません。検証を停止しました。'});
+    }
     return res
     .status(200)
     .json({
@@ -915,14 +977,15 @@ function createHandler(deps={}){
       out,
       count:
       +data.count||
-      0
+      0,
+      ...(reserved?{modeAKeyword:keyword}:{})
     });
 
 
   }catch(e){
 
     console.error('Search request failed',e?.name==='TimeoutError'?'upstream_timeout':'upstream_error');
-    if(e?.name==='TimeoutError' || e?.name==='AbortError') return res.status(504).json({message:'商品検索が時間内に完了しませんでした。もう一度お試しください。'});
+    if(e?.name==='TimeoutError' || e?.name==='AbortError') return res.status(504).json({message:'商品検索が時間内に完了しませんでした。安全確認まで再送しないでください。'});
 
     return res
     .status(500)
