@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {personalWorker} from '../personal-worker.mjs';
-import {authorizeBridge,proxyRakuten,reservedProxyRakuten,checkBridgeAccess} from '../personal/rakuten-proxy.mjs';
+import {authorizeBridge,proxyRakuten,reservedProxyRakuten,checkBridgeAccess,checkBridgeRoundTrip} from '../personal/rakuten-proxy.mjs';
 const env={PERSONAL_ORIGIN:'https://urenavi-personal.test.workers.dev',PERSONAL_FIXTURES:'false',PERSONAL_GITHUB_CLIENT_SECRET:'fixture-secret-only',PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET:'fixture-automation-secret'};
 const owner='github:53428262',now=Date.now();
 const params={mode:'search',keyword:'便利グッズ',minPrice:'1000',maxPrice:'5000'},intent=randomUUID();
@@ -11,7 +11,7 @@ const item={itemCode:'shop:123',itemName:'生活雑貨 ABC-123',itemPrice:2000,i
 test('bridge requires owner and binds proof to exact query, intent, and expiry',async()=>{
  let calls=0;
  const result=await proxyRakuten(params,intent,env,owner,async(url,init)=>{
-  calls++;assert.match(url,/vercel\.app\/api\/search$/);assert.equal(init.redirect,'error');assert.equal(init.headers['x-vercel-protection-bypass'],env.PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET);
+  calls++;assert.match(url,/vercel\.app\/api\/search$/);assert.equal(init.redirect,'manual');assert.equal(init.headers['x-vercel-protection-bypass'],env.PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET);
   const body=JSON.parse(init.body),proof=init.headers['X-Urenavi-Personal-Proof'];
   assert.equal(authorizeBridge(body,proof,env,now),true);
   assert.equal(authorizeBridge({...body,keyword:'other'},proof,env,now),false);
@@ -73,4 +73,14 @@ test('bridge check deliberately rejects its proof and classifies access without 
  assert.deepEqual(reached,{state:'backend_reached',status:403});assert.equal(count,1);
  assert.deepEqual(await checkBridgeAccess(env,owner,async()=>new Response(null,{status:302,headers:{location:'https://vercel.com/login?secret=discarded'}})),{state:'redirect',status:302,target:'vercel_login'});
  assert.deepEqual(await checkBridgeAccess(env,owner,async()=>{throw new TypeError('sensitive error');}),{state:'transport_error'});
+});
+
+test('round-trip diagnostic submits valid proof but a pre-provider invalid normalized keyword',async()=>{
+ const result=await checkBridgeRoundTrip(env,owner,async(_url,init)=>{
+  const body=JSON.parse(init.body);
+  assert.equal(authorizeBridge(body,init.headers['X-Urenavi-Personal-Proof'],env,now),true);
+  assert.ok(body.keyword.normalize('NFKC').length>128);
+  return Response.json({message:'検索条件を確認してください。'},{status:400});
+ },now);
+ assert.deepEqual(result,{state:'round_trip_verified',status:400});
 });

@@ -56,15 +56,16 @@ export async function proxyRakuten(params,intent,env,owner,send=fetch,now=Date.n
  if(!bridgeAccessConfigured(env))return {status:503,data:{message:'楽天検索先のサーバー認証が未設定です。商品APIには送信していません。'}};
  try{
   const until=now+60000,proof=until+'.'+signature(env,body,until);
-  const r=await send(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json','X-Urenavi-Personal-Proof':proof,'x-vercel-protection-bypass':env.PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET},body:JSON.stringify(body)});
+  const r=await send(endpoint,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json','X-Urenavi-Personal-Proof':proof,'x-vercel-protection-bypass':env.PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET},body:JSON.stringify(body)});
+  if(r.status>=300&&r.status<400)return {status:503,data:{message:'楽天検索先から転送応答が返りました。自動再送しません。'}};
   if(r.status===401||r.status===403)return {status:503,data:{message:'楽天検索先の認証を確認できません。自動再送しません。'}};
   if(!r.ok)return {status:r.status===429?429:r.status===409?409:503,data:{message:r.status===429?'楽天市場の通信制限に達しました。自動再送しません。':r.status===409?'重複・通信間隔・利用上限により停止しました。自動再送しません。':'楽天市場との通信結果を確認できません。自動再送しません。'}};
   const data=await r.json();
-  if(!Array.isArray(data.items)||data.items.length>30)throw Error('invalid response');
+  if(!Array.isArray(data.items)||data.items.length>30)return {status:503,data:{message:'楽天検索先の応答形式を確認できません。自動再送しません。'}};
   const products=data.items.map(x=>product(x,env,owner,now)).filter(Boolean);
-  if(data.items.length&&!products.length)throw Error('invalid products');
+  if(data.items.length&&!products.length)return {status:503,data:{message:'楽天検索結果の商品情報を確認できません。自動再送しません。'}};
   return {status:200,data:{products,fetchedAt:new Date(now).toISOString()}};
- }catch{return {status:503,data:{message:'楽天市場との通信結果が不明です。自動再送しません。'}};}
+ }catch(error){return {status:503,data:{message:error?.name==='TimeoutError'||error?.name==='AbortError'?'楽天検索先が制限時間内に応答しませんでした。自動再送しません。':error?.name==='SyntaxError'?'楽天検索先の応答を解析できません。自動再送しません。':'楽天検索先への通信が成立しませんでした。自動再送しません。'}};}
 }
 
 // Reserve before contacting the protected backend. This independent pacing limit
@@ -100,6 +101,28 @@ export async function checkBridgeAccess(env,owner,send=fetch){
    if(status===403&&body?.message==='本人専用検索の認証を確認できません。送信はありません。')return {state:'backend_reached',status};
    if(status===405&&body?.message==='Method not allowed')return {state:'unexpected_backend_mode',status};
    return {state:'unexpected_json',status};
+  }
+  return {state:'unexpected_response',status};
+ }catch(error){return {state:error?.name==='TimeoutError'||error?.name==='AbortError'?'timeout':'transport_error'};}
+}
+
+// The approved preview a07141ff89f11f3c0e9d8a2f81258e81fbd71ce8 rejects NFKC-normalized
+// keywords longer than 128 before reading credentials or claiming an intent.
+// A signed invalid query proves Worker callback authentication with no Rakuten call.
+export async function checkBridgeRoundTrip(env,owner,send=fetch,now=Date.now()){
+ if(!bridgeEnabled(env,owner)||!bridgeAccessConfigured(env))return {state:'configuration_required'};
+ const keyword='㍿'.repeat(40);
+ if(keyword.normalize('NFKC').length<=128)return {state:'invalid_diagnostic'};
+ const body=bridgeQuery({mode:'search',keyword},crypto.randomUUID());
+ if(!body)return {state:'invalid_diagnostic'};
+ try{
+  const until=now+60000,proof=until+'.'+signature(env,body,until);
+  const response=await send(endpoint,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(10000),headers:{'Content-Type':'application/json','X-Urenavi-Personal-Proof':proof,'x-vercel-protection-bypass':env.PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET},body:JSON.stringify(body)});
+  const status=response.status;
+  if(response.headers.get('content-type')?.includes('application/json')){
+   const result=await response.json();
+   if(status===400&&result.message==='検索条件を確認してください。')return {state:'round_trip_verified',status};
+   if(status===403&&result.message==='本人専用検索の認証を確認できません。送信はありません。')return {state:'proof_rejected',status};
   }
   return {state:'unexpected_response',status};
  }catch(error){return {state:error?.name==='TimeoutError'||error?.name==='AbortError'?'timeout':'transport_error'};}

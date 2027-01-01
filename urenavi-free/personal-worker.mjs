@@ -1,6 +1,6 @@
 import {energySelection,energyCopySource,isEnergyToken,energyStatus} from './personal/energy-catalog.mjs';
 import {readHandoff, bridgeOwner} from './personal/bridge.mjs';
-import {authorizeBridge, bridgeEnabled, bridgeAccessConfigured, reservedProxyRakuten, checkBridgeAccess} from './personal/rakuten-proxy.mjs';
+import {authorizeBridge, bridgeEnabled, bridgeAccessConfigured, reservedProxyRakuten, checkBridgeAccess, checkBridgeRoundTrip} from './personal/rakuten-proxy.mjs';
 import {publicDataAvailable,publicDataLookup,isPublicDataToken,searchPublicData,publicDataCopySource} from './personal/public-data.mjs';
 import { webAvailable, webLookup, searchWeb, webCopySource } from './personal/web-facts.mjs';
 import { apiCopyAvailable, apiCopyProof } from './personal/api-copy.mjs';
@@ -174,7 +174,8 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           if(env.URENAVI_FREE_REDIS_URL&&env.URENAVI_FREE_REDIS_TOKEN){
             try{reservation=await reservationDetails('rakuten-personal-bridge:'+owner,redisCommand(env.URENAVI_FREE_REDIS_URL,env.URENAVI_FREE_REDIS_TOKEN,redisFetch));}catch{}
           }
-          return json({access,reservation},access.state==='backend_reached'?200:503);
+          const roundTrip=access.state==='backend_reached'?await checkBridgeRoundTrip(env,owner,bridgeFetch):{state:'not_checked'};
+          return json({access,roundTrip,reservation},roundTrip.state==='round_trip_verified'?200:503);
         }
         if (url.pathname === '/api/personal-status' && request.method === 'GET') {
           return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: { ...release,
