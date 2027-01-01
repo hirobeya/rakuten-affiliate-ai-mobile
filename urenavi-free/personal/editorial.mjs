@@ -92,6 +92,9 @@ function matchModel(p,env,owner,licensed) {
   const [key,r]=matches[0];
   return {independent:true,title:r.source.title,modelKey:key,match:{modelEvidence:key,signature:modelSignature(env.PERSONAL_GITHUB_CLIENT_SECRET,owner,p.productUrl,key)}};
 }
+export function supplierCoverage(env) {
+  return {models:[...permittedModels(env,index).values()].filter(Boolean).length,gtins:permittedGTINs(env,index).size};
+}
 export function independentMatcher(env, owner) {
   if (!owner || !env.PERSONAL_GITHUB_CLIENT_SECRET || env.PERSONAL_FIXTURES !== 'false') return () => null;
   const available = permittedGTINs(env,index);
@@ -151,4 +154,5 @@ export function editorialDraft(source) {
 export function editorialProducts(env) {
   return Array.from([...index.values(), ...permittedFeed(env,index).values()], ({title,target}) => ({title,target}));
 }
+
 

@@ -7,7 +7,7 @@ const source=readFileSync(new URL('../public/personal.js',import.meta.url),'utf8
 const handler=source.slice(source.indexOf("  addEventListener('urenavi-personal-select'"),source.indexOf('  async function restoreDaily()'));
 const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 
-function simulate(automaticOnly, outcome, selection={web:true}) {
+function simulate(automaticOnly, outcome, selection={web:true}, identityState) {
   const views=[], results=[];
   let listener, resolve;
   const pending=new Promise(r=>resolve=r);
@@ -22,7 +22,7 @@ function simulate(automaticOnly, outcome, selection={web:true}) {
     clearSelection:()=>{ctx.selection=null;},generationOutcome:'stopped',generationBusy:false,generationFailed:false,syncCreatePosts:()=>{}
   };
   vm.runInNewContext(handler,ctx);
-  const action=listener({detail:{source:'yahoo',title:'商品 A',productUrl:'https://example.test/a',selection,automaticOnly,finish:(...args)=>results.push(args)}});
+  const action=listener({detail:{source:'yahoo',title:'商品 A',productUrl:'https://example.test/a',selection,identityState,automaticOnly,finish:(...args)=>results.push(args)}});
   return {views,results,ctx,resolve,action};
 }
 test('individual product button enters prepare immediately before provider resolves',async()=>{
@@ -345,7 +345,7 @@ test('a configured Rakuten proxy is used for a single new automatic search; an u
  const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
  for(const rakutenProxyAvailable of [true,false]){
   let action;const calls=[],selected=[];
-  const item={source:rakutenProxyAvailable?'rakuten':'yahoo',rating:4.5,reviews:120,code:'candidate',receivedAt:Date.now()};
+  const item={source:rakutenProxyAvailable?'rakuten':'yahoo',rating:4.5,reviews:120,code:'candidate',identityState:'identified',receivedAt:Date.now()};
   const ctx={leavingForRakuten:false,rakutenHandoff:true,rakutenProxyAvailable,selectedProvider:()=>null,
    todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{textContent:'根拠未確認'},
    personalCandidates:[],randomUsed:new Set(),available:{yahoo:true,rakuten:false},
@@ -359,4 +359,31 @@ test('a configured Rakuten proxy is used for a single new automatic search; an u
   assert.deepEqual(selected,[['candidate',true]]);
   assert.equal(ctx.todayProgress.textContent,'根拠未確認');
  }
+});
+
+test('ambiguous listing never generates even with a stale evidence selection',async()=>{
+ const h=simulate(true,true,{web:true},'ambiguous');
+ await h.action;
+ assert.equal(h.ctx.selection,null);assert.equal(h.results[0][2],'ambiguous');
+ assert.equal(h.ctx.approvedText,null);assert.equal(h.ctx.resetCount,1);
+});
+test('automatic selection excludes conflicting models even if a signed source is present',async()=>{
+ const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
+ let action;const chosen=[];
+ const item={source:'rakuten',rating:4.5,reviews:101,receivedAt:Date.now()};
+ const ctx={leavingForRakuten:false,rakutenHandoff:false,selectedProvider:()=>null,todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{},
+ personalCandidates:[{...item,code:'conflict',identityState:'ambiguous',selection:{independent:true}},{...item,code:'valid',identityState:'identified',selection:{independent:true}}],randomUsed:new Set(),available:{rakuten:true},
+ prepareProduct:async p=>{chosen.push(p.code);return {ok:true};}};
+ vm.runInNewContext(block,ctx);await action();assert.deepEqual(chosen,['valid']);
+});
+test('automatic search stops rather than select an ambiguous or unidentified product',async()=>{
+ const block=app.slice(app.indexOf('if (todayButton) todayButton.addEventListener'),app.indexOf('Promise.all([capabilities'));
+ let action;let searches=0;
+ const item={source:'rakuten',rating:4.5,reviews:101,receivedAt:Date.now()};
+ const ctx={leavingForRakuten:false,rakutenHandoff:false,rakutenProxyAvailable:true,selectedProvider:()=>null,todayButton:{disabled:false,addEventListener:(_,fn)=>action=fn},todayProgress:{},status:{},
+ personalCandidates:[],randomUsed:new Set(),available:{rakuten:true},nextDiscoveryTopic:()=> '掃除ブラシ',find:()=>({}),
+ load:async()=>{searches++;ctx.personalCandidates=[{...item,code:'conflict',identityState:'ambiguous'},{...item,code:'unknown',identityState:'unidentified'}];return true;},
+ prepareProduct:async()=>{throw Error('must not generate');}};
+ vm.runInNewContext(block,ctx);await action();assert.equal(searches,1);
+ assert.match(ctx.todayProgress.textContent,/2件.*仕様確認済み0件.*条件不明1件.*型番未確定1件/);
 });

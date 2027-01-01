@@ -990,6 +990,15 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     // Show the selected product and progress immediately, including random selection.
     note.textContent = '商品仕様を確認し、紹介文とThreads投稿を作成中です…';
     showView('prepare',true);
+    if (event.detail.identityState==='ambiguous') {
+      selection=null;
+      generationFailed=true;
+      note.textContent='複数の型番または曖昧な販売条件が含まれます。商品仕様を特定できないため自動生成を停止しました。';
+      persist();
+      syncCreatePosts();
+      finish(false,note.textContent,'ambiguous');
+      return;
+    }
     if (automatic) {
       const ready=await generateCard();
       // Preserve the selected product and evidence after a failed generation.

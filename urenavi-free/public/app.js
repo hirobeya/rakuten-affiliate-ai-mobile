@@ -184,7 +184,7 @@ async function prepareProduct(product,automaticOnly=false) {
   status.textContent='商品仕様を確認し、紹介文とThreads投稿を作成中です…';
   try {
     const result=await new Promise(resolve=>dispatchEvent(new CustomEvent('urenavi-personal-select', {detail:{
-      selection:product.selection,source:product.source,title:product.title,itemKey:favoriteCodeFor(product),
+      selection:product.selection,identityState:product.identityState,source:product.source,title:product.title,itemKey:favoriteCodeFor(product),
       productUrl:product.productUrl,affiliateUrl:product.affiliateUrl,rakutenLinkProof:product.rakutenLinkProof,copyFixtureRef:product.copyFixtureRef,
       automaticOnly,finish:(ok,message,outcome)=>resolve({ok,message,outcome})
     }})));
@@ -364,7 +364,9 @@ async function load(query, title, provider = null, auto = false, expectedModel =
     const items = candidates.map((item, index) => ({
       ...item, fetchedAt: data.fetchedAt, receivedAt: Date.now(), displayRank: orderedCandidates ? index + 1 : null
     }));
-    personalCandidates.push(...items);
+    personalCandidates.push(...(personalMode==='false' ? matched.map((item,index)=>({
+      ...item,fetchedAt:data.fetchedAt,receivedAt:Date.now(),displayRank:orderedCandidates?index+1:null
+    })) : items));
     const favorites = new Set(savedCodes());
     for (const item of items) {
       const key = favoriteCodeFor(item);
@@ -569,7 +571,7 @@ if (todayButton) todayButton.addEventListener('click', async () => {
   const qualified=()=>personalCandidates.filter(p=>(p.source==='yahoo' || p.source==='rakuten') && p.rating>=4.3 && p.reviews>=100 &&
     Number.isFinite(p.receivedAt) && Date.now()-p.receivedAt>=0 && Date.now()-p.receivedAt<14*60*1000 &&
     !randomUsed.has(identity(p)));
-  const eligible=()=>qualified().filter(p=>p.selection?.web || p.selection?.api || p.selection?.independent || p.selection?.registered);
+  const eligible=()=>qualified().filter(p=>p.identityState!=='ambiguous').filter(p=>p.selection?.web || p.selection?.api || p.selection?.independent || p.selection?.registered);
   try {
     let candidates=eligible();
     if (!candidates.length) {
@@ -583,13 +585,19 @@ if (todayButton) todayButton.addEventListener('click', async () => {
     }
     if (!candidates.length) {
       const reviewed=qualified();
-      if(reviewed.length){
+      const identifiable=reviewed.filter(p=>p.identityState==='identified');
+      if(identifiable.length){
         // Select an actual eligible-by-rating product, but never generate from
         // unverified merchant text. The preparation view clearly explains the missing evidence.
-        const product=reviewed[Math.floor(Math.random()*reviewed.length)];
+        const product=identifiable[Math.floor(Math.random()*identifiable.length)];
         randomUsed.add(identity(product));
         const result=await prepareProduct(product,true);
         todayProgress.textContent=result.ok?'投稿文を作成しました。':status.textContent;
+        return;
+      }
+      if(reviewed.length){
+        const ambiguous=reviewed.filter(p=>p.identityState==='ambiguous').length;
+        todayProgress.textContent='評価条件を満たす'+reviewed.length+'件のうち、仕様確認済み0件、複数型番・条件不明'+ambiguous+'件、型番未確定'+(reviewed.length-ambiguous)+'件。誤った投稿を防ぐため自動選択を停止しました。';
         return;
       }
       status.textContent+=' ｜ 評価4.3以上・レビュー100件以上の商品がありません。';
