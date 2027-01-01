@@ -1,3 +1,4 @@
+import {catalogDraftProof,catalogDraftSource} from './personal/catalog-draft.mjs';
 import {listingIdentity} from './personal/identity.mjs';
 import {energySelection,energyCopySource,isEnergyToken,energyStatus} from './personal/energy-catalog.mjs';
 import {readHandoff, bridgeOwner} from './personal/bridge.mjs';
@@ -182,7 +183,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           return json({ owner, fixture: env.PERSONAL_FIXTURES === 'true', release: { ...release,
               ...(liveMode(env) ? { yahoo: { status: '実検索有効', live: true } } : {}),
               ...(rakutenLive(env) ? { rakuten: { status: '実検索有効', live: true } } : {}) },
-            supplierCoverage: supplierCoverage(env),
+            supplierCoverage: supplierCoverage(env), catalogDraft:true,
             apiCopy: apiCopyAvailable(env), webSearch: webAvailable(env), publicData:publicDataAvailable(env), rakutenHandoff: bridgeEnabled(env,owner),
             // Only booleans: the owner can identify missing prerequisites without
             // opening Cloudflare or disclosing credential values/hashes. No calls.
@@ -243,7 +244,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           return json({...result,...(result.reason?{message:communicationMessage(result.reason)}:{})},result.state==='completed' ? 200 : result.state==='insufficient' ? 422 : 503);
         }
         if (url.pathname === '/api/personal-copy' && request.method === 'POST') {
-          const source = body.webProof ? (isEnergyToken(body.webProof)?energyCopySource(body,env,owner):isPublicDataToken(body.webProof)?publicDataCopySource(body,env,owner):webCopySource(body,env,owner)) : body.selection ? confirmedSource(body,env,owner) : resolveCopySource(body, env, owner);
+          const source = body.catalogProof ? catalogDraftSource(body,env,owner) : body.webProof ? (isEnergyToken(body.webProof)?energyCopySource(body,env,owner):isPublicDataToken(body.webProof)?publicDataCopySource(body,env,owner):webCopySource(body,env,owner)) : body.selection ? confirmedSource(body,env,owner) : resolveCopySource(body, env, owner);
           const output = copyResult(body, source);
           const reviewKey = output?.text ? createHash('sha256').update(JSON.stringify([
             owner, source.provider, source.origin, ...(source.grantHash ? [source.grantHash] : []), source.target, source.title, source.fact, ...(source.sources ?? []), body.channel, output.text
@@ -299,8 +300,9 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             const matchIndependent=independentMatcher(env,owner);
             return json({...result.data,products:result.data.products.map(p=>{
               const identityState=listingIdentity(p);
-              const selection=identityState==='ambiguous'?null:matchIndependent(p,true)??energySelection(p,env,owner,Date.now(),true)??publicDataLookup(p,env,owner,Date.now(),true)??webLookup(p,env,owner,Date.now(),true);
-              return {...p,identityState,...(selection?{selection}:{})};
+              const {catalogueDraft,...publicProduct}=p;
+              const selection=identityState==='ambiguous'?null:matchIndependent(p,true)??energySelection(p,env,owner,Date.now(),true)??catalogueDraft??publicDataLookup(p,env,owner,Date.now(),true)??webLookup(p,env,owner,Date.now(),true);
+              return {...publicProduct,identityState,...(selection?{selection}:{})};
             })});
           }
           if (!grant || !hasRedis) return json({ message: '商品APIの実通信は停止中です。' }, 503);
@@ -322,7 +324,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             if (provider === 'rakuten') return json({...data, products:data.products.map(p => {
               const proof=rakutenLinkProof(p,env,owner);
               const identityState=listingIdentity(p);
-              const selection = identityState==='ambiguous'?null:matchIndependent(p) ?? energySelection(p,env,owner) ?? publicDataLookup(p,env,owner) ?? webLookup(p,env,owner);
+              const selection = identityState==='ambiguous'?null:matchIndependent(p) ?? energySelection(p,env,owner) ?? catalogDraftProof(p,p.description,env,owner) ?? publicDataLookup(p,env,owner) ?? webLookup(p,env,owner);
               return {...p,identityState,...(proof ? {rakutenLinkProof:proof} : {affiliateUrl:null}),...(selection ? {selection} : {})};
             })});
             const known = new Set(editorialProducts(env).map(row=>row.target));
@@ -332,7 +334,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
               if(identityState==='ambiguous')return {...publicProduct,identityState};
               const independent = matchIndependent(p) ?? energySelection(p,env,owner);
               const proof = independent ? null : apiCopyProof(publicProduct,env,owner);
-              const selection = (known.has(p.productUrl) ? {registered:true} : null) ?? independent ?? (proof ? {api:true,proof} : publicDataLookup(p,env,owner) ?? webLookup(p,env,owner) ?? candidate(publicProduct,env,owner));
+              const selection = (known.has(p.productUrl) ? {registered:true} : null) ?? independent ?? (proof ? {api:true,proof} : catalogDraftProof(p,p.description,env,owner) ?? publicDataLookup(p,env,owner) ?? webLookup(p,env,owner) ?? candidate(publicProduct,env,owner));
               return selection ? {...publicProduct,identityState,selection} : {...publicProduct,identityState};
             })});
           }

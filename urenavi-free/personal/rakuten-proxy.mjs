@@ -1,3 +1,4 @@
+import {catalogDraftProof} from './catalog-draft.mjs';
 // Private Worker -> existing, approved Vercel Rakuten search. No browser
 // session or provider credentials are transferred; the proof binds one intent.
 import {createHmac,timingSafeEqual} from 'node:crypto';
@@ -48,7 +49,8 @@ function product(item,env,owner,now){
  const rate=Number.isFinite(item.affiliateRate)&&item.affiliateRate>=0&&item.affiliateRate<=100?item.affiliateRate:null;
  const result={source:'rakuten',code:item.itemCode,title:item.itemName,productUrl:target.href,affiliateUrl,price:item.itemPrice,shop:typeof item.shopName==='string'?item.shopName.slice(0,100):item.itemCode.split(':')[0],rating,reviews,rate,estimatedCommission:rate===null?null:Math.min(1000,Math.round(item.itemPrice*rate/100)),expires:now+15*60000};
  const proof=rakutenLinkProof(result,env,owner,now);
- return {...result,...(proof?{rakutenLinkProof:proof}:{affiliateUrl:null})};
+ const catalogueDraft=catalogDraftProof(result,item.itemCaption,env,owner,now);
+ return {...result,...(catalogueDraft?{catalogueDraft}:{}),...(proof?{rakutenLinkProof:proof}:{affiliateUrl:null})};
 }
 export async function proxyRakuten(params,intent,env,owner,send=fetch,now=Date.now()){
  const body=bridgeQuery(params,intent);

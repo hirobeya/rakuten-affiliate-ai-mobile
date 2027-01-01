@@ -611,8 +611,9 @@ if (todayButton) todayButton.addEventListener('click', async () => {
     const identifiable=candidates.filter(p=>p.selection?.autoModel===true || p.selection?.api || p.selection?.independent || p.selection?.registered);
     // When several candidates already qualify, use verified independent facts
     // before spending an external search credit. Do not fall through on failure.
-    const verified=identifiable.filter(p=>p.selection?.api||p.selection?.independent||p.selection?.registered||(p.selection?.web&&p.selection?.proof));
-    const pool=verified.length?verified:identifiable.length?identifiable:candidates;
+    const verified=identifiable.filter(p=>p.selection?.api&&!p.selection?.catalog||p.selection?.independent||p.selection?.registered||(p.selection?.web&&p.selection?.proof));
+    const inApp=identifiable.filter(p=>p.selection?.catalog);
+    const pool=verified.length?verified:inApp.length?inApp:identifiable.length?identifiable:candidates;
     const product=pool[Math.floor(Math.random()*pool.length)];
     randomUsed.add(identity(product));
     const result=await prepareProduct(product,true);

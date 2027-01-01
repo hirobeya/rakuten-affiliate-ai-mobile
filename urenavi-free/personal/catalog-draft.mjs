@@ -1,0 +1,97 @@
+// Owner-only, in-app draft based on clearly labelled factual catalogue values.
+// No merchant sentences are reproduced; no outside AI, extra search or persisted raw input.
+// The owner reviews the listing before using the original draft outside the app.
+import {createHmac,timingSafeEqual} from 'node:crypto';
+import {listingIdentity} from './identity.mjs';
+import quality from '../../public/purchase-copy-quality.js';
+import safety from '../../public/fact-safety.js';
+import {threadsPlan} from './threads-plan.mjs';
+
+const targetOK=(provider,target)=>typeof target==='string' &&
+  (provider==='rakuten'? /^https:\/\/item\.rakuten\.co\.jp\/[\w-]+\/[\w.-]+\/?$/.test(target):
+   provider==='yahoo'&&/^https:\/\/store\.shopping\.yahoo\.co\.jp\/[\w-]+\/[\w.-]+\.html$/.test(target));
+const allowed=(env,owner)=>env.PERSONAL_FIXTURES==='false'&&Boolean(owner&&env.PERSONAL_GITHUB_CLIENT_SECRET);
+const modelTokens=s=>[...new Set((s.toUpperCase().match(/(?<![A-Z0-9-])(?:[A-Z]{1,8}-[A-Z0-9]{2,20}(?:-[A-Z0-9]{1,8})?|[A-Z]{1,8}\d{2,8}[A-Z]{0,3})(?![A-Z0-9-])/gu)??[]).filter(x=>/\d/.test(x)))];
+// Categories are language vocabulary, never fixed SKUs or a seller list.
+const categories=/キッチンペーパーホルダー|フローリングワイパー|折りたたみ傘|針なしホッチキス|収納ボックス|収納ケース|収納ラック|収納バスケット|収納袋|仕切りケース|水切りラック|保存容器|弁当箱|水筒|マグボトル|キッチンスケール|掃除ブラシ|洗濯ネット|洗濯ハンガー|室内物干し|圧縮袋|保冷バッグ|詰め替えボトル|スマホスタンド|フライパン|まな板|包丁|鍋|調理器具|タオル|歯ブラシ|文房具|デスクライト|電気ケトル|炊飯器|電子レンジ|冷蔵庫|モニター/u;
+const ambiguous=/中古|ジャンク|互換|交換用|対応機種|専用ケース|別売|いずれか|選べる|セット|バリエーション|参考値|目安|最大値|サイズ別|機種別|個体差|別商品|非対応|対象外|使用不可|使用できない/u;
+const positive='([1-9]\\d{0,4}(?:\\.\\d{1,2})?|0\\.\\d{1,2})';
+const unique=values=>{const set=new Set(values);return set.size===1?[...set][0]:null;};
+const canonical=(v,u)=>Number(v)+({ml:'mL',l:'L',g:'g',kg:'kg',mm:'mm',cm:'cm'}[u.toLowerCase()]??u);
+
+export function catalogueFacts(product,rawDescription) {
+  if (!product||listingIdentity(product)==='ambiguous'||typeof product.title!=='string'||typeof rawDescription!=='string'||
+      rawDescription.length>12000) return null;
+  const title=product.title.normalize('NFKC');
+  const desc=rawDescription.normalize('NFKC').replace(/<br\s*\/?\s*>/gi,'\n').replace(/<[^>]*>/g,' ');
+  if(ambiguous.test(title+' '+desc))return null;
+  const category=title.match(categories)?.[0];
+  const models=modelTokens(title),allModels=modelTokens(title+' '+desc);
+  if(!category||models.length>1||allModels.length>1||(models.length===0&&allModels.length>0))return null;
+  const name=category+(models[0]?' '+models[0]:'');
+  // An explicit label is required. Conflicting values never become a claim.
+  const measures=[];
+  for(const [label,labels,units] of [
+    ['重量','(?:本体重量|商品重量|重量|重さ)','kg|g'],
+    ['容量','(?:実容量|容量)','ml|l']
+  ]){
+    const re=new RegExp('(?:^|[\\s■●・【\\[。/])'+labels+'(?:[】\\]]\\s*[:：]?|\\s*[:：])\\s*(約\\s*)?'+positive+'\\s*('+units+')(?![a-zA-Z0-9])(?!\\s*(?:[-〜～~]|以上|以下|未満|以内|から|程度))','giu');
+    const matches=[...desc.matchAll(re)].filter(m=>Number(m[2])>0).map(m=>(m[1]?'約':'')+canonical(m[2],m[3]));
+    if(matches.length&&unique(matches)===null)return null;
+    if(matches.length)measures.push({label,value:unique(matches)});
+  }
+  // Structured explicit size only, never interpret an unlabelled string.
+  const dims=[...desc.matchAll(/(?:^|[\s■●・【\[。/])(?:本体外寸|外寸|本体サイズ|商品サイズ)(?:[】\]]\s*[:：]?|\s*[:：])\s*(約\s*)?幅\s*([0-9.]+)\s*[×xX]\s*奥行(?:き)?\s*([0-9.]+)\s*[×xX]\s*高さ\s*([0-9.]+)\s*(mm|cm)(?![a-zA-Z0-9])/giu)]
+    .filter(m=>m.slice(2,5).every(x=>Number.isFinite(Number(x))&&Number(x)>0&&Number(x)<=10000))
+    .map(m=> (m[1]?'約':'')+'幅'+Number(m[2])+'×奥行'+Number(m[3])+'×高さ'+Number(m[4])+m[5].toLowerCase());
+  if(dims.length&&unique(dims)===null)return null;
+  if(dims.length)measures.unshift({label:'外寸',value:unique(dims)});
+  const features=[...desc.matchAll(/(?:^|[\s■●・【\[。/])(?:機能|仕様)[】\]]?\s*[:：]\s*(折りたたんで収納できる|マグネット式|食洗機対応|長さを調整できる|仕切りの位置を変更できる|取っ手を取り外せる)(?=[。\n、;；]|$)/gu)].map(m=>m[1]);
+  if(features.length&&unique(features)===null)return null;
+  if(features.length)measures.unshift({label:'機能',value:unique(features)});
+  if(!measures.length)return null;
+  return {title:name,measures};
+}
+function draft(f) {
+  const field=f.measures[0];
+  const hooks={
+   '重量':['よく使う道具は、出し入れするときの重さも気になりますね。','今使っている道具の重さと比べて、普段の扱い方に合うか確認してみませんか？'],
+   '容量':['毎日使うものは、必要な量に合わせて選びたいですね。','一度に使う量を考えて、容量が自分の暮らしに合うか確かめたい方に。'],
+   '外寸':['新しい道具を迎える前に、使う予定の場所の寸法を測っておきたいですね。','使いたい場所の幅・奥行・高さを先に測って、置く余裕まで確認したい方に。']
+  };
+  const features={
+   '折りたたんで収納できる':['使い終わった道具を出しっぱなしにせず、しまっておきたい。','収納する場所の寸法も商品ページで確認してみませんか？'],
+   'マグネット式':['いつも使う道具は、取り付ける場所から考えたいですね。','取り付け面の材質と対応条件を確認し、使いたい場所に合うか確かめたい方に。'],
+   '食洗機対応':['食事のあとは、調理道具の片付けまで一日の家事ですね。','洗える部品や温度などの条件は商品ページで確認してから選びたい方に。'],
+   '長さを調整できる':['道具を使う場所によって、必要な長さは変わりますね。','普段使う場所に合わせて調整範囲を確かめたい方に。'],
+   '仕切りの位置を変更できる':['引き出しや収納用品は、入れるものによって使い方が変わりますね。','しまいたい物に合わせて区切り方を選びたい方に。'],
+   '取っ手を取り外せる':['使うときだけでなく、片付けるときの道具の形も気になりますね。','取り外しや取り付けの方法を確認してから選びたい方に。']
+  };
+  const hook=field.label==='機能'?features[field.value]:hooks[field.label];if(!hook)return null;
+  return {fact:f.measures.map(x=>x.label+' '+x.value).join('。'),text:[hook[0],(field.label==='機能'?f.title+'は'+field.value+(/式$|対応$/.test(field.value)?'です。':'仕様です。'):f.title+'の'+field.label+'は'+field.value+'。')+f.measures.slice(1).map(x=>x.label+'は'+x.value+'。').join(''),hook[1]].join('\n\n')};
+}
+const sign=(secret,encoded)=>createHmac('sha256',secret).update('catalog-factual-draft-v1:'+encoded).digest('hex');
+export function catalogDraftProof(product,description,env,owner,now=Date.now()) {
+  if(!allowed(env,owner)||!targetOK(product?.source,product?.productUrl))return null;
+  const facts=catalogueFacts(product,description);
+  const generated=facts&&draft(facts);
+  if(!generated||quality.catalogueOnly(generated.text)||safety.guardUnsupportedBenefitCopy({itemName:facts.title,itemCaption:generated.fact},generated.text)!==generated.text||
+     !threadsPlan({channel:'threads'},{text:'PR\n\n'+generated.text,original:generated.text,title:facts.title,evidence:generated.fact}))return null;
+  const value={owner,provider:product.source,target:product.productUrl,...facts,until:now+15*60000};
+  const encoded=Buffer.from(JSON.stringify(value)).toString('base64url');
+  return {api:true,catalog:true,title:facts.title,proof:encoded+'.'+sign(env.PERSONAL_GITHUB_CLIENT_SECRET,encoded)};
+}
+export function catalogDraftSource(body,env,owner,now=Date.now()){
+  if(!allowed(env,owner)||body.input!=='C'||body.channel!=='threads'||!targetOK(body.provider,body.target)||
+     Object.keys(body).some(k=>!['input','provider','target','channel','catalogProof','edited','action','reviewKey'].includes(k))||
+     typeof body.catalogProof!=='string'||body.catalogProof.length>2000)return null;
+  const [encoded,sig,...rest]=body.catalogProof.split('.');
+  if(rest.length||!/^[\w-]+$/.test(encoded)||!/^[a-f0-9]{64}$/.test(sig??'')||
+     !timingSafeEqual(Buffer.from(sig,'hex'),Buffer.from(sign(env.PERSONAL_GITHUB_CLIENT_SECRET,encoded),'hex')))return null;
+  try{
+    const f=JSON.parse(Buffer.from(encoded,'base64url').toString('utf8'));
+    if(f.owner!==owner||f.provider!==body.provider||f.target!==body.target||!Number.isSafeInteger(f.until)||f.until<=now)return null;
+    const generated=draft(f);if(!generated)return null;
+    return {input:'C',origin:'catalog-factual-draft',provider:f.provider,target:f.target,title:f.title,assisted:true,...generated};
+  }catch{return null;}
+}

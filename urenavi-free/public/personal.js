@@ -224,7 +224,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     discover.click();
   });
   function canGenerateCurrent() {
-    return channel.value==='threads' && (selectedSource==='rakuten' ? Boolean(selection?.web||selection?.independent) : selectedSource==='yahoo' &&
+    return channel.value==='threads' && (selectedSource==='rakuten' ? Boolean(selection?.web||selection?.independent||selection?.catalog) : selectedSource==='yahoo' &&
       (library.has(productUrl.value) || selection?.web || selection?.api ||
         selection?.independent || selection?.local));
   }
@@ -288,6 +288,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
       if(otherMarket)daily.append(otherMarket,element('p','候補の型番・仕様を照合し、リンクは通販サイトごとに準備します。','meta'));
     }
     daily.append(element('h3', '今日のThreads投稿（3本）'),
+      ...(selection?.catalog?[element('p','販売店の記載値に基づく下書きです。メーカー確認済みではありません。投稿前に商品ページで仕様を確認してください。','meta')]:[]),
       element('p', '朝・昼は商品を宣伝しない投稿。夜はPRと公式リンクで紹介します。投稿前に内容を確認し、必要ならThreadsで編集してください。広告にあたる内容を追加する際はPR表記を付けてください。', 'meta'));
     const labels = ['朝｜共感', '昼｜役立つ情報', '夜｜商品紹介（PR）'];
     for (const [index, post] of plan.posts.entries()) {
@@ -428,7 +429,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     candidatePanel.hidden = true;
     localFacts.hidden = info.fixture || selectedSource !== 'yahoo' || channel.value === 'room' ||
       !productUrl.readOnly || library.has(target) || selection?.independent || selection?.api || selection?.web || !target.startsWith('https://store.shopping.yahoo.co.jp/');
-    if (channel.value === 'room' || (selectedSource !== 'yahoo' && !(selectedSource==='rakuten' && (selection?.web||selection?.independent)))) return;
+    if (channel.value === 'room' || (selectedSource !== 'yahoo' && !(selectedSource==='rakuten' && (selection?.web||selection?.independent||selection?.catalog)))) return;
     if (selection && !selection.local && !selection.independent && !selection.api && !selection.web && channel.value !== info.approvedMedium) clearSelection();
     if (selection && !selection.independent && !selection.api && !selection.web && !verified) {
       details.textContent = selection.title+' ｜ '+(selection.fact ?? (selection.spec.kind === 'generic' ? selection.spec.field.label+' '+selection.spec.field.value : Object.entries(selection.spec).filter(([k])=>k!=='kind')
@@ -460,22 +461,22 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
           return;
         }
       }
-      const input = selection?.web ? {input:'C',webProof:selection.proof,provider:selectedSource,target,channel:channel.value} : selection?.api ? {input:'A',sourceProof:selection.proof,provider:'yahoo',target,channel:channel.value} : selection?.independent ? {input:'C',match:selection.match,provider:selectedSource,target,channel:channel.value} :
+      const input = selection?.catalog ? {input:'C',catalogProof:selection.proof,provider:selectedSource,target,channel:channel.value} : selection?.web ? {input:'C',webProof:selection.proof,provider:selectedSource,target,channel:channel.value} : selection?.api ? {input:'A',sourceProof:selection.proof,provider:'yahoo',target,channel:channel.value} : selection?.independent ? {input:'C',match:selection.match,provider:selectedSource,target,channel:channel.value} :
         selection ? {input:'B',selection,confirmed:true,provider:'yahoo',target,channel:channel.value} : {input:'C', provider:'yahoo', target, channel:channel.value};
       const result = await request('/api/personal-copy', input);
       if (token !== revision || target !== productUrl.value) return;
-      const expectedTitle = selection?.web ? undefined : selection?.api ? title.value.normalize('NFKC').trim() : selection?.title ?? library.get(target);
+      const expectedTitle = selection?.catalog ? selection.title : selection?.web ? undefined : selection?.api ? title.value.normalize('NFKC').trim() : selection?.title ?? library.get(target);
       if (result.status !== 200 || !result.text || !result.reviewKey || typeof result.title !== 'string' ||
           !result.title || (expectedTitle !== undefined && result.title !== expectedTitle)) throw new Error();
       // Restored proof is validated by the Worker against current grant and owner.
       // The browser does not store or supply the product name for this path.
-      if (selection?.independent || selection?.web) {
+      if (selection?.independent || selection?.web || selection?.catalog) {
         selection.title = result.title;
         title.value = catalogTitle = result.title;
       }
       editorialTarget = target;
       preview.textContent = result.text;
-      heading.textContent = selection?.web ? '確認済みの商品仕様に基づく紹介文' : selection?.api ? '商品情報に基づく紹介文' : selection?.independent ? '確認済みの商品仕様に基づく紹介文' : selection ? '本人確認済みの仕様に基づく紹介文' : 'メーカー仕様に基づく紹介文';
+      heading.textContent = selection?.catalog ? '販売店記載に基づく確認用の紹介文' : selection?.web ? '確認済みの商品仕様に基づく紹介文' : selection?.api ? '商品情報に基づく紹介文' : selection?.independent ? '確認済みの商品仕様に基づく紹介文' : selection ? '本人確認済みの仕様に基づく紹介文' : 'メーカー仕様に基づく紹介文';
       maker.hidden = !result.maker;
       if (result.maker) maker.href = result.maker;
       else maker.removeAttribute('href');
@@ -489,10 +490,10 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
           webSources.append(link,document.createElement('br'));
         }
         }
-      makerEvidence.open = Boolean(selection?.web);
+      makerEvidence.open = Boolean(selection?.web||selection?.catalog);
       approvedText = {value:result.text, original:result.original, key:result.reviewKey, plan:result.plan, input:JSON.stringify({...input,edited:result.original})};
       card.hidden = false;
-      note.textContent = '';
+      note.textContent = selection?.catalog ? '販売店記載から作成した下書きです。投稿前に商品ページで仕様を確認してください。' : '';
       syncTransfer();
       syncCombined();
       if (channel.value === 'threads' && result.plan?.posts?.length !== 3) {
@@ -986,7 +987,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
     persist();
     updateProductLinks();
     linkDetails.open = Boolean(affiliateUrl.value);
-    const automatic=!info.fixture && (selectedSource==='rakuten' ? Boolean(selection?.web||selection?.independent) : selectedSource==='yahoo' && (library.has(productUrl.value) || selection?.web || selection?.api || selection?.independent));
+    const automatic=!info.fixture && (selectedSource==='rakuten' ? Boolean(selection?.web||selection?.independent||selection?.catalog) : selectedSource==='yahoo' && (library.has(productUrl.value) || selection?.web || selection?.api || selection?.independent));
     // Show the selected product and progress immediately, including random selection.
     note.textContent = '商品仕様を確認し、紹介文とThreads投稿を作成中です…';
     showView('prepare',true);
