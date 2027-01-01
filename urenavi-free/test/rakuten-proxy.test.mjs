@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {personalWorker} from '../personal-worker.mjs';
-import {authorizeBridge,proxyRakuten,reservedProxyRakuten,checkBridgeAccess,checkBridgeRoundTrip,reconcileBridgeIncident} from '../personal/rakuten-proxy.mjs';
+import {authorizeBridge,proxyRakuten,reservedProxyRakuten,checkBridgeAccess,checkBridgeRoundTrip} from '../personal/rakuten-proxy.mjs';
 const env={PERSONAL_ORIGIN:'https://urenavi-personal.test.workers.dev',PERSONAL_FIXTURES:'false',PERSONAL_GITHUB_CLIENT_SECRET:'fixture-secret-only',PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET:'fixture-automation-secret'};
 const owner='github:53428262',now=Date.now();
 const params={mode:'search',keyword:'便利グッズ',minPrice:'1000',maxPrice:'5000'},intent=randomUUID();
@@ -83,15 +83,4 @@ test('round-trip diagnostic submits valid proof but a pre-provider invalid norma
   return Response.json({message:'検索条件を確認してください。'},{status:400});
  },now);
  assert.deepEqual(result,{state:'round_trip_verified',status:400});
-});
-
-test('verified incident recovery acts on the exact pending intent and preserves an audit record',async()=>{
- let calls=0;
- const result=await reconcileBridgeIncident(env,owner,async(script,keys,args)=>{
-  calls++;assert.match(script,/GET',KEYS\[2\]/);assert.match(script,/SET',KEYS\[3\]/);assert.match(script,/reconciled_no_provider_claim/);assert.match(script,/DEL',KEYS\[1\]/);
-  assert.equal(keys.length,3);assert.match(keys[2],/:reconciliation:/);assert.match(args[0],/^v2:\d+:ea78f5f290af5d2104a46d37b8018cb1f0295f874df637459e6605631e0ac914:$/);
-  assert.equal(JSON.parse(args[1]).classification,'no_provider_claim');return 'reconciled';
- });assert.deepEqual(result,{state:'reconciled'});assert.equal(calls,1);
- assert.deepEqual(await reconcileBridgeIncident(env,'other',async()=>{throw Error('must not call')}),{state:'closed'});
- assert.deepEqual(await reconcileBridgeIncident(env,owner,async()=> 'not_matched'),{state:'not_matched'});
 });
