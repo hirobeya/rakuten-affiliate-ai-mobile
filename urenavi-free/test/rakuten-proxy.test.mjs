@@ -2,8 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {personalWorker} from '../personal-worker.mjs';
-import {authorizeBridge,proxyRakuten} from '../personal/rakuten-proxy.mjs';
-const env={PERSONAL_ORIGIN:'https://urenavi-personal.test.workers.dev',PERSONAL_FIXTURES:'false',PERSONAL_GITHUB_CLIENT_SECRET:'fixture-secret-only'};
+import {authorizeBridge,proxyRakuten,reservedProxyRakuten} from '../personal/rakuten-proxy.mjs';
+const env={PERSONAL_ORIGIN:'https://urenavi-personal.test.workers.dev',PERSONAL_FIXTURES:'false',PERSONAL_GITHUB_CLIENT_SECRET:'fixture-secret-only',PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET:'fixture-automation-secret'};
 const owner='github:53428262',now=Date.now();
 const params={mode:'search',keyword:'便利グッズ',minPrice:'1000',maxPrice:'5000'},intent=randomUUID();
 const target='https://item.rakuten.co.jp/shop/abc/';
@@ -11,7 +11,7 @@ const item={itemCode:'shop:123',itemName:'生活雑貨 ABC-123',itemPrice:2000,i
 test('bridge requires owner and binds proof to exact query, intent, and expiry',async()=>{
  let calls=0;
  const result=await proxyRakuten(params,intent,env,owner,async(url,init)=>{
-  calls++;assert.match(url,/vercel\.app\/api\/search$/);assert.equal(init.redirect,'error');
+  calls++;assert.match(url,/vercel\.app\/api\/search$/);assert.equal(init.redirect,'error');assert.equal(init.headers['x-vercel-protection-bypass'],env.PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET);
   const body=JSON.parse(init.body),proof=init.headers['X-Urenavi-Personal-Proof'];
   assert.equal(authorizeBridge(body,proof,env,now),true);
   assert.equal(authorizeBridge({...body,keyword:'other'},proof,env,now),false);
@@ -24,17 +24,42 @@ test('bridge requires owner and binds proof to exact query, intent, and expiry',
  assert.ok(result.data.products[0].rakutenLinkProof);
  assert.equal((await proxyRakuten(params,intent,env,'other',()=>{throw Error('must not send');},now)).status,400);
 });
-test('Worker verifies proof and never contacts other provider after an unknown or limited result',async()=>{
- let calls=0;let status=429;const app=personalWorker({auth:async()=>owner,bridgeFetch:async(_url,init)=>{
-   calls++;const body=JSON.parse(init.body),proof=init.headers['X-Urenavi-Personal-Proof'];
-   const verify=await app.fetch(new Request(env.PERSONAL_ORIGIN+'/api/personal-rakuten-verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({body,proof})}),env);
-   assert.equal(verify.status,200);
-   return new Response('{}',{status});
- },providerFetch:()=>{throw Error('unexpected direct provider')},usageFetch:()=>{throw Error('unexpected usage')},redisFetch:()=>{throw Error('unexpected redis')}});
+test('missing server authentication stops before any backend or provider request',async()=>{
+ const closed={...env,PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET:undefined};
+ const app=personalWorker({auth:async()=>owner,bridgeFetch:()=>{throw Error('unexpected bridge')},usageFetch:()=>{throw Error('unexpected usage')},redisFetch:()=>{throw Error('unexpected redis')}});
  const query='/api/catalog?'+new URLSearchParams({...params,operationId:intent});
- assert.equal((await app.fetch(new Request(env.PERSONAL_ORIGIN+query),env)).status,403);
+ const response=await app.fetch(new Request(env.PERSONAL_ORIGIN+query,{headers:{'Sec-Fetch-Site':'same-origin'}}),closed);
+ assert.equal(response.status,503);assert.match((await response.json()).message,/認証が未設定/);
+ let calls=0;
+ assert.equal((await proxyRakuten(params,intent,closed,owner,async()=>{calls++;},now)).status,503);
  assert.equal(calls,0);
- const req=()=>new Request(env.PERSONAL_ORIGIN+query,{headers:{'Sec-Fetch-Site':'same-origin'}});
- assert.equal((await app.fetch(req(),env)).status,429);assert.equal(calls,1);
- assert.equal(calls,1);
+});
+test('persistent pending guard blocks a new operation after unknown or 429',async()=>{
+ for(const status of [429,503]){
+  let calls=0,pending=false;
+  const command=async(script)=>{assert.match(script,/local current/);if(pending)return 'pending';pending=true;return 'send';};
+  const send=async()=>{calls++;return new Response('{}',{status});};
+  const first=await reservedProxyRakuten(params,intent,env,owner,command,send,now);
+  assert.equal(first.status,status);
+  const second=await reservedProxyRakuten(params,randomUUID(),env,owner,command,send,now+1);
+  assert.equal(second.status,503);assert.match(second.data.message,/新規送信していません/);assert.equal(calls,1);
+ }
+});
+test('server verifies exact signed query without disclosing automation secret',async()=>{
+ const app=personalWorker({auth:async()=>owner});
+ let checked=0;
+ const result=await proxyRakuten(params,intent,env,owner,async(_url,init)=>{
+  const body=JSON.parse(init.body),proof=init.headers['X-Urenavi-Personal-Proof'];
+  const verify=await app.fetch(new Request(env.PERSONAL_ORIGIN+'/api/personal-rakuten-verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({body,proof})}),env);
+  assert.equal(verify.status,200);assert.deepEqual(await verify.json(),{verified:true});checked++;
+  return Response.json({items:[item]});
+ },now);
+ assert.equal(result.status,200);assert.equal(checked,1);
+});
+
+test('reservation is settled only after a successful authenticated catalog response',async()=>{
+ let claims=0,settlements=0,sends=0;
+ const command=async(script)=>{if(script.includes('local current')){claims++;return 'send';}settlements++;return 1;};
+ const result=await reservedProxyRakuten(params,intent,env,owner,command,async()=>{sends++;return Response.json({items:[item]});},now);
+ assert.equal(result.status,200);assert.equal(claims,1);assert.equal(sends,1);assert.equal(settlements,1);
 });

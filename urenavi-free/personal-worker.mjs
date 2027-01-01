@@ -1,6 +1,6 @@
 import {energySelection,energyCopySource,isEnergyToken,energyStatus} from './personal/energy-catalog.mjs';
 import {readHandoff, bridgeOwner} from './personal/bridge.mjs';
-import {authorizeBridge, bridgeEnabled, proxyRakuten} from './personal/rakuten-proxy.mjs';
+import {authorizeBridge, bridgeEnabled, bridgeAccessConfigured, reservedProxyRakuten} from './personal/rakuten-proxy.mjs';
 import {publicDataAvailable,publicDataLookup,isPublicDataToken,searchPublicData,publicDataCopySource} from './personal/public-data.mjs';
 import { webAvailable, webLookup, searchWeb, webCopySource } from './personal/web-facts.mjs';
 import { apiCopyAvailable, apiCopyProof } from './personal/api-copy.mjs';
@@ -185,6 +185,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
               releaseApproved: Boolean(approvedGrant('rakuten', env)),
               reservationConfigured: Boolean(env.URENAVI_FREE_REDIS_URL && env.URENAVI_FREE_REDIS_TOKEN)
             },
+            rakutenBridgeServerAuthConfigured: bridgeAccessConfigured(env),
             editorial: env.PERSONAL_FIXTURES === 'false' ? editorialProducts(env) : [],
             yahooLink: Boolean(yahooReferralSettings(env)),
             approvedMedium: yahooReferralSettings(env)
@@ -272,7 +273,12 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           const grant = approvedGrant(provider, env);
           if(provider==='rakuten'&&!grant&&bridgeEnabled(env,owner)){
             if(request.headers.get('Sec-Fetch-Site')!=='same-origin'||!operationId)return json({},403);
-            const result=await proxyRakuten(params,operationId,env,owner,bridgeFetch);
+            if(!bridgeAccessConfigured(env))return json({message:'楽天検索先のサーバー認証が未設定です。商品APIには送信していません。'},503);
+            if(!hasRedis)return json({message:'予約台帳が未設定のため楽天検索は停止中です。'},503);
+            const usage=await personalUsage(env,usageFetch);
+            if(usage.state!=='observed'||usage.monthlyRequests+2>usage.reportedLimit)return json({message:'予約台帳の無料枠を確認できないため停止しました。'},503);
+            const command=redisCommand(env.URENAVI_FREE_REDIS_URL,env.URENAVI_FREE_REDIS_TOKEN,redisFetch);
+            const result=await reservedProxyRakuten(params,operationId,env,owner,command,bridgeFetch);
             if(result.status!==200)return json(result.data,result.status);
             const matchIndependent=independentMatcher(env,owner);
             return json({...result.data,products:result.data.products.map(p=>{

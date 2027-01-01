@@ -2,12 +2,15 @@
 // session or provider credentials are transferred; the proof binds one intent.
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {bridgeOwner} from './bridge.mjs';
+import {withReservation} from './reservation.mjs';
 import {rakutenLinkProof} from './rakuten-link.mjs';
 import rakuten from '../lib/rakuten.js';
 const endpoint='https://rakuten-affiliate-ai-mobile-git-experiment-aef504-hirobeya-6572.vercel.app/api/search';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const sortMap={search:'standard',popular:'-reviewCount',commission:'-affiliateRate',budget:'+itemPrice'};
 export const bridgeEnabled=(env,owner)=>env.PERSONAL_FIXTURES==='false'&&owner===bridgeOwner&&Boolean(env.PERSONAL_GITHUB_CLIENT_SECRET);
+// This is a server-only Vercel Automation credential, not the owner's GitHub login.
+export const bridgeAccessConfigured=env=>typeof env.PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET==='string'&&/^[!-~]{16,512}$/.test(env.PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET);
 const canonical=body=>JSON.stringify([body.personal,body.keyword,body.minPrice,body.maxPrice,body.sort,body.intent]);
 function valid(body){
  return body&&Object.keys(body).length===6&&body.personal===true&&typeof body.keyword==='string'&&body.keyword.trim()===body.keyword&&body.keyword.length>0&&body.keyword.length<=128&&
@@ -50,9 +53,11 @@ function product(item,env,owner,now){
 export async function proxyRakuten(params,intent,env,owner,send=fetch,now=Date.now()){
  const body=bridgeQuery(params,intent);
  if(!bridgeEnabled(env,owner)||!body)return {status:400,data:{message:'検索条件を確認してください。'}};
+ if(!bridgeAccessConfigured(env))return {status:503,data:{message:'楽天検索先のサーバー認証が未設定です。商品APIには送信していません。'}};
  try{
   const until=now+60000,proof=until+'.'+signature(env,body,until);
-  const r=await send(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json','X-Urenavi-Personal-Proof':proof},body:JSON.stringify(body)});
+  const r=await send(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json','X-Urenavi-Personal-Proof':proof,'x-vercel-protection-bypass':env.PERSONAL_RAKUTEN_VERCEL_AUTOMATION_SECRET},body:JSON.stringify(body)});
+  if(r.status===401||r.status===403)return {status:503,data:{message:'楽天検索先の認証を確認できません。自動再送しません。'}};
   if(!r.ok)return {status:r.status===429?429:r.status===409?409:503,data:{message:r.status===429?'楽天市場の通信制限に達しました。自動再送しません。':r.status===409?'重複・通信間隔・利用上限により停止しました。自動再送しません。':'楽天市場との通信結果を確認できません。自動再送しません。'}};
   const data=await r.json();
   if(!Array.isArray(data.items)||data.items.length>30)throw Error('invalid response');
@@ -60,4 +65,21 @@ export async function proxyRakuten(params,intent,env,owner,send=fetch,now=Date.n
   if(data.items.length&&!products.length)throw Error('invalid products');
   return {status:200,data:{products,fetchedAt:new Date(now).toISOString()}};
  }catch{return {status:503,data:{message:'楽天市場との通信結果が不明です。自動再送しません。'}};}
+}
+
+// Reserve before contacting the protected backend. This independent pacing limit
+// is not an estimate of Rakuten's quota; the approved backend retains its own quota.
+export async function reservedProxyRakuten(params,intent,env,owner,command,send=fetch,now=Date.now()){
+ if(!bridgeEnabled(env,owner)||!bridgeQuery(params,intent))return {status:400,data:{message:'検索条件を確認してください。'}};
+ if(!bridgeAccessConfigured(env))return {status:503,data:{message:'楽天検索先のサーバー認証が未設定です。商品APIには送信していません。'}};
+ const start=Math.floor(now/60000)*60;
+ let failure;
+ const result=await withReservation({unit:'rakuten-personal-bridge:'+owner,start,end:start+60,remaining:1,operation:intent,command,now,intentRetentionSeconds:86400,minimumIntervalSeconds:1,send:async()=>{
+  const response=await proxyRakuten(params,intent,env,owner,send,now);
+  if(response.status!==200){failure=response;throw Error(response.status===429?'rate-limited':'provider_result_unknown');}
+  return response;
+ }});
+ if(result.state==='completed')return result.result;
+ if(failure)return failure;
+ return {status:503,data:{message:result.state==='unconfirmed'?'楽天検索の結果保存を確認できません。再送せず停止しました。':'楽天検索の予約または前回の通信結果を確認できません。商品APIには新規送信していません。'}};
 }
