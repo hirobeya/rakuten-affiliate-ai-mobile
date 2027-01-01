@@ -217,12 +217,15 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
           return json({enabled:publicDataAvailable(env),details,canSend:publicDataAvailable(env)&&details.state==='idle'});
         }
         if (url.pathname === '/api/personal-communication-status' && request.method === 'GET') {
-          if(!webAvailable(env))return json({state:'closed',reason:'configuration_required'},503);
+          // Read-only reconciliation is permitted even while the search route
+          // is disabled. It cannot clear a pending operation or enable sending.
+          const enabled=webAvailable(env);
+          if(env.PERSONAL_FIXTURES!=='false'||env.PERSONAL_TAVILY_FREE_CONFIRMED!=='true'||!env.PERSONAL_TAVILY_KEY||!env.URENAVI_FREE_REDIS_URL||!env.URENAVI_FREE_REDIS_TOKEN)return json({state:'closed',reason:'configuration_required',enabled:false,canSend:false},503);
           const command=redisCommand(env.URENAVI_FREE_REDIS_URL,env.URENAVI_FREE_REDIS_TOKEN,redisFetch);
           const details=await reservationDetails(webQuotaUnit(env),command);
           const reservation=details.state;
           const usage=await webUsage(env,providerFetch);
-          return json({reservation,details,usage,canSend:reservation==='idle'&&usage.state==='observed'&&usage.remaining>0});
+          return json({enabled,reservation,details,usage,canSend:enabled&&reservation==='idle'&&usage.state==='observed'&&usage.remaining>0});
         }
         if (url.pathname === '/api/personal-web-search' && request.method === 'POST') {
           const publicRoute=isPublicDataToken(body.lookup);

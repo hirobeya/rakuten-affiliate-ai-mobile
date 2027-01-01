@@ -828,3 +828,19 @@ test('personal Rakuten release is enabled only by complete owner configuration a
   assert.deepEqual(events,['reserve','rakuten','settle','reserve']);
 });
 
+
+
+test('disabled web search allows owner-only read-only quota reconciliation but cannot send searches',async()=>{
+ const calls=[];
+ const app=personalWorker({auth:async()=>owner,redisFetch:async(url,init)=>{calls.push('reservation');return Response.json({result:['legacy_pending']});},providerFetch:async(url,init)=>{
+  calls.push([url,init.method]);return Response.json({account:{current_plan:'free',plan_limit:1000,paygo_limit:0,paygo_usage:0,plan_usage:23},key:{usage:23,limit:1000}});
+ }});
+ const env={PERSONAL_ORIGIN:origin,PERSONAL_FIXTURES:'false',PERSONAL_TAVILY_SEARCH_ENABLED:'false',PERSONAL_TAVILY_FREE_CONFIRMED:'true',PERSONAL_TAVILY_KEY:'fixture-test-key',URENAVI_FREE_REDIS_URL:'https://fixture.upstash.io',URENAVI_FREE_REDIS_TOKEN:'fixture-token'};
+ const r=await app.fetch(request('/api/personal-communication-status'),env);
+ assert.equal(r.status,200);const data=await r.json();
+ assert.equal(data.enabled,false);assert.equal(data.canSend,false);assert.equal(data.reservation,'unresolved');assert.equal(data.usage.remaining,977);
+ assert.deepEqual(calls,['reservation',['https://api.tavily.com/usage','GET']]);
+ assert.doesNotMatch(JSON.stringify(data),/fixture-test-key|fixture-token/);
+ const failed=await app.fetch(request('/api/personal-web-search',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json','Sec-Fetch-Site':'same-origin'},body:JSON.stringify({lookup:'never-send',target:'https://example.test'})}),env);
+ assert.equal(failed.status,503);assert.equal(calls.length,2);
+});
