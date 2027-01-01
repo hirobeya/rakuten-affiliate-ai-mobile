@@ -1,6 +1,6 @@
 import {energySelection,energyCopySource,isEnergyToken,energyStatus} from './personal/energy-catalog.mjs';
 import {readHandoff, bridgeOwner} from './personal/bridge.mjs';
-import {authorizeBridge, bridgeEnabled, bridgeAccessConfigured, reservedProxyRakuten, checkBridgeAccess, checkBridgeRoundTrip} from './personal/rakuten-proxy.mjs';
+import {authorizeBridge, bridgeEnabled, bridgeAccessConfigured, reservedProxyRakuten, checkBridgeAccess, checkBridgeRoundTrip, reconcileBridgeIncident} from './personal/rakuten-proxy.mjs';
 import {publicDataAvailable,publicDataLookup,isPublicDataToken,searchPublicData,publicDataCopySource} from './personal/public-data.mjs';
 import { webAvailable, webLookup, searchWeb, webCopySource } from './personal/web-facts.mjs';
 import { apiCopyAvailable, apiCopyProof } from './personal/api-copy.mjs';
@@ -159,6 +159,15 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
         } catch {
           return json({ yahooConfigured, reservation: 'closed' }, 503);
         }
+      }
+      if(url.pathname==='/api/personal-rakuten-bridge-reconcile'){
+        if(!bridgeEnabled(env,owner))return json({},403);
+        if(request.method==='GET')return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>楽天通信停止の照合</title><main><h1>楽天通信停止の照合</h1><p>2027年1月1日11時28分の通信のみ、隔離台帳で商品API送信予約0件と照合済みです。別の停止記録は解除しません。</p><form method="post"><button>照合済みの停止記録を解除</button></form></main></html>',{headers:{...privateHeaders,'Content-Type':'text/html; charset=utf-8'}});
+        if(request.method!=='POST')return json({},405);
+        if(request.headers.get('Origin')!==url.origin)return json({},403);
+        const usage=await personalUsage(env,usageFetch);
+        if(usage.state!=='observed'||usage.monthlyRequests>=usage.reportedLimit)return json({state:'closed'},503);
+        try{const result=await reconcileBridgeIncident(env,owner,redisCommand(env.URENAVI_FREE_REDIS_URL,env.URENAVI_FREE_REDIS_TOKEN,redisFetch));return json(result,result.state==='reconciled'?200:409);}catch{return json({state:'unconfirmed'},503);}
       }
       let body;
       if (request.method === 'POST') {

@@ -1,6 +1,6 @@
 // Private Worker -> existing, approved Vercel Rakuten search. No browser
 // session or provider credentials are transferred; the proof binds one intent.
-import {createHmac,timingSafeEqual} from 'node:crypto';
+import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {bridgeOwner} from './bridge.mjs';
 import {withReservation} from './reservation.mjs';
 import {rakutenLinkProof} from './rakuten-link.mjs';
@@ -126,4 +126,28 @@ export async function checkBridgeRoundTrip(env,owner,send=fetch,now=Date.now()){
   }
   return {state:'unexpected_response',status};
  }catch(error){return {state:error?.name==='TimeoutError'||error?.name==='AbortError'?'timeout':'transport_error'};}
+}
+
+// Reconciliation record: isolated Supabase ledger read 2027-01-01 02:33:09Z
+// confirmed 0 personal attempts today and 0 personal/preview pending attempts.
+// Only this exact previously reserved operation is eligible. Never clear any
+// different reservation, quota counter, operation receipt or general stop.
+const incident={reservedAt:'2027-01-01T02:28:26.000Z',operationRef:'ea78f5f290af5d2104a46d37b8018cb1f0295f874df637459e6605631e0ac914',checkedAt:'2027-01-01T02:33:09.396Z'};
+const reconcileIncidentScript=`
+local record=redis.call('GET',KEYS[1])
+if not record or string.sub(record,1,string.len(ARGV[1]))~=ARGV[1] then return 'not_matched' end
+if redis.call('GET',KEYS[2])~=record or redis.call('EXISTS',KEYS[3])~=0 then return 'not_matched' end
+redis.call('SET',KEYS[3],ARGV[2])
+redis.call('SET',KEYS[2],'reconciled_no_provider_claim','EX',86400)
+redis.call('DEL',KEYS[1])
+return 'reconciled'
+`;
+export async function reconcileBridgeIncident(env,owner,command){
+ if(!bridgeEnabled(env,owner)||!bridgeAccessConfigured(env))return {state:'closed'};
+ const scope='urenavi:personal:v1:'+createHash('sha256').update('rakuten-personal-bridge:'+owner).digest('hex');
+ const prefix='v2:'+Math.floor(Date.parse(incident.reservedAt)/1000)+':'+incident.operationRef+':';
+ try{
+  const result=await command(reconcileIncidentScript,[scope+':pending',scope+':intent:'+incident.operationRef,scope+':reconciliation:'+incident.operationRef],[prefix,JSON.stringify({...incident,classification:'no_provider_claim',personalAttempts:0,personalPending:0,previewPending:0})]);
+  return {state:result==='reconciled'?'reconciled':result==='not_matched'?'not_matched':'unconfirmed'};
+ }catch{return {state:'unconfirmed'};}
 }
