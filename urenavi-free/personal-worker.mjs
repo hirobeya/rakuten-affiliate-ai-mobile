@@ -162,7 +162,7 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
       }
       if(url.pathname==='/api/personal-rakuten-bridge-reconcile'){
         if(!bridgeEnabled(env,owner))return json({},403);
-        if(request.method==='GET')return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>楽天通信停止の照合</title><main><h1>楽天通信停止の照合</h1><p>2027年1月1日11時28分の通信のみ、隔離台帳で商品API送信予約0件と照合済みです。別の停止記録は解除しません。</p><form method="post"><button>照合済みの停止記録を解除</button></form></main></html>',{headers:{...privateHeaders,'Content-Type':'text/html; charset=utf-8'}});
+        if(request.method==='GET')return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>楽天通信停止の照合</title><main><h1>楽天通信停止の照合</h1><p>2027年1月1日11時28分の通信のみ、隔離台帳で商品API送信予約0件と照合済みです。別の停止記録は解除しません。</p><form method="post"><button>照合済みの停止記録を解除</button></form></main></html>',{headers:{...privateHeaders,'Referrer-Policy':'same-origin','Content-Type':'text/html; charset=utf-8'}});
         if(request.method!=='POST')return json({},405);
         if(request.headers.get('Origin')!==url.origin)return json({},403);
         const usage=await personalUsage(env,usageFetch);
