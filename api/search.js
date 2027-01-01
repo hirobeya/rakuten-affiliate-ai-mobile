@@ -473,6 +473,13 @@ function profitabilityScore(x){
 }
 
 
+async function verifyPersonalWorker(body,proof){
+  try{
+    const response=await fetch('https://urenavi-personal.hirobeya.workers.dev/api/personal-rakuten-verify',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{'Content-Type':'application/json'},body:JSON.stringify({body,proof})});
+    return response.ok&&(await response.json()).verified===true;
+  }catch{return false;}
+}
+
 function createHandler(deps={}){
   const authorizeFn=deps.authorize||authorize;
   const attemptDb=deps.attemptDb||db;
@@ -489,10 +496,18 @@ function createHandler(deps={}){
     );
 
 
-    const auth=
-    await authorizeFn(
-      req
-    );
+    const personal=modeA&&req.body?.personal===true&&process.env.URENAVI_PERSONAL_SEARCH_ENABLED==='true'&&Object.keys(req.body).every(k=>['personal','keyword','minPrice','maxPrice','sort','intent'].includes(k));
+    const proof=req.headers?.['x-urenavi-personal-proof'];
+    let auth;
+    if(proof!==undefined){
+      // The Worker proof authorizes precisely this search, never a session,
+      // billing, another endpoint or a non-preview deployment.
+      if(!personal||!isApprovedDeployment(process.env.RAKUTEN_AFFILIATE_ID)||typeof proof!=='string'||!/^\d{13}\.[a-f0-9]{64}$/.test(proof))
+        return res.status(403).json({message:'本人専用検索の認証を確認できません。送信はありません。'});
+      const verified=await (deps.bridgeVerify||verifyPersonalWorker)(req.body,proof);
+      if(!verified)return res.status(403).json({message:'本人専用検索の認証を確認できません。送信はありません。'});
+      auth={ok:true,plan:'owner'};
+    }else auth=await authorizeFn(req);
 
 
     if(!auth.ok){
@@ -510,7 +525,6 @@ function createHandler(deps={}){
     }
 
 
-    const personal=modeA&&req.body?.personal===true&&process.env.URENAVI_PERSONAL_SEARCH_ENABLED==='true'&&Object.keys(req.body).every(k=>['personal','keyword','minPrice','maxPrice','sort','intent'].includes(k));
     const trial=modeA&&!personal?approvedSlot(req.body):null;
     const reserved=Boolean(trial||personal);
     if(modeA&&auth.plan!=='owner')return res.status(403).json({message:'隔離管理者のみ検索できます。'});
