@@ -1166,7 +1166,7 @@ async function showApp(session) {
   try {
     const response=await fetch('/api/access?action=status',{headers:{Authorization:`Bearer ${session.access_token}`},cache:'no-store',credentials:'include',signal:controller.signal});
     if(generation!==accessGeneration) return;
-    if(response.status===401 || response.status===403) { showLogin(response.status===403?'有効な購入情報がありません。購入時のメールアドレスでログインしてください。':'ログイン情報を確認できません。再認証または再試行してください。','err'); return; }
+    if(response.status===401 || response.status===403) { showLogin(response.status===403?(document.documentElement?.dataset?.personalSearchEntry==='true'?'本人の認証情報を確認できません。':'有効な購入情報がありません。購入時のメールアドレスでログインしてください。'):'ログイン情報を確認できません。再認証または再試行してください。','err'); return; }
     const access=typeof response.json==='function'?await response.json().catch(()=>({})):{};
     if(!response.ok) throw new Error('Access check unavailable');
     currentAppSession=session;
@@ -4451,7 +4451,7 @@ proEl('proGenerateBtn').addEventListener('click',proGenerate);
 document.querySelectorAll('[data-pro-task]').forEach(x=>x.addEventListener('change',proSaveTasks));
 
 </script>
-<script src="/access-guard.js?v=20261121-1"></script>
+<script src="/access-guard.js?v=20270101-1"></script>
 <script>
 if(window.urenaviAuthConfig) void bootAuth();
 window.addEventListener('pagehide',saveSearchState);

@@ -1,12 +1,14 @@
 (() => {
   const PURCHASE_URL='/api/access?action=buy';
   const HANDOFF_KEY='urenavi_handoff_pending_v1';
+  const OWNER_HANDOFF_KEY='urenavi_personal_owner_handoff_v1';
+  const isPersonalEntry=()=>document.documentElement?.dataset?.personalSearchEntry==='true';
   let deviceAllowed=false;
   let deviceEmail='';
   let handoffTimer=null;
 
   function addPurchaseLink(){
-    if(document.getElementById('urenaviPurchaseLink')) return;
+    if(isPersonalEntry() || document.getElementById('urenaviPurchaseLink')) return;
     const loginBtn=document.getElementById('loginBtn');
     if(!loginBtn) return;
     const a=document.createElement('a');
@@ -125,6 +127,7 @@
       deviceAllowed=false;
       deviceEmail='';
       localStorage.removeItem(HANDOFF_KEY);
+      sessionStorage.removeItem(OWNER_HANDOFF_KEY);
       try{await sb.auth.signOut({scope:'local'});}catch{}
       if(typeof showLogin==='function') showLogin();
     };
@@ -163,11 +166,11 @@
     title.textContent='Preview確認用（オーナーのみ）';
 
     const note=document.createElement('div');
-    note.textContent='ログインメールを使わず、本番ウレナビで認証済みの端末情報を使ってPreviewへ入れます。';
+    note.textContent=isPersonalEntry()?'楽天の商品検索には本人認証が必要です。確認結果が表示されたらブラウザの戻るボタンで戻ってください。購入手続きは不要です。':'ログインメールを使わず、本番ウレナビで認証済みの端末情報を使ってPreviewへ入れます。';
 
     const btn=document.createElement('button');
     btn.type='button';
-    btn.textContent='本番の認証でPreviewを開く';
+    btn.textContent=isPersonalEntry()?'本人認証を確認する':'本番の認証でPreviewを開く';
     Object.assign(btn.style,{
       display:'block',
       width:'100%',
@@ -183,20 +186,85 @@
     const msg=document.createElement('div');
     msg.style.marginTop='8px';
 
+    // Same-tab owner confirmation is independent of the legacy OTP polling.
+    // One read after returning; an unknown response is not retried.
+    async function checkOwnerReturn(){
+      if(!isPersonalEntry())return;
+      let state;
+      try{state=JSON.parse(sessionStorage.getItem(OWNER_HANDOFF_KEY)||'null');}catch{return;}
+      if(!state||!/^([a-f0-9]{64})$/.test(state.code||''))return;
+      if(state.phase==='checking'){
+        msg.textContent='前回の認証結果が不明です。認証済みセッションだけを確認します。楽天への送信はありません。';
+        return;
+      }
+      if(state.phase!=='returning')return;
+      if(Date.now()-state.started>5*60*1000){
+        sessionStorage.removeItem(OWNER_HANDOFF_KEY);
+        msg.textContent='本人認証の期限が切れました。楽天への送信はありません。';
+        return;
+      }
+      btn.disabled=true;
+      try{
+        sessionStorage.setItem(OWNER_HANDOFF_KEY,JSON.stringify({...state,phase:'checking'}));
+        const r=await authDeadline(fetch('/api/access?action=handoff-status&code='+encodeURIComponent(state.code),{cache:'no-store',credentials:'include'}),10000);
+        if(r.status===200){
+          const d=await r.json();
+          if(d.approved!==true||!d.email)throw new Error('invalid approval');
+          sessionStorage.removeItem(OWNER_HANDOFF_KEY);
+          deviceAllowed=true;
+          deviceEmail=String(d.email);
+          msg.textContent='本人認証を確認しました。';
+          if(typeof bootAuth==='function'){
+            if(typeof authBoot!=='undefined'&&authBoot)await authBoot;
+            await bootAuth();
+          }
+          return;
+        }
+        if(r.status===202||r.status===410){
+          sessionStorage.removeItem(OWNER_HANDOFF_KEY);
+          msg.textContent='本番の本人認証を確認できませんでした。楽天への送信はありません。';
+          return;
+        }
+        throw new Error('unknown approval');
+      }catch{
+        // The server may already have consumed the code. Do not send it again.
+        msg.textContent='認証結果が不明です。自動再確認や楽天への送信はしません。';
+      }finally{btn.disabled=false;}
+    }
+
     btn.addEventListener('click',()=>{
       const code=randomHandoff();
+      const approveUrl='https://rakuten-affiliate-ai-mobile.vercel.app/api/access?action=handoff-approve&code='+encodeURIComponent(code);
+      if(isPersonalEntry()){
+        try{
+          const pending=JSON.parse(sessionStorage.getItem(OWNER_HANDOFF_KEY)||'null');
+          if(pending?.phase==='checking'){
+            msg.textContent='前回の認証結果が不明です。画面を再読み込みしてログイン状態を確認してください。';
+            return;
+          }
+          sessionStorage.setItem(OWNER_HANDOFF_KEY,JSON.stringify({code,started:Date.now(),phase:'returning'}));
+          // Preserve the search on return, but do not auto-send after auth.
+          const query=JSON.parse(sessionStorage.getItem('urenavi-personal-query')||'null');
+          if(query)sessionStorage.setItem('urenavi-personal-query',JSON.stringify({...query,fromPersonalHome:false}));
+          location.assign(approveUrl);
+        }catch{msg.textContent='認証の準備ができません。楽天への送信はありません。';}
+        return;
+      }
       localStorage.setItem(HANDOFF_KEY,code);
       startHandoffPolling();
-
-      const approveUrl='https://rakuten-affiliate-ai-mobile.vercel.app/api/access?action=handoff-approve&code='+encodeURIComponent(code);
       const win=window.open(approveUrl,'_blank','noopener,noreferrer');
-
       if(win){
         msg.textContent='新しいタブで本番の認証確認を開きました。確認後、このPreviewタブへ戻ってください。';
       }else{
         msg.textContent='新しいタブを開けませんでした。Safariのポップアップ許可を確認してください。';
       }
     });
+
+    if(isPersonalEntry()){
+      const onReturn=()=>{void checkOwnerReturn();};
+      window.addEventListener('pageshow',onReturn);
+      void checkOwnerReturn();
+    }
 
     box.append(title,note,btn,msg);
     loginBtn.insertAdjacentElement('afterend',box);
@@ -358,7 +426,7 @@
   addPurchaseLink();
   void installPreviewOwnerAccess();
   applyActivationMessage();
-  startHandoffPolling();
+  if(!isPersonalEntry())startHandoffPolling();
 
   originalGetSession().then(({data})=>{if(data?.session) return approveHandoffIfPresent(data.session);}).catch(()=>{});
   refreshDeviceAccess().then(ok=>{if(ok && typeof bootAuth==='function') setTimeout(()=>{void bootAuth();},0);});
