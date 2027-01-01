@@ -84,3 +84,18 @@ test('round-trip diagnostic submits valid proof but a pre-provider invalid norma
  },now);
  assert.deepEqual(result,{state:'round_trip_verified',status:400});
 });
+
+test('proxy explicitly ranks returned candidates without a second provider request',async()=>{
+ const rows=[
+  {...item,itemCode:'shop:1',reviewCount:5,itemPrice:500,affiliateRate:1},
+  {...item,itemCode:'shop:2',reviewCount:200,itemPrice:3000,affiliateRate:5},
+  {...item,itemCode:'shop:3',reviewCount:50,itemPrice:1000,affiliateRate:2},
+  {...item,itemCode:'shop:4',reviewCount:null,itemPrice:300,affiliateRate:null}
+ ];
+ for(const [mode,order] of [['search',['shop:1','shop:2','shop:3','shop:4']],['popular',['shop:2','shop:3','shop:1','shop:4']],['commission',['shop:2','shop:3','shop:1','shop:4']],['budget',['shop:4','shop:1','shop:3','shop:2']]]){
+  let sends=0;
+  const result=await proxyRakuten({...params,mode},randomUUID(),env,owner,async()=>{sends++;return Response.json({items:rows});},now);
+  assert.equal(result.status,200);assert.equal(sends,1);
+  assert.deepEqual(result.data.products.map(p=>p.code),order);
+ }
+});

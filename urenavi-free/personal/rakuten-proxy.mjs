@@ -63,6 +63,11 @@ export async function proxyRakuten(params,intent,env,owner,send=fetch,now=Date.n
   const data=await r.json();
   if(!Array.isArray(data.items)||data.items.length>30)return {status:503,data:{message:'楽天検索先の応答形式を確認できません。自動再送しません。'}};
   const products=data.items.map(x=>product(x,env,owner,now)).filter(Boolean);
+  // The existing backend may return relevance order regardless of requested sort.
+  // Rank the returned candidates only; never fetch more or claim marketplace-wide rank.
+  if(params.mode==='popular')products.sort((a,b)=>(b.reviews??-1)-(a.reviews??-1));
+  else if(params.mode==='commission')products.sort((a,b)=>(b.estimatedCommission??-1)-(a.estimatedCommission??-1));
+  else if(params.mode==='budget')products.sort((a,b)=>a.price-b.price);
   if(data.items.length&&!products.length)return {status:503,data:{message:'楽天検索結果の商品情報を確認できません。自動再送しません。'}};
   return {status:200,data:{products,fetchedAt:new Date(now).toISOString()}};
  }catch(error){return {status:503,data:{message:error?.name==='TimeoutError'||error?.name==='AbortError'?'楽天検索先が制限時間内に応答しませんでした。自動再送しません。':error?.name==='SyntaxError'?'楽天検索先の応答を解析できません。自動再送しません。':'楽天検索先への通信が成立しませんでした。自動再送しません。'}};}
