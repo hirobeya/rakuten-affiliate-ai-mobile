@@ -64,6 +64,17 @@ export function threadsIntent(text, channel, fixture) {
   return 'https://www.threads.com/intent/post?text=' + encodeURIComponent(text);
 }
 
+
+// Owner-pasted Yahoo! share URL: not a verified affiliate or destination.
+// Keep the regular PR intent URL-free; only this explicit handoff can append
+// a short link, and only after the owner confirms the selected item.
+export function yahooOwnerLinkPost(text, pasted, confirmed, channel, fixture) {
+  if (confirmed !== true || !threadsIntent(text, channel, fixture) ||
+      typeof pasted !== 'string' || !/^https:\/\/yahoo\.jp\/[A-Za-z0-9]{3,64}$/.test(pasted.trim())) return null;
+  const publication = text + '\n' + pasted.trim();
+  return [...publication].length <= 500 ? publication : null;
+}
+
 function unique(values) {
   const all = new Set(values);
   return all.size === 1 ? [...all][0] : null;

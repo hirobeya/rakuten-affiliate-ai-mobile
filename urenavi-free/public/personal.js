@@ -1,4 +1,4 @@
-import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEditorialIntent, threadsHistory, threadsDraft } from './personal-state.mjs';
+import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEditorialIntent, threadsHistory, threadsDraft, yahooOwnerLinkPost } from './personal-state.mjs';
 
 (async () => {
   const section = find('personal-section');
@@ -81,8 +81,8 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
   const direct = element('details');
   direct.append(element('summary', 'アフィリエイトリンクの発行手順'),
     element('p', '① Yahoo!の商品ページのアフィリエイト共有機能で、商品と本人のIDを確認してリンクをコピー。'),
-    element('p', '② ウレナビに戻り、夜の「Threadsを開く」を押す。他の文章コピーを挟まず、取得したリンクを本文末に貼り付け。'),
-    element('p', '③ Yahoo!に登録済みのThreadsアカウントの新規投稿で、本文とリンク先を確認して投稿。返信欄には掲載しない。'),
+    element('p', '② ウレナビに戻り、夜の投稿に取得したリンクを貼り付け、同じ商品・本人のリンクであることを確認して「PR文とリンクを一緒にコピー」を押す。'),
+    element('p', '③ Yahoo!に登録済みのThreadsアカウントの新規投稿に貼り付け、本文とリンク先を確認して投稿。返信欄には掲載しない。'),
     element('p', '短縮URLのリンク先と報酬の受取先はウレナビで照合できません。短縮URLは履歴にも保存しません。', 'meta'));
   function updateProductLinks() {
     yahooHelp.hidden = selectedSource !== 'yahoo';
@@ -332,6 +332,7 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
           links.append(linkState,officialProduct);
           if (!direct.hidden) {
             links.append(direct, yahooHelp);
+            if (!posted) links.append(ownerYahooLinkControl(approval));
           } else {
             links.append(element('p', '照合済みリンクがない場合は、公式発行リンクを確認して夜の投稿に貼り付けてください。', 'meta'));
           }
@@ -369,6 +370,42 @@ import { extract, extractOwnerSpec, personalStorage, threadsIntent, threadsEdito
         note.textContent = '文章をコピーしました。';
       }
     } catch { note.textContent = '現在の3投稿を再確認してください。'; }
+  }
+  function ownerYahooLinkControl(approval) {
+    const target=productUrl.value;
+    const reviewing=revision;
+    const panel=element('div','','personal-post-links');
+    const link=document.createElement('input');
+    link.type='url'; link.maxLength=100; link.autocomplete='off';
+    link.placeholder='https://yahoo.jp/…';
+    const label=element('label','Yahoo!で発行したリンクを貼り付け'); label.append(link);
+    const confirmed=document.createElement('input'); confirmed.type='checkbox';
+    const check=element('label','この商品の自分のアフィリエイトリンクです'); check.prepend(confirmed);
+    const stillCurrent=()=>info.fixture===false && approval===approvedText && revision===reviewing &&
+      selectedSource==='yahoo' && channel.value==='threads' && productUrl.value===target &&
+      !section.hidden && !daily.hidden && !document.hidden && document.body.dataset.personalView==='prepare' && panel.isConnected;
+    const textFor=()=>stillCurrent() && yahooOwnerLinkPost(approval.value,link.value,confirmed.checked,channel.value,info.fixture);
+    const copy=button('PR文とリンクを一緒にコピー',async()=>{
+      const publication=textFor(); if (!publication || copy.disabled) return;
+      copy.disabled=true;
+      try {
+        const verified=async()=>{
+          const result=await request('/api/personal-copy',{...JSON.parse(approval.input),action:'copy',reviewKey:approval.key});
+          if (result.status!==200 || result.text!==approval.value || textFor()!==publication) throw new Error('Draft changed');
+          return publication;
+        };
+        if (typeof ClipboardItem!=='undefined' && navigator.clipboard?.write) {
+          await navigator.clipboard.write([new ClipboardItem({'text/plain':verified().then(value=>new Blob([value],{type:'text/plain'}))})]);
+        } else await navigator.clipboard.writeText(await verified());
+        note.textContent='PR文と本人確認リンクをコピーしました。Threadsの新規投稿に貼り付けてください。';
+      } catch { note.textContent='コピーできません。現在の商品・発行リンク・クリップボードの許可を確認してください。'; }
+      finally { copy.disabled=!textFor(); }
+    });
+    copy.disabled=true;
+    link.addEventListener('input',()=>{confirmed.checked=false;copy.disabled=true;});
+    confirmed.addEventListener('change',()=>{copy.disabled=!textFor();});
+    panel.append(label,check,copy,element('p','Yahoo!で発行した短縮URLのみ対応。商品先・報酬先は自動照合せず、本人確認リンクとして扱います。リンクは保存しません。','meta'));
+    return panel;
   }
   function syncTransfer() {
     transfer.hidden = !threadsIntent(approvedText?.value, channel.value, info.fixture);

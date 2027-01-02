@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {personalWorker} from '../personal-worker.mjs';
 import {threadsPlan} from '../personal/threads-plan.mjs';
-import {threadsEditorialIntent, threadsHistory, threadsDraft} from '../public/personal-state.mjs';
+import {threadsEditorialIntent, threadsHistory, threadsDraft, yahooOwnerLinkPost} from '../public/personal-state.mjs';
 
 const origin='https://urenavi-personal.test-team.workers.dev';
 const env={PERSONAL_ORIGIN:origin, PERSONAL_FIXTURES:'false'};
@@ -135,4 +135,20 @@ test('only neutral editorial slots receive an exact duplicate detection digest',
   assert.match(plan.posts[1].editorialKey,/^[a-f0-9]{64}$/);
   assert.notEqual(plan.posts[0].editorialKey,plan.posts[1].editorialKey);
   assert.equal(plan.posts[2].editorialKey,undefined);
+});
+
+
+test('owner-confirmed Yahoo short link only appends to a reviewed PR and never claims automatic verification',()=>{
+  const text='PR\n\n収納用品の紹介\n\n▼Yahoo!ショッピングで見る';
+  const url='https://yahoo.jp/Test123';
+  assert.equal(yahooOwnerLinkPost(text,url,true,'threads',false),text+'\n'+url);
+  assert.equal(yahooOwnerLinkPost(text,' '+url+' ',true,'threads',false),text+'\n'+url);
+  for(const invalid of ['https://evil.example/test','https://yahoo.jp.evil.example/Test123','https://yahoo.jp@evil.example/Test123','http://yahoo.jp/Test123',url+'?x=1',url+'#a',url+'/x',url+'\nhttps://example.com','https://store.shopping.yahoo.co.jp/store/item.html'])
+    assert.equal(yahooOwnerLinkPost(text,invalid,true,'threads',false),null);
+  assert.equal(yahooOwnerLinkPost(text,url,false,'threads',false),null);
+  assert.equal(yahooOwnerLinkPost(text,url,true,'room',false),null);
+  assert.equal(yahooOwnerLinkPost(text,url,true,'threads',true),null);
+  assert.equal(yahooOwnerLinkPost('通常の投稿',url,true,'threads',false),null);
+  assert.equal(yahooOwnerLinkPost(text+'\n'+url,url,true,'threads',false),null);
+  assert.equal(yahooOwnerLinkPost('PR\n'+'あ'.repeat(490),url,true,'threads',false),null);
 });

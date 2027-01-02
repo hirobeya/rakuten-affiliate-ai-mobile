@@ -115,7 +115,7 @@ test('web-derived Threads drafts offer confirmation on all slots without storing
     note:{},restorePostControls:()=>{},element:nodes,button:(label,fn)=>({...nodes('button',label),fn}),
     dailyHistory:{list:()=>[],date:()=>'2026-12-24',confirm:(...args)=>{calls.push(args);return true;}},
     renderDailyHistory:()=>{},approvedLink:null,selectedSource:'yahoo',rakutenLinkProof:null,officialProduct:{hidden:false},linkState:nodes('p'),
-    direct:nodes('details'),yahooHelp:nodes('a'),makerEvidence:nodes('details')};
+    direct:nodes('details'),yahooHelp:nodes('a'),makerEvidence:nodes('details'),ownerYahooLinkControl:()=>nodes('div','手動リンク入力')};
   const combine=source.slice(source.indexOf('  function canCombineLink()'),source.indexOf('  function syncCombined()'));
   vm.createContext(ctx);vm.runInContext(combine+block+'\nsyncDaily()',ctx);
   const rows=ctx.daily.children.filter(n=>n.tag==='div');
@@ -395,4 +395,34 @@ test('signed listing-family draft is eligible without a single-SKU identity or a
  personalCandidates:[{...item,code:'conflict',identityState:'ambiguous',selection:{independent:true}},{...item,code:'family',identityState:'family',selection:{api:true,catalog:true,family:true}}],randomUsed:new Set(),available:{rakuten:true},
  load:async()=>{throw Error('no extra search');},prepareProduct:async p=>{chosen.push(p.code);return {ok:true};}};
  vm.runInNewContext(block,ctx);await action();assert.deepEqual(chosen,['family']);
+});
+
+test('Yahoo owner pasted link combines only with current reviewed PR; changing product rejects a pending copy',async()=>{
+  const block=source.slice(source.indexOf('  function ownerYahooLinkControl('),source.indexOf('  function syncTransfer()'));
+  const {yahooOwnerLinkPost}=await import('../public/personal-state.mjs');
+  const node=(tag,textContent='')=>({tag,textContent,children:[],isConnected:true,value:'',checked:false,
+    append(...children){this.children.push(...children);},prepend(child){this.children.unshift(child);},
+    addEventListener(name,fn){this[name]=fn;}});
+  const approval={value:'PR\n\n商品紹介\n\n▼Yahoo!ショッピングで見る',input:'{"target":"https://store.shopping.yahoo.co.jp/store/item.html"}',key:'review'};
+  const copied=[], requests=[];
+  const ctx={productUrl:{value:'https://store.shopping.yahoo.co.jp/store/item.html'},revision:1,element:node,info:{fixture:false},approvedText:approval,selectedSource:'yahoo',channel:{value:'threads'},section:{hidden:false},daily:{hidden:false},note:{},
+    document:{hidden:false,body:{dataset:{personalView:'prepare'}},createElement:node},
+    navigator:{clipboard:{writeText:async text=>copied.push(text)}},
+    button:(label,fn)=>({...node('button',label),fn}),yahooOwnerLinkPost,
+    request:async (path,body)=>{requests.push({path,body});return {status:200,text:approval.value};}};
+  vm.createContext(ctx);vm.runInContext(block+'\nvar panel=ownerYahooLinkControl(approvedText)',ctx);
+  const [label,check,copy]=ctx.panel.children;const input=label.children[0],confirm=check.children[0];
+  assert.equal(copy.disabled,true);
+  input.value='https://yahoo.jp/Test123';input.input();
+  assert.equal(copy.disabled,true);
+  confirm.checked=true;confirm.change();assert.equal(copy.disabled,false);
+  await copy.fn();assert.deepEqual(copied,[approval.value+'\nhttps://yahoo.jp/Test123']);
+  assert.equal(requests.length,1);assert.equal(requests[0].path,'/api/personal-copy');
+  assert.doesNotMatch(JSON.stringify(requests),/yahoo\.jp\/Test123/);
+  input.value='https://example.com/test';input.input();assert.equal(confirm.checked,false);
+  confirm.checked=true;confirm.change();assert.equal(copy.disabled,true);await copy.fn();assert.equal(copied.length,1);
+  input.value='https://yahoo.jp/Test456';input.input();confirm.checked=true;confirm.change();
+  let resolve;ctx.request=()=>new Promise(r=>resolve=r);const pending=copy.fn();
+  ctx.revision++;resolve({status:200,text:approval.value});await pending;
+  assert.equal(copied.length,1);assert.equal(copy.disabled,true);
 });
