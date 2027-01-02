@@ -6,11 +6,56 @@ const status = find('status');
 const panel = find('panel');
 const selected = new Map();
 const favoriteProducts = new Map();
-const favoriteKey = 'urenavi-free-favorites-v1';
+const personalMode = document.body.dataset.personalFixture;
+const favoriteKey = personalMode === 'true' ? 'urenavi-personal-fixtures-v2' :
+  personalMode === 'false' ? 'urenavi-personal-fixture-favorites-v1' : 'urenavi-free-favorites-v1';
 const codePattern = /^(?:[\w-]{1,64}:[\w-]{1,80}|yahoo\/[\w-]{1,160})$/;
 const formatter = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', timeZone: 'Asia/Tokyo' });
 const yen = value => value.toLocaleString('ja-JP') + '円';
 let currentRequest;
+let personalSearchBusy=false;
+let rakutenHandoff=false;
+let rakutenProxyAvailable=false;
+let leavingForRakuten=false;
+function selectedProvider(){return find('personal-provider')?.value || null;}
+function useRakutenHandoff(query,provider){return rakutenHandoff&&!available.rakuten&&(provider==='rakuten'||(!provider&&selectedProvider()==='rakuten'))&&['search','popular','budget','commission'].includes(query.mode)&&typeof query.keyword==='string'&&Boolean(query.keyword.trim());}
+let personalCandidates = [];
+const randomUsed = new Set();
+const discoveryKeywords = new Set();
+// The owner's ROOM is about practical everyday goods. Rotate lifestyle
+// categories without narrowing manual search or changing evidence thresholds.
+const discoveryGroups=[
+  ['水筒','キッチンスケール','キッチンペーパーホルダー','保存容器','調理器具','弁当箱','水切りラック'],
+  ['収納ボックス','引き出し収納','収納ラック','仕切りケース','圧縮袋','ケーブル収納'],
+  ['電動掃除ブラシ','洗濯ネット','掃除ブラシ','フローリングワイパー','洗濯ハンガー','室内物干し'],
+  ['折りたたみ傘','携帯工具','保冷バッグ','詰め替えボトル','スマホスタンド','針なしホッチキス'],
+  ['電気ケトル','衣類スチーマー','デスクライト','モバイルモニター','炊飯器','電子レンジ','冷蔵庫','シーリングライト','LED電球','テレビ']
+];
+const discoveryTopics=discoveryGroups.flat();
+const discoveryDate=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date());
+let discoveryDay=discoveryDate();
+function nextDiscoveryTopic() {
+  const day=discoveryDate();
+  if (day!==discoveryDay) {discoveryDay=day;discoveryKeywords.clear();}
+  // Only app-authored search topics are stored, not catalogue products or proof.
+  try {
+    const history=JSON.parse(localStorage.getItem('urenavi-personal-discovery-topics-v1')||'null');
+    if(history?.day===day && Array.isArray(history.topics)) for(const topic of history.topics) if(discoveryTopics.includes(topic)) discoveryKeywords.add(topic);
+  } catch {}
+  // In each five-topic cycle, four daily-goods areas precede one appliance.
+  // Exhausted groups do not create duplicate searches or automatic retries.
+  const start=discoveryKeywords.size%discoveryGroups.length;
+  let remaining=[];
+  for(let offset=0;offset<discoveryGroups.length;offset++){
+    remaining=discoveryGroups[(start+offset)%discoveryGroups.length].filter(topic=>!discoveryKeywords.has(topic));
+    if(remaining.length)break;
+  }
+  if(!remaining.length) return null;
+  const keyword=remaining[Math.floor(Math.random()*remaining.length)];
+  discoveryKeywords.add(keyword);
+  try {localStorage.setItem('urenavi-personal-discovery-topics-v1',JSON.stringify({day,topics:[...discoveryKeywords]}));} catch {}
+  return keyword;
+}
 const available = {};
 
 function element(tag, content, className) {
@@ -30,7 +75,8 @@ function button(label, action) {
 function savedCodes() {
   try {
     const value = JSON.parse(localStorage.getItem(favoriteKey) || '[]');
-    return Array.isArray(value) ? value.filter(code => typeof code === 'string' && codePattern.test(code)).slice(0, 30) : [];
+    return Array.isArray(value) ? value.filter(code => typeof code === 'string' && codePattern.test(code) &&
+      (personalMode !== 'false' || !/^(?:fixture:|yahoo\/fixture_)/.test(code))).slice(0, 30) : [];
   } catch {
     return [];
   }
@@ -48,6 +94,7 @@ function track(product, event) {
 }
 
 function buyLink(product) {
+  if (!product.productUrl) return element('span', '検証用リンクなし', 'meta');
   if (product.source === 'yahoo') {
     const link = element('a', 'Yahoo!ショッピングで見る', 'buy');
     link.href = product.productUrl;
@@ -127,6 +174,25 @@ function dateLabel(value) {
   return Number.isFinite(Date.parse(value)) ? formatter.format(new Date(value)) + '（日本時間）' : '取得日時不明';
 }
 
+let preparationBusy=false;
+async function prepareProduct(product,automaticOnly=false) {
+  if (preparationBusy) return {ok:false,outcome:'stopped'};
+  if (document.body.dataset.personalReady!=='true') {
+    status.textContent='投稿準備を読み込み中です。';return {ok:false,outcome:'stopped'};
+  }
+  preparationBusy=true;
+  status.textContent='商品仕様を確認し、紹介文とThreads投稿を作成中です…';
+  try {
+    const result=await new Promise(resolve=>dispatchEvent(new CustomEvent('urenavi-personal-select', {detail:{
+      selection:product.selection,identityState:product.identityState,source:product.source,title:product.title,itemKey:favoriteCodeFor(product),
+      productUrl:product.productUrl,affiliateUrl:product.affiliateUrl,rakutenLinkProof:product.rakutenLinkProof,copyFixtureRef:product.copyFixtureRef,
+      automaticOnly,finish:(ok,message,outcome)=>resolve({ok,message,outcome})
+    }})));
+    if (!result.ok) randomUsed.add(product.selection?.modelKey ?? product.code);
+    status.textContent=result.ok?'商品紹介文と投稿文を作成しました。':(result.message||'紹介文を作成できませんでした。');
+    return result;
+  } finally {preparationBusy=false;}
+}
 function renderProduct(product, mode) {
   const card = element('article');
   const source = sourceName(product.source);
@@ -181,6 +247,8 @@ function renderProduct(product, mode) {
   });
   compare.setAttribute('aria-pressed', String(selected.has(product.code)));
   actions.append(button('商品情報', () => detail(product)), favorite, compare, buyLink(product));
+  if (find('personal-section')) actions.append(button('投稿準備', () => prepareProduct(product)));
+
   card.append(actions);
   return card;
 }
@@ -239,8 +307,15 @@ find('compare').addEventListener('click', () => {
   showPanel('商品を比較', body);
 });
 
-async function load(query, title, provider = null) {
+async function load(query, title, provider = null, auto = false, expectedModel = null) {
+  if(leavingForRakuten)return false;
+  if(personalMode==='false'&&personalSearchBusy)return false;
+  // A deliberate fresh search is allowed only after the previous one has
+  // settled. Never abort an in-flight personal provider request on a tap.
+  if(personalMode==='false')personalSearchBusy=true;
+  try {
   currentRequest?.abort();
+  personalCandidates=[];
   const request = new AbortController();
   currentRequest = request;
   find('results-title').textContent = title;
@@ -259,8 +334,11 @@ async function load(query, title, provider = null) {
     const offset = bar.getBoundingClientRect().height + safeTop + 12;
     window.scrollTo({ top: Math.max(0, window.scrollY + titleNode.getBoundingClientRect().top - offset), behavior: 'instant' });
   });
-  const providers = provider ? [provider] : ['rakuten', 'yahoo'].filter(source => available[source]);
+  const chosen = selectedProvider();
+  const activeProviders=['rakuten','yahoo'].filter(source=>available[source] || (source==='rakuten'&&rakutenProxyAvailable&&useRakutenHandoff(query,'rakuten')));
+  const providers = provider ? [provider] : chosen ? (available[chosen] || useRakutenHandoff(query,chosen) ? [chosen] : []) : personalMode==='false' ? activeProviders.slice(0,1) : activeProviders;
   const summaries = [];
+  let failed = false;
   if (!providers.length) {
     status.textContent = '現在、利用できる商品検索先がありません。';
     return;
@@ -269,16 +347,26 @@ async function load(query, title, provider = null) {
     if (request.signal.aborted) return;
     const sourceQuery = { ...query, mode: source === 'yahoo' && query.mode === 'commission' ? 'rate' : query.mode };
     try {
-    const response = await fetch((source === 'yahoo' ? '/api/yahoo?' : '/api/catalog?') + new URLSearchParams(sourceQuery), { signal: request.signal });
+    const response = await fetch((source === 'yahoo' ? '/api/yahoo?' : '/api/catalog?') + new URLSearchParams({...sourceQuery,...(personalMode==='false'?{operationId:crypto.randomUUID()}: {})}), { signal: request.signal, cache:'no-store' });
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || '商品情報を読み込めませんでした。');
     if (request.signal.aborted) return;
     const orderedCandidates = ['popular', 'commission', 'rate'].includes(sourceQuery.mode);
     const rankedMode = ['ranking', 'realtime', 'rising', 'trend', 'popular', 'commission', 'rate'].includes(sourceQuery.mode);
-    const candidates = rankedMode ? data.products.slice(0, 10) : data.products;
+    const matched = expectedModel ? data.products.filter(item => {
+      if(typeof item.title!=='string')return false;
+      const name=item.title.normalize('NFKC').toUpperCase();
+      const models=[...new Set((name.match(/(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9]{2,20}(?:-[A-Z0-9]{1,8})?(?![A-Z0-9-])/gu)??[]).filter(m=>/\d/.test(m)))];
+      // Ignore accessory and altered product listings only in same-model search.
+      return models.length===1&&models[0]===expectedModel&&!/中古|互換|交換用|対応機種|専用ケース|ジャンク|別売|部品|セット|カバー|ポーチ|レフィル|詰め替え|名入れ|名前入り/u.test(name);
+    }) : data.products;
+    const candidates = rankedMode ? matched.slice(0, 10) : matched;
     const items = candidates.map((item, index) => ({
-      ...item, fetchedAt: data.fetchedAt, displayRank: orderedCandidates ? index + 1 : null
+      ...item, fetchedAt: data.fetchedAt, receivedAt: Date.now(), displayRank: orderedCandidates ? index + 1 : null
     }));
+    personalCandidates.push(...(personalMode==='false' ? matched.map((item,index)=>({
+      ...item,fetchedAt:data.fetchedAt,receivedAt:Date.now(),displayRank:orderedCandidates?index+1:null
+    })) : items));
     const favorites = new Set(savedCodes());
     for (const item of items) {
       const key = favoriteCodeFor(item);
@@ -300,6 +388,7 @@ async function load(query, title, provider = null) {
       search: '提供元の商品検索結果'
     }[sourceQuery.mode];
     if (basis) notes.push(basis);
+    if(expectedModel) notes.push('型番 '+expectedModel+' の一致候補（仕様・色・セット内容は要確認）');
     if (rankedMode) notes.push('上位最大10件を表示');
     if (!items.length && query.mode === 'detail') notes.push('保存した商品を取得できませんでした。販売終了などにより表示できない場合があります。');
     else if (!items.length) notes.push(query.mode === 'rising' ?
@@ -313,10 +402,37 @@ async function load(query, title, provider = null) {
     results.append(...items.map(item => renderProduct(item, sourceQuery.mode)));
     } catch (error) {
       if (request.signal.aborted) return;
+      failed = true;
       summaries.push(sourceName(source) + '：' + (error instanceof SyntaxError ? '商品情報を読み込めませんでした。' : error.message));
+      if (personalMode === 'false') { status.textContent = summaries.join(' ／ '); return false; }
     }
     status.textContent = summaries.join(' ／ ') + (source !== providers.at(-1) ? ' ／ 次の検索先を取得中…' : '');
   }
+  return !request.signal.aborted && !failed;
+  } finally {if(personalMode==='false')personalSearchBusy=false;}
+}
+
+function searchOtherMarket(provider,keyword) {
+  if(personalMode!=='false'||personalSearchBusy||leavingForRakuten||
+      !['rakuten','yahoo'].includes(provider)||typeof keyword!=='string'||!keyword.trim()||keyword.length>120||
+      !(available[provider]||provider==='rakuten'&&rakutenHandoff)){
+    status.textContent='現在、この検索先を利用できません。通信は行っていません。';
+    return false;
+  }
+  const chooser=find('personal-provider');
+  if(chooser && [...chooser.options].some(option=>option.value===provider))chooser.value=provider;
+  // Query the single explicit alphanumeric model, not all merchant name/color words.
+  // A model match is only a candidate; existing independent evidence gates still apply.
+  const normalized=keyword.normalize('NFKC').toUpperCase();
+  const models=[...new Set((normalized.match(/(?<![A-Z0-9-])[A-Z]{1,8}-[A-Z0-9]{2,20}(?:-[A-Z0-9]{1,8})?(?![A-Z0-9-])/gu)??[]).filter(m=>/\d/.test(m)))];
+  const expectedModel=models.length===1?models[0]:null;
+  const queryKeyword=expectedModel??keyword;
+  find('keyword').value=queryKeyword;
+  find('mode').value='search';
+  find('min-price').value='';
+  find('price').value='';
+  find('price').setCustomValidity('');
+  return load({keyword:queryKeyword,mode:'search'},'同じ商品の候補 ｜ '+sourceName(provider),provider,false,expectedModel);
 }
 
 function search(mode) {
@@ -333,8 +449,18 @@ find('search').addEventListener('submit', event => {
   event.preventDefault();
   search(find('mode').value);
 });
+const personalRankingFallback = node => (personalMode === 'false' || personalMode === 'true') &&
+  node.dataset.mode === 'ranking' && node.dataset.provider === 'rakuten' && available.rakuten !== true;
 document.querySelectorAll('nav [data-mode]').forEach(node => {
-  node.addEventListener('click', () => load({ mode: node.dataset.mode }, node.textContent, node.dataset.provider));
+  node.addEventListener('click', () => {
+    if (node.disabled) return;
+    if (personalRankingFallback(node)) {
+      // Explicit user tap only. No request against the stopped product API.
+      window.open('https://ranking.rakuten.co.jp/', '_blank', 'noopener,noreferrer');
+      return;
+    }
+    load({ mode: node.dataset.mode }, node.textContent, node.dataset.provider);
+  });
 });
 for (const [id, getMode] of [['popular-ranking', () => 'popular'],
   ['commission-ranking', () => 'commission']]) {
@@ -429,20 +555,104 @@ async function capabilities(path) {
   }
 }
 
+// A deliberate one-tap search selects one product only; never retry a
+// request or switch candidates automatically after a failed result.
+const todayButton = find('personal-today');
+const todayProgress = todayButton ? element('p','','meta') : null;
+if (todayProgress) {
+  todayProgress.setAttribute('role','status');
+  todayButton.after(todayProgress);
+}
+if (todayButton) todayButton.addEventListener('click', async () => {
+  if (todayButton.disabled) return;
+  todayButton.disabled=true;
+  todayProgress.textContent='商品を選び、Threads投稿文を作成しています…';
+  const identity=p=>p.selection?.modelKey ?? p.code;
+  const qualified=()=>personalCandidates.filter(p=>(p.source==='yahoo' || p.source==='rakuten') && p.rating>=4.3 && p.reviews>=100 &&
+    Number.isFinite(p.receivedAt) && Date.now()-p.receivedAt>=0 && Date.now()-p.receivedAt<14*60*1000 &&
+    !randomUsed.has(identity(p)));
+  const eligible=()=>qualified().filter(p=>p.identityState!=='ambiguous').filter(p=>p.selection?.web || p.selection?.api || p.selection?.independent || p.selection?.registered);
+  try {
+    let candidates=eligible();
+    if (!candidates.length) {
+      // Select a distinct genre, not several searches of the same bottle family.
+      // Stale signed product proofs never enter the automatic candidate pool.
+      const keyword=nextDiscoveryTopic();
+      if (!keyword) { todayProgress.textContent='本日の自動検索候補を確認済みです。別のキーワードで探してください。'; return; }
+      find('keyword').value=keyword;
+      if (!await load({keyword,mode:'popular'},'今日の候補 ｜ '+keyword,(selectedProvider() || ((available.rakuten||rakutenProxyAvailable)?'rakuten':available.yahoo?'yahoo':null)),true)) { todayProgress.textContent=status.textContent; return; }
+      candidates=eligible();
+    }
+    if (!candidates.length) {
+      const reviewed=qualified();
+      const identifiable=reviewed.filter(p=>p.identityState==='identified');
+      if(identifiable.length){
+        // Select an actual eligible-by-rating product, but never generate from
+        // unverified merchant text. The preparation view clearly explains the missing evidence.
+        const product=identifiable[Math.floor(Math.random()*identifiable.length)];
+        randomUsed.add(identity(product));
+        const result=await prepareProduct(product,true);
+        todayProgress.textContent=result.ok?'投稿文を作成しました。':status.textContent;
+        return;
+      }
+      if(reviewed.length){
+        const ambiguous=reviewed.filter(p=>p.identityState==='ambiguous').length;
+        todayProgress.textContent='評価条件を満たす'+reviewed.length+'件のうち、仕様確認済み0件、複数型番・条件不明'+ambiguous+'件、型番未確定'+(reviewed.length-ambiguous)+'件。誤った投稿を防ぐため自動選択を停止しました。';
+        return;
+      }
+      status.textContent+=' ｜ 評価4.3以上・レビュー100件以上の商品がありません。';
+      todayProgress.textContent='評価・レビュー件数の条件を満たす商品がありません。';
+      return;
+    }
+    // One user action selects exactly one candidate. Insufficient evidence
+    // is a settled result, not permission to search another product.
+    // Prefer an explicit model or an already verified source, but keep
+    // JAN-only lookup eligible when no stronger identity is available.
+    const identifiable=candidates.filter(p=>p.selection?.autoModel===true || p.selection?.api || p.selection?.independent || p.selection?.registered);
+    // When several candidates already qualify, use verified independent facts
+    // before spending an external search credit. Do not fall through on failure.
+    const verified=identifiable.filter(p=>p.selection?.api&&!p.selection?.catalog||p.selection?.independent||p.selection?.registered||(p.selection?.web&&p.selection?.proof));
+    const inApp=identifiable.filter(p=>p.selection?.catalog);
+    const pool=verified.length?verified:inApp.length?inApp:identifiable.length?identifiable:candidates;
+    const product=pool[Math.floor(Math.random()*pool.length)];
+    randomUsed.add(identity(product));
+    const result=await prepareProduct(product,true);
+    todayProgress.textContent=result.ok?'投稿文を作成しました。':status.textContent;
+  } finally {todayButton.disabled=leavingForRakuten||(!available.yahoo&&!available.rakuten&&!rakutenHandoff);}
+});
 Promise.all([capabilities('/api/catalog'), capabilities('/api/yahoo')]).then(([rakuten, yahoo]) => {
   available.rakuten = rakuten.rakuten === true;
   available.yahoo = yahoo.yahoo === true;
+  rakutenHandoff=personalMode==='false'&&rakuten.rakutenHandoff===true;
+  rakutenProxyAvailable=rakutenHandoff&&rakuten.rakutenProxyAvailable===true;
+  if(rakutenHandoff&&!available.rakuten){
+    const label=element('label','取得元');
+    const select=document.createElement('select');select.id='personal-provider';
+    for(const [value,name] of [['','アプリ内自動検索'],...(available.yahoo?[['yahoo','Yahoo!ショッピング']]:[]),['rakuten','楽天市場']]){const option=element('option',name);option.value=value;select.append(option);}
+    label.append(select);find('search-options').querySelector('.options').append(label);
+  }
+  if (todayButton) todayButton.disabled=!available.yahoo&&!available.rakuten&&!rakutenHandoff;
   const enabled = ['rakuten', 'yahoo'].filter(source => available[source]);
-  find('search-sources').textContent = enabled.length ? '自動検索：' + enabled.map(sourceName).join('・') : '現在、商品検索は利用できません。';
-  if (available.yahoo && !available.rakuten) find('search-sources').textContent += '（楽天市場の商品検索・アプリ内ランキングは現在停止中）';
+  find('search-sources').textContent = enabled.length ? (find('personal-provider') ? '検索先を選択できます。' : '自動検索：' + enabled.map(sourceName).join('・')) : '現在、商品検索は利用できません。';
+  if(rakutenHandoff&&!available.rakuten) find('search-sources').textContent=rakutenProxyAvailable?'自動検索：楽天市場を優先。Yahoo!も選択できます。':'楽天市場とYahoo!を検索先として選択できます。';
+  else if (available.yahoo && !available.rakuten) find('search-sources').textContent += '（楽天市場の商品検索・アプリ内ランキングは現在停止中）';
   if (available.rakuten && !available.yahoo) find('search-sources').textContent += '（Yahoo!ショッピングの商品検索は現在停止中）';
   for (const node of document.querySelectorAll('nav [data-mode]')) {
-    node.disabled = !available[node.dataset.provider];
+    const officialFallback=personalRankingFallback(node);
+    node.disabled = !available[node.dataset.provider] && !officialFallback;
+    if (officialFallback) {
+      node.textContent='売れ筋ランキング（楽天公式）';
+      node.title='楽天の公式ランキングを別のタブで開きます';
+    }
     if (node.dataset.mode === 'rising') node.hidden = rakuten.rising !== true;
   }
-  find('search-fields').disabled = !available.rakuten && !available.yahoo;
+  find('search-fields').disabled = !available.rakuten && !available.yahoo && !rakutenHandoff;
   for (const link of document.querySelectorAll('#themes button, #popular-ranking, #commission-ranking')) {
-    link.disabled = !available.rakuten && !available.yahoo;
+    link.disabled = !available.rakuten && !available.yahoo && !rakutenHandoff;
   }
-  if (!available.rakuten && !available.yahoo) status.textContent = '商品データを取得できません。公式ランキングのリンクをご利用ください。';
+  if (!available.rakuten && !available.yahoo && !rakutenHandoff) status.textContent = '商品データを取得できません。公式ランキングのリンクをご利用ください。';
 });
+
+
+addEventListener('pageshow',event=>{if(event.persisted&&leavingForRakuten){leavingForRakuten=false;find('search-fields').disabled=false;if(todayButton)todayButton.disabled=false;status.textContent='キーワードを入力して検索できます。';}});
+
