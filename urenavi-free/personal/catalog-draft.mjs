@@ -44,6 +44,36 @@ function familyFacts(product,title) {
   return {title:category,family:true,measures:[{label:'商品名記載の容量候補',value:values.join('・')}]};
 }
 
+// Listing-level facts can describe an assortment without inventing a SKU,
+// component quantity, or shared feature. Only explicit, bounded title
+// attributes are used, and the copy attributes them to the listing title.
+function listingFacts(product,rawDescription) {
+  if(!product||typeof product.title!=='string'||product.title.length>300||
+     (product.lookupCondition!=null&&product.lookupCondition!=='new'))return null;
+  const title=product.title.normalize('NFKC');
+  const desc=typeof rawDescription==='string'?rawDescription.normalize('NFKC'):'';
+  if(/中古|ジャンク|展示品|アウトレット|レンタル|未使用品|互換|交換用|対応機種|専用ケース|部品のみ|別売|関連商品|他の商品|参考値|目安|対象外|非対応|使用不可/u.test(title)||
+     /商品名(?:に|の)誤(?:り|記載)|商品名(?:と|は)異な/u.test(desc))return null;
+  const category=title.match(categories)?.[0];if(!category)return null;
+  const values=[...new Set([...title.matchAll(/(?<![\d.])([1-9]\d{0,2})\s*(点|個|コ|枚|本|袋|足|組)\s*(セット|入り|入)(?![\d用別])/gu)]
+    .filter(m=>!/^\s*(?:ではな|でな|以外|風|相当|未満|以上|以下)/u.test(title.slice(m.index+m[0].length)))
+    .map(m=>m[1]+m[2]+m[3]))];
+  if(values.length>1)return null;
+  const materialMatch=title.match(/耐熱ガラス|ステンレス(?:鋼)?|シリコーン|シリコン|ポリプロピレン|木製|綿100%/u);
+  const material=materialMatch&&!/^\s*(?:風|調|ではな|でな|不使用|以外|用)/u.test(title.slice(materialMatch.index+materialMatch[0].length))?materialMatch[0]:null;
+  // Not an assertion of dishwasher suitability for every part or version.
+  const care=title.match(/食洗[機器]\s*(?:対応|OK)|食器洗い乾燥機\s*(?:対応|OK)/u)?.[0];
+  const measures=[];
+  if(values.length===1)measures.push({label:'商品名記載の入数',value:values[0]});
+  if(material)measures.push({label:'商品名記載の材質',value:material});
+  const capacity=[...title.matchAll(/(?<![\d.])([1-9]\d{0,3}(?:\.\d{1,2})?|0\.\d{1,2})\s*(ml|l)(?![a-z0-9])/giu)];
+  if(capacity.length===1&&/保存容器|水筒|マグボトル|弁当箱|ケトル|詰め替えボトル/.test(category)&&
+     !/^\s*(?:以上|以下|未満|以内|程度|から|まで|相当|対応|用|別売)/u.test(title.slice(capacity[0].index+capacity[0][0].length)))
+    measures.push({label:'商品名記載の容量',value:canonical(capacity[0][1],capacity[0][2])});
+  if(care&&!/食洗[機器][^。\n]{0,12}(?:不可|非対応|使えない|使用できない)|食器洗い乾燥機[^。\n]{0,12}(?:不可|非対応)/u.test(title+'\n'+desc))measures.push({label:'商品名記載の機能',value:care.replace(/\s+/gu,'')});
+  return measures.length?{title:category,listing:true,measures}:null;
+}
+
 export function catalogueFacts(product,rawDescription) {
   if (!product||typeof product.title!=='string'||product.title.length>300)return null;
   const title=product.title.normalize('NFKC');
@@ -92,6 +122,16 @@ function draft(f) {
       '使う場面によって必要な量は違います。自分に必要な容量と、各タイプの仕様・価格は商品ページで確かめてください。'
     ].join('\n\n')};
   }
+  if(f.listing){
+    const keys=f.measures.map(x=>x.label);
+    const food=/保存容器|弁当箱|調理器具|フライパン|鍋/.test(f.title);
+    const opener=food?'作り置きや毎日の食事に使う道具、どんな場面で使うことが多いですか？':f.title+'を選ぶとき、毎日の使い方に合うものを探したいですね。';
+    const end=keys.includes('商品名記載の入数')?(food?'作り置きをいくつに分けたいか考え、セットの入数と内訳、容器ごとの容量を商品ページで確かめてください。':'必要な数を考え、セットの入数と内訳を商品ページで確かめてください。'):
+     keys.includes('商品名記載の容量')?'普段使う量に合う容量か、容器ごとの内訳や使用条件を商品ページで確かめてください。':
+     keys.includes('商品名記載の機能')?'使う部品や材質によってお手入れの条件が異なることがあります。使用条件を商品ページで確かめてください。':
+     food?'普段の保存方法を考え、容器とフタそれぞれの材質や加熱・冷凍の条件を商品ページで確かめてください。':'普段使う場所に合わせ、材質ごとのお手入れ方法や使用条件を商品ページで確かめてください。';
+    return {fact:f.measures.map(x=>x.label+' '+x.value).join('。'),text:[opener,'この'+f.title+'の商品名には'+f.measures.map(x=>x.value).join('、')+'と記載されています。',end].join('\n\n')};
+  }
   const hooks={
    '重量':['よく使う道具は、出し入れするときの重さも気になりますね。','今使っている道具の重さと比べて、普段の扱い方に合うか確認してみませんか？'],
    '容量':['毎日使うものは、必要な量に合わせて選びたいですね。','一度に使う量を考えて、容量が自分の暮らしに合うか確かめたい方に。'],
@@ -111,13 +151,15 @@ function draft(f) {
 const sign=(secret,encoded)=>createHmac('sha256',secret).update('catalog-factual-draft-v1:'+encoded).digest('hex');
 export function catalogDraftProof(product,description,env,owner,now=Date.now()) {
   if(!allowed(env,owner)||!targetOK(product?.source,product?.productUrl))return null;
-  const facts=catalogueFacts(product,description);
-  const generated=facts&&draft(facts);
-  if(!generated||quality.catalogueOnly(generated.text)||safety.guardUnsupportedBenefitCopy({itemName:facts.title,itemCaption:generated.fact},generated.text)!==generated.text||
-     !threadsPlan({channel:'threads'},{text:'PR\n\n'+generated.text,original:generated.text,title:facts.title,evidence:generated.fact}))return null;
+  const facts=[catalogueFacts(product,description),listingFacts(product,description)].find(f=>{
+    const generated=f&&draft(f);
+    return generated&&!quality.catalogueOnly(generated.text)&&safety.guardUnsupportedBenefitCopy({itemName:f.title,itemCaption:generated.fact},generated.text)===generated.text&&
+      threadsPlan({channel:'threads'},{text:'PR\n\n'+generated.text,original:generated.text,title:f.title,evidence:generated.fact});
+  });
+  if(!facts)return null;
   const value={owner,provider:product.source,target:product.productUrl,...facts,until:now+15*60000};
   const encoded=Buffer.from(JSON.stringify(value)).toString('base64url');
-  return {api:true,catalog:true,...(facts.family?{family:true}:{}),title:facts.title,proof:encoded+'.'+sign(env.PERSONAL_GITHUB_CLIENT_SECRET,encoded)};
+  return {api:true,catalog:true,...(facts.family?{family:true}:{}),...(facts.listing?{listing:true}:{}),title:facts.title,proof:encoded+'.'+sign(env.PERSONAL_GITHUB_CLIENT_SECRET,encoded)};
 }
 export function catalogDraftSource(body,env,owner,now=Date.now()){
   if(!allowed(env,owner)||body.input!=='C'||body.channel!=='threads'||!targetOK(body.provider,body.target)||

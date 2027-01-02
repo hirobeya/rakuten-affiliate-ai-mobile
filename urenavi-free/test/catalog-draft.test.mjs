@@ -52,3 +52,27 @@ test('a multi-capacity listing is described as a listing, never a single SKU',()
   assert.equal(catalogueFacts(product('rakuten',title),'重量: 200g'),null,title);
  }
 });
+test('sets and explicitly advertised materials can be described at listing level without guessing component specifications',()=>{
+ for(const source of ['rakuten','yahoo']){
+  for(const [title,pattern] of [
+   ['保存容器 耐熱ガラス 7点セット 食洗器対応 AB-123 CD-456',/7点セット、耐熱ガラス、食洗器対応/],
+   ['保存容器 耐熱ガラス システムセット AB-123',/耐熱ガラス/],
+   ['保存容器 角型300ml 6個セット',/6個セット、300mL/],
+   ['収納ボックス 2個セット',/2個セット/],
+   ['掃除ブラシ 3本セット',/3本セット/],
+   ['保存容器 容量480ml 4コ入',/4コ入、480mL/]
+  ]){
+   const p=product(source,title),selection=catalogDraftProof(p,undefined,env,owner,now);
+   assert.equal(selection?.listing,true,title);
+   const body={input:'C',provider:source,channel:'threads',target:p.productUrl,catalogProof:selection.proof};
+   const result=catalogDraftSource(body,env,owner,now);assert.match(result.text,pattern);
+   assert.match(result.text,/商品名には/);assert.doesNotMatch(result.text,/7個の容器|全て食洗|AB-123|CD-456/);
+   assert.equal(threadsPlan(body,{text:'PR\n\n'+result.text,original:result.text,title:result.title,evidence:result.fact})?.posts.length,3);
+  }
+ }
+ for(const title of ['中古 保存容器 耐熱ガラス 7点セット','保存容器 交換用 耐熱ガラス','保存容器 耐熱ガラス風','保存容器 7点セットではない','保存容器 7点セット 4点セット','保存容器 7点セット用'])assert.equal(catalogDraftProof(product('yahoo',title),undefined,env,owner,now),null,title);
+ const p=product('yahoo','保存容器 耐熱ガラス 食洗機対応 7点セット');
+ const selection=catalogDraftProof(p,'食洗機は使用不可',env,owner,now);
+ const result=catalogDraftSource({input:'C',provider:'yahoo',channel:'threads',target:p.productUrl,catalogProof:selection.proof},env,owner,now);
+ assert.doesNotMatch(result.text,/食洗機/);
+});

@@ -301,8 +301,8 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
             return json({...result.data,products:result.data.products.map(p=>{
               const identityState=listingIdentity(p);
               const {catalogueDraft,...publicProduct}=p;
-              const selection=catalogueDraft?.family?catalogueDraft:identityState==='ambiguous'?null:matchIndependent(p,true)??energySelection(p,env,owner,Date.now(),true)??catalogueDraft??publicDataLookup(p,env,owner,Date.now(),true)??webLookup(p,env,owner,Date.now(),true);
-              return {...publicProduct,identityState:selection?.family?'family':identityState,...(selection?{selection}:{})};
+              const selection=catalogueDraft?.family?catalogueDraft:identityState==='ambiguous'?(catalogueDraft?.listing?catalogueDraft:null):matchIndependent(p,true)??energySelection(p,env,owner,Date.now(),true)??catalogueDraft??publicDataLookup(p,env,owner,Date.now(),true)??webLookup(p,env,owner,Date.now(),true);
+              return {...publicProduct,identityState:selection?.family?'family':selection?.listing?'listing':identityState,...(selection?{selection}:{})};
             })});
           }
           if (!grant || !hasRedis) return json({ message: '商品APIの実通信は停止中です。' }, 503);
@@ -325,8 +325,8 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
               const proof=rakutenLinkProof(p,env,owner);
               const identityState=listingIdentity(p);
               const draft=catalogDraftProof(p,p.description,env,owner);
-              const selection = draft?.family?draft:identityState==='ambiguous'?null:matchIndependent(p) ?? energySelection(p,env,owner) ?? draft ?? publicDataLookup(p,env,owner) ?? webLookup(p,env,owner);
-              return {...p,identityState:selection?.family?'family':identityState,...(proof ? {rakutenLinkProof:proof} : {affiliateUrl:null}),...(selection ? {selection} : {})};
+              const selection = draft?.family?draft:identityState==='ambiguous'?(draft?.listing?draft:null):matchIndependent(p) ?? energySelection(p,env,owner) ?? draft ?? publicDataLookup(p,env,owner) ?? webLookup(p,env,owner);
+              return {...p,identityState:selection?.family?'family':selection?.listing?'listing':identityState,...(proof ? {rakutenLinkProof:proof} : {affiliateUrl:null}),...(selection ? {selection} : {})};
             })});
             const known = new Set(editorialProducts(env).map(row=>row.target));
             return json({...data, products:data.products.map(p => {
@@ -334,11 +334,11 @@ export function personalWorker({ auth = authenticate, oauthFetch = fetch,
               const identityState=listingIdentity(p);
               const draft=catalogDraftProof(p,p.description,env,owner);
               if(draft?.family)return {...publicProduct,identityState:'family',selection:draft};
-              if(identityState==='ambiguous')return {...publicProduct,identityState};
+              if(identityState==='ambiguous')return draft?.listing?{...publicProduct,identityState:'listing',selection:draft}:{...publicProduct,identityState};
               const independent = matchIndependent(p) ?? energySelection(p,env,owner);
               const proof = independent ? null : apiCopyProof(publicProduct,env,owner);
               const selection = (known.has(p.productUrl) ? {registered:true} : null) ?? independent ?? (proof ? {api:true,proof} : draft ?? publicDataLookup(p,env,owner) ?? webLookup(p,env,owner) ?? candidate(publicProduct,env,owner));
-              return selection ? {...publicProduct,identityState,selection} : {...publicProduct,identityState};
+              return selection ? {...publicProduct,identityState:selection.listing?'listing':identityState,selection} : {...publicProduct,identityState};
             })});
           }
           if (result.state === 'invalid') return json({ message: '検索条件を確認してください。' }, 400);
